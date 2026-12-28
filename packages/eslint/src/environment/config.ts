@@ -1,12 +1,14 @@
 import { type Concept, enable } from '../concept.ts';
 import { CONFIG_FILES, TESTS, TEST_SUPPORT, TYPESCRIPT } from '../files.ts';
 import noDefaultForPathEnv from './no-default-for-path-env.ts';
+import noProcessEnvAlias from './no-process-env-alias.ts';
 import noSingleEnvReadWrapper from './no-single-env-read-wrapper.ts';
 import noUndeclaredProcessEnv from './no-undeclared-process-env.ts';
 
 const rules = {
   'no-undeclared-process-env': noUndeclaredProcessEnv,
   'no-single-env-read-wrapper': noSingleEnvReadWrapper,
+  'no-process-env-alias': noProcessEnvAlias,
   'no-default-for-path-env': noDefaultForPathEnv,
 };
 

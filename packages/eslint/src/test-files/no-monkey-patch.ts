@@ -5,6 +5,7 @@ import {
   argumentsOf,
   identifierName,
   isAstNode,
+  isNodeProcess,
   isType,
   propertyName,
   unwrap,
@@ -38,8 +39,6 @@ const PROCESS_SETTERS: ReadonlyMap<string, string> = new Map([
   ['chdir', 'the current folder'],
   ['umask', 'the umask'],
 ]);
-
-const NODE_PROCESS = new Set<unknown>(['process', 'node:process']);
 
 /** `import('x')`, `await import('x')` and `require('x')`: a module object. */
 function isModuleLoad(init: unknown): boolean {
@@ -203,17 +202,7 @@ function isProcess(context: Rule.RuleContext, object: unknown): boolean {
       sharedBinding(context, root, []) === 'the global globalThis'
     );
   }
-  if (!isType(node, 'Identifier')) return false;
-  const variable = referencedVariable(context, node);
-  if (variable === undefined) return false;
-  if (variable === null || isGlobal(variable)) {
-    return identifierName(node) === 'process';
-  }
-  return variable.defs.some(
-    (definition) =>
-      definition.type === 'ImportBinding' &&
-      NODE_PROCESS.has(definition.parent.source.value),
-  );
+  return isNodeProcess(context, node);
 }
 
 /** The setting of the whole process that `call` changes, such as `the umask`. */

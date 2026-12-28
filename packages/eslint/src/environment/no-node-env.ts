@@ -2,14 +2,13 @@ import type { Rule } from 'eslint';
 
 import {
   type AstNode,
+  PROCESS_MODULES,
   identifierName,
   isAstNode,
   isType,
   resolvedVariable,
 } from '../authoring/ast.ts';
 import { entriesAt } from '../unknown-values.ts';
-
-const NODE_PROCESS = new Set(['process', 'node:process']);
 
 /** The static key of `object.key`, `object['key']` or `` object[`key`] ``. */
 function staticKey(key: unknown, computed: unknown): string | undefined {
@@ -74,7 +73,7 @@ function isEnvObject(
         staticKey(declaration['imported'], true)) === 'env' &&
       isType(source, 'Literal') &&
       typeof source['value'] === 'string' &&
-      NODE_PROCESS.has(source['value'])
+      PROCESS_MODULES.has(source['value'])
     );
   }
   if (!isType(declaration, 'VariableDeclarator')) return false;

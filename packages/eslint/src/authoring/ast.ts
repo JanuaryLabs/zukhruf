@@ -75,6 +75,31 @@ export function importOf(
   };
 }
 
+/** The names of the module that exports Node's `process`. */
+export const PROCESS_MODULES: ReadonlySet<unknown> = new Set([
+  'process',
+  'node:process',
+]);
+
+/** Whether `node` names Node's `process`: the global, or the default or namespace import of its module. */
+export function isNodeProcess(
+  context: Rule.RuleContext,
+  node: unknown,
+): boolean {
+  if (!isType(node, 'Identifier')) return false;
+  const imported = importOf(context, node);
+  if (imported !== undefined) {
+    return (
+      PROCESS_MODULES.has(imported.source) &&
+      (imported.imported === 'default' || imported.imported === '*')
+    );
+  }
+  return (
+    identifierName(node) === 'process' &&
+    (resolvedVariable(context, node)?.defs ?? []).length === 0
+  );
+}
+
 /** The identifiers under the global `scope` that read the global `name`, unless a local binding shadows it. */
 export function globalReferences(scope: Scope.Scope, name: string): AstNode[] {
   const declared = scope.set.get(name);

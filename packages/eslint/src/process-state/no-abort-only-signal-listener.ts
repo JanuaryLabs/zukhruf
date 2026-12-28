@@ -3,9 +3,8 @@ import type { Rule } from 'eslint';
 import {
   type AstNode,
   argumentsOf,
-  identifierName,
-  importOf,
   isAstNode,
+  isNodeProcess,
   isType,
   parentOf,
   propertyName,
@@ -25,7 +24,6 @@ const ADDS_LISTENER = new Set([
 ]);
 /** The signals that start a shutdown of @zukhruf/shutdown. */
 const TERMINATION_SIGNALS = new Set<unknown>(['SIGINT', 'SIGTERM', 'SIGHUP']);
-const PROCESS_MODULES = new Set(['process', 'node:process']);
 
 /** The method that `node` calls, and the object it calls it on. */
 function methodCall(
@@ -90,21 +88,6 @@ const rule: Rule.RuleModule = {
     },
   },
   create(context) {
-    function isProcess(node: unknown): boolean {
-      if (!isType(node, 'Identifier')) return false;
-      const imported = importOf(context, node);
-      if (imported !== undefined) {
-        return (
-          PROCESS_MODULES.has(imported.source) &&
-          (imported.imported === 'default' || imported.imported === '*')
-        );
-      }
-      return (
-        identifierName(node) === 'process' &&
-        (resolvedVariable(context, node)?.defs ?? []).length === 0
-      );
-    }
-
     /** The items of an array written in place, or in a `const` of this file. */
     function items(node: unknown): unknown[] {
       const list = unwrap(node);
@@ -160,7 +143,7 @@ const rule: Rule.RuleModule = {
         const [event, listener] = argumentsOf(node);
         if (
           onlyAborts(unwrap(listener)) &&
-          isProcess(call.object) &&
+          isNodeProcess(context, call.object) &&
           isTerminationSignal(event)
         ) {
           context.report({ node, messageId: 'onlyAborts' });
