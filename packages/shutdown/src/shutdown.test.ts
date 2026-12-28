@@ -537,6 +537,131 @@ describe('Shutdown', () => {
   );
 
   void test.each(
+    ['SIGINT', 'SIGTERM', 'SIGHUP'] as const,
+    (terminationSignal) =>
+      test(`a program that calls process.exit() after its cleanup, while a timer still runs, dies by ${terminationSignal}`, async (t) => {
+        // Arrange
+        await using program = await run(
+          t.signal,
+          `
+            import { once } from 'node:events';
+            import { Shutdown } from '@zukhruf/shutdown';
+
+            const shutdown = new Shutdown();
+            setInterval(() => {}, 1_000);
+            console.log('ready');
+            await once(shutdown.signal, 'abort');
+            console.log('cleanup ran');
+            process.exit();
+          `,
+        );
+        await program.wrote('ready');
+
+        // Act
+        program.send(terminationSignal);
+        const { end, stdout } = await program.ended();
+
+        // Assert
+        assert.deepEqual(end, { signal: terminationSignal });
+        assert.deepEqual(stdout, ['ready', 'cleanup ran']);
+      }),
+  );
+
+  const exitsAfterACrash = [
+    { failureCode: 'no failure code', code: '', exitCode: 1 },
+    {
+      failureCode: 'the failure code 3',
+      code: 'process.exitCode = 3;',
+      exitCode: 3,
+    },
+  ];
+  void test.each(exitsAfterACrash, ({ failureCode, code, exitCode }) =>
+    test(`after an uncaught exception, a program that sets ${failureCode} and calls process.exit() after its cleanup, while a timer still runs, exits with code ${exitCode}`, async (t) => {
+      // Arrange
+      await using program = await run(
+        t.signal,
+        `
+          import { once } from 'node:events';
+          import { Shutdown } from '@zukhruf/shutdown';
+
+          const shutdown = new Shutdown();
+          setInterval(() => {}, 1_000);
+          setTimeout(() => {
+            throw new Error('the work crashed');
+          });
+          await once(shutdown.signal, 'abort');
+          console.log('cleanup ran');
+          ${code}
+          process.exit();
+        `,
+      );
+
+      // Act
+      const { end, stdout } = await program.ended();
+
+      // Assert
+      assert.deepEqual(end, { exitCode });
+      assert.deepEqual(stdout, ['cleanup ran']);
+    }),
+  );
+
+  test('with no stop request, a program that sets exit code 1 and calls process.exit(), while a timer still runs, exits with code 1', async (t) => {
+    // Arrange
+    await using program = await run(
+      t.signal,
+      `
+        import { Shutdown } from '@zukhruf/shutdown';
+
+        const shutdown = new Shutdown();
+        setInterval(() => {}, 1_000);
+        console.log('cleanup ran');
+        process.exitCode = 1;
+        process.exit();
+      `,
+    );
+
+    // Act
+    const { end, stdout } = await program.ended();
+
+    // Assert
+    assert.deepEqual(end, { exitCode: 1 });
+    assert.deepEqual(stdout, ['cleanup ran']);
+  });
+
+  test('a program that does not call process.exit() after its cleanup, while a timer still runs, lives on until a second termination signal ends it', async (t) => {
+    // Arrange
+    await using program = await run(
+      t.signal,
+      `
+        import { once } from 'node:events';
+        import { Shutdown } from '@zukhruf/shutdown';
+
+        const shutdown = new Shutdown();
+        let cleaned = false;
+        setInterval(() => {
+          if (cleaned) console.log('the timer still runs');
+        }, 10);
+        console.log('ready');
+        await once(shutdown.signal, 'abort');
+        console.log('cleanup ran');
+        cleaned = true;
+      `,
+    );
+    await program.wrote('ready');
+    program.send('SIGTERM');
+    const lines = await program.wrote('the timer still runs');
+
+    // Act
+    // Not the signal of the cause, so the end shows which of the two ended it.
+    program.send('SIGINT');
+    const { end } = await program.ended();
+
+    // Assert
+    assert.deepEqual(lines, ['ready', 'cleanup ran', 'the timer still runs']);
+    assert.deepEqual(end, { signal: 'SIGINT' });
+  });
+
+  void test.each(
     ['using shutdown = new Shutdown();', 'const shutdown = new Shutdown();'],
     (declaration) =>
       test.each([0, 3], (exitCode) =>
