@@ -1,5 +1,7 @@
 # An endpoint takes the socket options that exist only from the accept
 
+Changed in part on 2026-12-28 (#11692), decision 3: `HttpServer` sets `noDelay` (default true), `keepAlive` and `keepAliveInitialDelay` on each accepted socket. `highWaterMark` and `allowHalfOpen: true` still have no effect ([ADR 0009](./0009-the-http-view-starts-nodes-check-of-the-timeouts-and-sets-the-socket-options-of-http-createserver.md)).
+
 Status: Accepted 2026-11-30 (backlog #6078).
 
 Decision-makers: Ezz, on 2026-11-30, gave his go on `pauseOnConnect` as an option of `Server` (decision 156 on #6078), and then on `highWaterMark` beside it (decision 157). On the same day he ruled that `HttpServer` stays as it is (decision 158). The zukhruf session of #6078 measured each gap below.

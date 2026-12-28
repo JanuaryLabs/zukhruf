@@ -78,12 +78,12 @@ const sshd = new Server(
 
 ## End a serving
 
-| Call                               | What happens underneath                                                                                                                                                 |
-| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `await serving.close()`            | The listener stops its accepts. Each accepted socket gets `destroy()`. It resolves when the listener has closed and each socket has emitted `close`.                    |
-| `await using serving = ...`        | `close()` at the end of the scope.                                                                                                                                      |
-| `await serving.shutdown(signal)`   | The listener stops its accepts. It waits until each accepted socket has closed by itself. When `signal` aborts first, it destroys the rest and waits for their `close`. |
-| a second `close()` or `shutdown()` | It waits for the end of the first call and resolves.                                                                                                                    |
+| Call                               | What happens underneath                                                                                                                                                                                              |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `await serving.close()`            | The listener stops its accepts. Each accepted socket gets `destroy()`. It resolves when the listener has closed and each socket has emitted `close`.                                                                 |
+| `await using serving = ...`        | `close()` at the end of the scope.                                                                                                                                                                                   |
+| `await serving.shutdown(signal)`   | The listener stops its accepts. It waits until each accepted socket has closed by itself, and resolves. When `signal` aborts first, it destroys the rest, waits for their `close`, and rejects with `signal.reason`. |
+| a second `close()` or `shutdown()` | It waits for the end of the first call and resolves.                                                                                                                                                                 |
 
 The listener's own close never ends an accepted socket, as Go's `net.Listener` does not. Only the serving ends them ([ADR 0005](./docs/adr/0005-close-ends-each-accepted-socket-and-waits-for-its-close-and-shutdown-waits-for-the-sockets-until-its-signal-aborts.md)).
 
@@ -103,9 +103,21 @@ const answer = await fetch(`${site.origin}/`);
 
 - The close destroys each accepted socket, also a socket that an `upgrade` took. Then it destroys each client socket of this process that belonged to a destroyed connection, and waits for its `close`, so the timers of `fetch` are cleared before the next test (testing ADR 0030).
 - `shutdown(signal)` ends each idle connection at once, and each other connection after its response, as Go's `Shutdown`.
+- When `signal` aborts and a connection is still open, `shutdown(signal)` destroys it and rejects with `signal.reason`. Catch that one reason, and let each other error go:
+
+  ```ts
+  const drained = AbortSignal.timeout(1_000);
+  try {
+    await serving.shutdown(drained);
+  } catch (error) {
+    if (error !== drained.reason) throw error;
+  }
+  ```
+
 - `options` are those of `http.createServer` (`keepAliveTimeout`, ...) and `upgrade`, a listener of the `upgrade` event.
 - An idle connection stays open until the close or the shutdown, as with Go's `http.Server` without an `IdleTimeout`: `keepAliveTimeout` is `0` unless `options` set it. Node's own timer (5 s plus a 1 s buffer) destroys an idle connection, and when the event loop stalls past it, a request that a client has already sent on that connection fails with `ECONNRESET` (#7431).
-- The endpoint accepts each socket, and the `http.Server` gets it by `emit('connection')`. So the options that `http.Server` gives its own `net.Server` for the accept have no effect here: each socket keeps Node's default `highWaterMark`, `noDelay` false, no keep-alive, and `allowHalfOpen` false ([ADR 0008](./docs/adr/0008-an-endpoint-takes-the-socket-options-that-exist-only-from-the-accept.md), decision 3).
+- `headersTimeout` and `requestTimeout` are enforced, with Node's defaults (60 s and 300 s): the connection of a client that does not finish its request closes, with 408 when the response has not begun. A client that connects and sends nothing counts too. The check runs each 30 s (`connectionsCheckingInterval`) until the serving has ended, also during a shutdown ([ADR 0009](./docs/adr/0009-the-http-view-starts-nodes-check-of-the-timeouts-and-sets-the-socket-options-of-http-createserver.md)).
+- The endpoint accepts each socket, and the `http.Server` gets it by `emit('connection')`. The HTTP view sets `noDelay` (default true, as `http.createServer`), `keepAlive` and `keepAliveInitialDelay` on it (ADR 0009). `highWaterMark` and `allowHalfOpen` have no effect here: each socket keeps Node's default `highWaterMark`, and `allowHalfOpen` false ([ADR 0008](./docs/adr/0008-an-endpoint-takes-the-socket-options-that-exist-only-from-the-accept.md), decision 3).
 
 | `@zukhruf/testing/http`, removed (#6078)     | `@zukhruf/net/http`                                        |
 | -------------------------------------------- | ---------------------------------------------------------- |
@@ -119,10 +131,11 @@ const answer = await fetch(`${site.origin}/`);
 
 The package has no error class of its own. A caller does not do a different next step for an error of this package.
 
-| Error                            | When                                                                                                  |
-| -------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| the error of `net.Server.listen` | `serve()` rejects with it: `EADDRINUSE` for a port in use, `EACCES`, `EADDRNOTAVAIL`.                 |
-| the errors of `@zukhruf/pipes`   | `serve()` on a `PipeEndpoint` rejects with them: `UnsafeFolderError`, a `RangeError` for a long path. |
+| Error                            | When                                                                                                      |
+| -------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| the error of `net.Server.listen` | `serve()` rejects with it: `EADDRINUSE` for a port in use, `EACCES`, `EADDRNOTAVAIL`.                     |
+| the errors of `@zukhruf/pipes`   | `serve()` on a `PipeEndpoint` rejects with them: `UnsafeFolderError`, a `RangeError` for a long path.     |
+| `signal.reason`                  | `shutdown(signal)` rejects with it when the signal aborted and it destroyed a socket that was still open. |
 
 ## What the package does not do
 
@@ -229,7 +242,7 @@ export interface Serving<A> extends AsyncDisposable {
   readonly connections: number;
   /** Stops the accepts, destroys each accepted socket, waits for each close. */
   close(): Promise<void>;
-  /** Stops the accepts, waits until each accepted socket has closed; at the abort of signal, closes the rest. */
+  /** Stops the accepts, waits until each accepted socket has closed; at the abort of signal, closes the rest and rejects with signal.reason. */
   shutdown(signal: AbortSignal): Promise<void>;
   [Symbol.asyncDispose](): Promise<void>;
 }
@@ -300,3 +313,4 @@ Each item is a detail that a caller sees. Ezz approved each proposal on 2026-11-
 - [ADR 0006](./docs/adr/0006-the-http-view-is-a-server-whose-handler-gives-each-socket-to-an-http-server.md): the HTTP view is a server whose handler gives each socket to an http.Server.
 - [ADR 0007](./docs/adr/0007-the-tests-move-first-and-each-shipped-server-moves-when-close-or-shutdown-is-its-kind-of-end.md): the tests move first, and each shipped server moves when close or shutdown is its kind of end.
 - [ADR 0008](./docs/adr/0008-an-endpoint-takes-the-socket-options-that-exist-only-from-the-accept.md): an endpoint takes the socket options that exist only from the accept.
+- [ADR 0009](./docs/adr/0009-the-http-view-starts-nodes-check-of-the-timeouts-and-sets-the-socket-options-of-http-createserver.md): the HTTP view starts Node's check of the timeouts and sets the socket options of http.createServer.

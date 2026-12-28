@@ -1,19 +1,20 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import {
   Agent,
   type IncomingMessage,
   type RequestOptions,
   request,
 } from 'node:http';
-import type { Socket } from 'node:net';
+import { type Socket, connect } from 'node:net';
 import { join } from 'node:path';
 import type { Duplex } from 'node:stream';
-import { test } from 'node:test';
+import { setImmediate as turn } from 'node:timers/promises';
 import { stripVTControlCharacters } from 'node:util';
 
 import { TemporaryFiles } from '@zukhruf/fs';
+import { test } from '@zukhruf/parameterized-test';
 import { PipeEndpoint } from '@zukhruf/pipes';
 import { Command, ExitError } from '@zukhruf/process';
 
@@ -23,11 +24,11 @@ import { HttpServer } from './index.ts';
 const netIndex = JSON.stringify(import.meta.resolve('../index.ts'));
 const httpIndex = JSON.stringify(import.meta.resolve('./index.ts'));
 
-/** Runs `source` as an ES module in its own Node.js, and throws when it does not exit 0. */
+/** Runs `source` as an ES module in its own Node.js, with `gc` exposed to it, and throws when it does not exit 0. */
 async function runChild(source: string): Promise<string> {
   const run = await new Command(
     process.execPath,
-    ['--input-type=module', '--eval', source],
+    ['--expose-gc', '--input-type=module', '--eval', source],
     { env: process.env, clock: globalThis },
   ).run();
   if (run.exitCode !== 0) throw new ExitError('the child', run);
@@ -390,6 +391,231 @@ test('close settles while a client in another process holds its connection open'
 
   assert.equal(first, 'the close settled');
 });
+
+void test.each(
+  [
+    {
+      name: 'headers that never finish',
+      limits: { headersTimeout: 200 },
+      sent: 'GET / HTTP/1.1\r\nHost: a\r\nX-Slow: 1',
+    },
+    { name: 'nothing', limits: { headersTimeout: 200 }, sent: '' },
+    {
+      name: 'a body that never finishes',
+      limits: { requestTimeout: 200 },
+      sent: 'POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 10\r\n\r\nabc',
+    },
+  ],
+  ({ name, limits, sent }) =>
+    test(`a client that sends ${name} gets 408 and its connection closes once ${Object.keys(limits).join()} passes`, async (t) => {
+      const server = new HttpServer(
+        (request, response) => {
+          request.resume().once('end', () => {
+            response.end('ok');
+          });
+        },
+        { ...limits, connectionsCheckingInterval: 50 },
+      );
+      await using site = await server.serve(new TcpEndpoint());
+      const client = connect(site.address.port, site.address.address);
+
+      client.write(sent);
+
+      assert.match(
+        await untilClosed(client, t.signal),
+        /^HTTP\/1\.1 408 Request Timeout\r\n/,
+      );
+    }),
+);
+
+test('a shutdown resolves once requestTimeout passes for a request whose body never finishes', async (t) => {
+  const arrived: PromiseWithResolvers<void> = Promise.withResolvers();
+  const server = new HttpServer(
+    (request, response) => {
+      request.resume().once('end', () => {
+        response.end('ok');
+      });
+      arrived.resolve();
+    },
+    { requestTimeout: 1_000, connectionsCheckingInterval: 50 },
+  );
+  await using site = await server.serve(new TcpEndpoint());
+  const client = connect(site.address.port, site.address.address);
+  const received = untilClosed(client, t.signal);
+  client.write('POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 10\r\n\r\nabc');
+  await arrived.promise;
+
+  await site.shutdown(t.signal);
+
+  assert.match(await received, /^HTTP\/1\.1 408 Request Timeout\r\n/);
+});
+
+void test.each(
+  [
+    {
+      end: 'a close',
+      run: `
+        const site = await server.serve(new TcpEndpoint());
+        await site.close();
+      `,
+    },
+    {
+      end: 'a shutdown',
+      run: `
+        const site = await server.serve(new TcpEndpoint());
+        await site.shutdown(new AbortController().signal);
+      `,
+    },
+    {
+      end: 'a serve that fails',
+      run: `
+        await using taken = await new Server(() => {}).serve(new TcpEndpoint());
+        await assert.rejects(
+          server.serve(new TcpEndpoint({ port: taken.address.port })),
+          { code: 'EADDRINUSE' },
+        );
+      `,
+    },
+  ],
+  ({ end, run }) =>
+    test(`after ${end}, nothing of the serving keeps the process open or its handler in memory`, async () => {
+      // Node's check of the timeouts is an unref'd interval that holds the
+      // http.Server, so a check that still runs shows only in the memory.
+      const stdout = await runChild(`
+        import assert from 'node:assert/strict';
+        import { setImmediate as turn } from 'node:timers/promises';
+        const { Server, TcpEndpoint } = await import(${netIndex});
+        const { HttpServer } = await import(${httpIndex});
+
+        setTimeout(() => {
+          console.error('the child did not end in 20 s');
+          process.exit(124);
+        }, 20_000).unref();
+
+        async function serveAndEnd() {
+          const handler = (_request, response) => response.end('ok');
+          const server = new HttpServer(handler);
+          ${run}
+          return new WeakRef(handler);
+        }
+
+        const handler = await serveAndEnd();
+        for (let round = 0; round < 5; round += 1) {
+          await turn();
+          gc();
+        }
+        console.log(handler.deref() === undefined ? 'collected' : 'held');
+      `);
+
+      assert.equal(stdout, 'collected\n');
+    }),
+);
+
+void test.each(
+  [
+    { options: {}, held: false },
+    { options: { noDelay: false }, held: true },
+  ],
+  ({ options, held }) =>
+    test(
+      `with the options ${JSON.stringify(options)}, the second small write of a response ${held ? 'waits for the acknowledgement of the first' : 'leaves at once'}`,
+      {
+        skip:
+          process.platform === 'linux'
+            ? false
+            : 'the delay of an acknowledgement, 40 ms, is that of Linux',
+      },
+      async () => {
+        const server = new HttpServer(async (_request, response) => {
+          response.write('first');
+          await turn();
+          response.end('second');
+        }, options);
+        await using site = await server.serve(new TcpEndpoint());
+        const agent = new Agent({ keepAlive: true, maxSockets: 1 });
+        try {
+          const waits: number[] = [];
+          for (let round = 0; round < 11; round += 1) {
+            const sent = request(site.origin, { agent });
+            sent.end();
+            const response = await new Promise<IncomingMessage>(
+              (resolve, reject) => {
+                sent.once('response', resolve).once('error', reject);
+              },
+            );
+            const arrivals: number[] = [];
+            response.on('data', () => {
+              arrivals.push(performance.now());
+            });
+            await once(response, 'end');
+            waits.push((arrivals.at(-1) ?? 0) - (arrivals[0] ?? 0));
+          }
+          const median = waits.toSorted((a, b) => a - b)[5] ?? 0;
+
+          assert.equal(median >= 20, held, `waited ${waits.join(', ')} ms`);
+        } finally {
+          agent.destroy();
+        }
+      },
+    ),
+);
+
+void test.each(
+  [
+    { options: {}, minutes: 0 },
+    {
+      options: { keepAlive: true, keepAliveInitialDelay: 60_000 },
+      minutes: 1,
+    },
+  ],
+  ({ options, minutes }) =>
+    test(
+      `with the options ${JSON.stringify(options)}, the system ${minutes === 0 ? 'does not probe an accepted socket' : 'probes an accepted socket after 1 minute'}`,
+      {
+        skip:
+          process.platform === 'linux'
+            ? false
+            : 'only Linux shows the timer of a socket, in /proc/net/tcp',
+      },
+      async () => {
+        const server = new HttpServer(async ({ socket }, response) => {
+          const ports = [socket.localPort, socket.remotePort].map(
+            (port = 0) =>
+              `:${port.toString(16).toUpperCase().padStart(4, '0')}`,
+          );
+          const row = (await readFile('/proc/net/tcp', 'utf8'))
+            .split('\n')
+            .map((line) => line.trim().split(/\s+/))
+            .find(
+              ([, local, remote]) =>
+                local?.endsWith(ports[0] ?? '') &&
+                remote?.endsWith(ports[1] ?? ''),
+            );
+          // `tr tm->when`: the kind of the timer, and hundredths of a second.
+          response.end(row?.[5]?.split(':')[1]);
+        }, options);
+        await using site = await server.serve(new TcpEndpoint());
+
+        const answer = await fetch(site.origin);
+
+        const hundredths = Number.parseInt(await answer.text(), 16);
+        assert.equal(Math.ceil(hundredths / 6_000), minutes);
+      },
+    ),
+);
+
+/** Resolves at the close of `client` with all that it received; rejects at the abort of `signal`. */
+async function untilClosed(
+  client: Socket,
+  signal: AbortSignal,
+): Promise<string> {
+  let received = '';
+  client.setEncoding('utf8').on('data', (chunk: string) => {
+    received += chunk;
+  });
+  await once(client, 'close', { signal });
+  return received;
+}
 
 function hostOf(address: { address: string; port: number }): {
   host: string;

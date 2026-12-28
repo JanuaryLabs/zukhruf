@@ -47,6 +47,7 @@ export class HttpServer {
     endpoint: Endpoint<A>,
   ): Promise<Serving<A> & { readonly origin?: string }> {
     const { upgrade, ...options } = this.#options;
+    const { noDelay = true, keepAlive, keepAliveInitialDelay } = options;
     const handler = this.#handler;
     const connections = new HttpConnections(
       // An idle connection stays open until the serving ends, as with Go's
@@ -62,6 +63,10 @@ export class HttpServer {
     const clients = new ClientSockets();
     try {
       const serving = await new Server((socket) => {
+        // `http.Server` has its own `net.Server` set these at the accept, and
+        // it accepts none of these sockets (ADR 0009).
+        socket.setNoDelay(noDelay);
+        socket.setKeepAlive(keepAlive, keepAliveInitialDelay);
         connections.accept(socket);
       }).serve(endpoint);
       const { address } = serving;
@@ -72,6 +77,7 @@ export class HttpServer {
       return new HttpServingOf(serving, connections, noClients);
     } catch (error) {
       clients.stop();
+      connections.end();
       throw error;
     }
   }
@@ -89,6 +95,10 @@ class HttpConnections {
 
   constructor(http: NodeHttpServer, upgrade: HttpServerOptions['upgrade']) {
     this.#http = http;
+    // Node starts its check of `headersTimeout` and `requestTimeout`, and the
+    // list of connections that it reads, at this event, and `http` never
+    // listens. A connection made before the event is never in the list (ADR 0009).
+    http.emit('listening');
     if (upgrade === undefined) return;
     http.on('upgrade', (request: IncomingMessage, socket: Duplex, head) => {
       this.#inFlight.delete(request.socket);
@@ -123,6 +133,11 @@ class HttpConnections {
     for (const [socket, inFlight] of this.#inFlight) {
       if (inFlight === 0) socket.destroy();
     }
+  }
+
+  /** Ends Node's check of the timeouts, which would keep the `http.Server` and its handler in memory. */
+  end(): void {
+    this.#http.close();
   }
 }
 
@@ -178,6 +193,7 @@ class HttpServingOf<A> implements Serving<A> {
     try {
       await this.#serving.close();
     } finally {
+      this.#connections.end();
       await Promise.all(
         pairs
           .filter(
@@ -196,6 +212,7 @@ class HttpServingOf<A> implements Serving<A> {
     try {
       await end;
     } finally {
+      this.#connections.end();
       this.#clients.stop();
     }
   }
