@@ -1,5 +1,7 @@
 # One compose file is the stack of a workspace, and an environment is a configuration of it
 
+Status, 2026-12-28 (#11732), for decision 8: the watch keeps the compile cache of Node, and the image keeps none. The part `<name>-build` has `NODE_COMPILE_CACHE: ${<NAME>_WATCH:+/tmp/node-compile-cache}`, by the variable that already gives the watch command, and an empty value keeps no cache. Measured on the image of semantic-layer (`node:lts-alpine`, Node 26.15.1, TypeScript source with no bundle), medians of 16 starts each: 911 ms with no cache, 1075 ms for the start that fills an empty one, and 610 ms with a filled one. A restart of `node --watch` after a touched file took 612 and 722 ms with the cache, in two rounds, and 967 and 904 ms with none. So the cache costs the first start of each container, which is each test stack and each deploy, and it pays only for a restart in the same container, which is the watch. The migration `keep-compile-cache-in-watch` brings the line to the backends that exist.
+
 Status, 2026-12-28 (#11746, Ezz: "Required input"), for decision 9: the endpoint of production is a required input. `dokploy` writes `OTEL_EXPORTER_OTLP_ENDPOINT = var.otel_exporter_otlp_endpoint` in the `env` of `main.tf`, the variable has no default, and `deploy.yml` gives it the repository variable `OTEL_EXPORTER_OTLP_ENDPOINT`. A forgotten address fails the plan, before a deploy stops the old container. The migration `require-otlp-endpoint` brings it to the repos that ran `dokploy` before.
 
 Status: Accepted 2026-12-27 (backlog #11645, #11629, #11416).

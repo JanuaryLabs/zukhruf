@@ -2,6 +2,7 @@ import type { Tree } from '@nx/devkit';
 
 import nodeAppGenerator from '../generators/node-app/generator.ts';
 import type { Bundler } from '../generators/node-app/server-build/server-builds.ts';
+import prismaGenerator from '../generators/prisma/generator.ts';
 import { generatorTree } from './generator-tree.ts';
 import { restoreDefaultPorts } from './restore-default-ports.ts';
 import { restoreOptionalEndpoint } from './restore-optional-endpoint.ts';
@@ -12,6 +13,14 @@ export type Stack = (tree: Tree) => Promise<void>;
 
 /** No other generator. */
 export const backendAlone: Stack = async () => {};
+
+/** prisma's db package in `packages/db`, for the backend. */
+export const withDatabase: Stack = async (tree) => {
+  await prismaGenerator(tree, {
+    directory: 'packages/db',
+    backend: 'apps/backend',
+  });
+};
 
 /**
  * A workspace as today's generators write it: node-app's backend in

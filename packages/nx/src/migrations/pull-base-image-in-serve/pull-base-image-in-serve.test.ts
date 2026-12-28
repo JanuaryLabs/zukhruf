@@ -7,8 +7,7 @@ import { test } from '@zukhruf/parameterized-test';
 import nodeAppGenerator from '../../generators/node-app/generator.ts';
 import { noSyntaxLine } from '../../generators/node-app/server-build/build-stages.ts';
 import type { Bundler } from '../../generators/node-app/server-build/server-builds.ts';
-import prismaGenerator from '../../generators/prisma/generator.ts';
-import { type Stack, backendToday } from '../../testing/backend-today.ts';
+import { backendToday, withDatabase } from '../../testing/backend-today.ts';
 import { readManifest } from '../../testing/generated-json.ts';
 import { fileContents, generatedFile } from '../../testing/generator-tree.ts';
 import { replaceIn, replaceText } from '../../testing/replace-in.ts';
@@ -29,10 +28,6 @@ const pullTarget = {
 };
 const byHand = `By hand: give ${root} the target ${JSON.stringify({ [pull]: pullTarget })}`;
 const dependency = `put "${pull}" in the dependsOn of serve`;
-
-const withDatabase: Stack = async (tree) => {
-  await prismaGenerator(tree, { directory: 'packages/db', backend: root });
-};
 
 type Targets = Record<string, Record<string, unknown>>;
 

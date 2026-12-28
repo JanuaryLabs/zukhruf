@@ -55,6 +55,7 @@ const service = `  # @zukhruf/nx:node-app adds this service when it is missing, 
         BUILD_SHA: \${BUILD_SHA:-local}
       target: \${BACKEND_WATCH:+watch}
     environment:
+      NODE_COMPILE_CACHE: \${BACKEND_WATCH:+/tmp/node-compile-cache}
       NODE_ENV: production
       NODE_NO_WARNINGS: '1'
       OTEL_LOG_LEVEL: \${OTEL_LOG_LEVEL:-warn}
@@ -87,7 +88,7 @@ const service = `  # @zukhruf/nx:node-app adds this service when it is missing, 
 /** The service of an app of --bundler=none, whose image has the source. */
 const sourceService = service
   .replace('      target: ${BACKEND_WATCH:+watch}\n', '')
-  .replace(/ {4}environment:\n {6}NODE_ENV: production\n.*\n.*\n/, '')
+  .replace(/ {6}NODE_ENV: production\n.*\n.*\n/, '')
   .replaceAll('${BACKEND_WATCH:+-watch}', '')
   .replace('target: /workspace/', 'target: /app/');
 
@@ -438,6 +439,10 @@ void test.each(['esbuild', 'none'] as const, (bundler) =>
       './apps/backend/src/instrumentation.ts',
       'apps/backend/src/server.ts',
     ]);
+    assert.equal(
+      asRecord(backend['environment'])?.['NODE_COMPILE_CACHE'],
+      '/tmp/node-compile-cache',
+    );
     assert.deepEqual(backend['build'], {
       context: root,
       dockerfile: 'apps/backend/Dockerfile',
@@ -499,6 +504,10 @@ void test.each(['', 'BACKEND_WATCH=true\n'], (watch) =>
     });
     // Docker runs the CMD of the image.
     assert.equal(backend['command'], null);
+    assert.equal(
+      asRecord(backend['environment'])?.['NODE_COMPILE_CACHE'],
+      undefined,
+    );
   }),
 );
 
@@ -509,6 +518,8 @@ const bind = {
   NODE_ENV: 'production',
   NODE_NO_WARNINGS: '1',
   OTEL_LOG_LEVEL: 'warn',
+  // Node keeps no cache for an empty value.
+  NODE_COMPILE_CACHE: '',
 };
 
 void test.each(

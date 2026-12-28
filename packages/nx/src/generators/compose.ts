@@ -171,7 +171,8 @@ function addResources(
 /**
  * Adds keys to services that are there, by name, and keeps each value that they
  * have. Returns false, and writes nothing, when a service is missing or a key
- * has no place in it, such as a variable in an `environment` that is a list.
+ * has no place in it, such as a variable in an `environment` that is a list or
+ * that an anchor, on it or above it, shares with another service.
  */
 export function addToComposeServices(
   tree: Tree,
@@ -181,14 +182,69 @@ export function addToComposeServices(
   const before = readServices(text);
   const document = parseDocument(text, asWritten);
   if (whyNotEditable(document, text) !== undefined) return false;
-  const isAdded = Object.entries(additions).every(([name, keys]) => {
-    const service = document.getIn(['services', name], true);
-    return isMap(service) && addMissing(service, valueNode(keys));
-  });
+  const isAdded = Object.entries(additions).every(([name, keys]) =>
+    addToService(document, name, keys),
+  );
   if (!isAdded) return false;
   if (!isDeepStrictEqual(readServices(document.toString()), before))
     writeDocument(tree, document);
   return true;
+}
+
+/**
+ * Adds variables to a service as `addToComposeServices` does, but where
+ * node-app writes them: above those that the service has, or after its `build`
+ * when it has none. A comment above its first variable stays above that one.
+ */
+export function addFirstVariables(
+  tree: Tree,
+  name: string,
+  variables: Record<string, string>,
+): boolean {
+  const text = tree.read(composePath, 'utf-8') ?? '';
+  const document = parseDocument(text, asWritten);
+  if (whyNotEditable(document, text) !== undefined) return false;
+  const service = document.getIn(['services', name], true);
+  if (!isMap(service)) return false;
+  const own = service.items.find(({ key }) => String(key) === 'environment');
+  const count = isMap(own?.value) ? own.value.items.length : 0;
+  if (!addToService(document, name, { environment: variables })) return false;
+  if (own === undefined) {
+    const build = service.items.findIndex(({ key }) => String(key) === 'build');
+    if (build !== -1)
+      service.items.splice(build + 1, 0, ...service.items.splice(-1));
+  } else if (isMap(own.value)) {
+    if (own.value.items.length === count) return true;
+    giveCommentToFirstKey(own.key, own.value, text);
+    own.value.items.unshift(...own.value.items.splice(count));
+  }
+  writeDocument(tree, document);
+  return true;
+}
+
+/** yaml gives a comment above the first key of a block to its map, below a comment beside the key of the map, which stays there. */
+function giveCommentToFirstKey(key: unknown, map: YAMLMap, text: string): void {
+  const first = map.items[0]?.key;
+  if (
+    map.flow === true ||
+    map.commentBefore == null ||
+    !isNode(first) ||
+    !isNode(key) ||
+    !key.range ||
+    !map.range
+  )
+    return;
+  // Not \s: a newline before the # is a comment on its own line.
+  const isBeside = /^.*[ \t]#/.test(text.slice(key.range[1], map.range[0]));
+  const lines = map.commentBefore.split('\n');
+  const kept = isBeside ? 1 : 0;
+  if (lines.length === kept) return;
+  // An empty line of a comment is a blank line of the file.
+  const isAfterBlank = isBeside && lines[1] === '';
+  first.commentBefore = lines.slice(isAfterBlank ? 2 : kept).join('\n');
+  first.spaceBefore = isAfterBlank || map.spaceBefore === true;
+  map.commentBefore = lines.slice(0, kept).join('\n');
+  map.spaceBefore = false;
 }
 
 /** Adds a line to the volumes of a service. Returns false, and writes nothing, when the service has no list of its own. */
@@ -266,17 +322,36 @@ export function replaceComposeValue(
   );
 }
 
-function addMissing(own: YAMLMap, next: YAMLMap): boolean {
+function addToService(
+  document: Document,
+  name: string,
+  keys: Definition,
+): boolean {
+  const services = document.get('services', true);
+  const service = document.getIn(['services', name], true);
+  return (
+    isMap(services) &&
+    isMap(service) &&
+    addMissing(service, valueNode(keys), services.anchor !== undefined)
+  );
+}
+
+function addMissing(
+  own: YAMLMap,
+  next: YAMLMap,
+  isParentShared: boolean,
+): boolean {
+  const isShared = isParentShared || own.anchor !== undefined;
   return next.items.every((item) => {
     const current = own.get(item.key, true);
     if (current === undefined) {
-      // Its aliases would get the key too, and a merge key can hold it already.
-      if (own.anchor !== undefined || own.has('<<')) return false;
+      // The aliases would get the key too, and a merge key can hold it already.
+      if (isShared || own.has('<<')) return false;
       own.items.push(item);
       return true;
     }
     if (!isMap(item.value)) return true;
-    return isMap(current) && addMissing(current, item.value);
+    return isMap(current) && addMissing(current, item.value, isShared);
   });
 }
 

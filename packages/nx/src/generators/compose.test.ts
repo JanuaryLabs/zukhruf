@@ -6,6 +6,7 @@ import { generatedFile, generatorTree } from '../testing/generator-tree.ts';
 import authGenerator from './auth/generator.ts';
 import {
   addComposeService,
+  addToComposeServices,
   moveComposeService,
   replaceComposeValue,
 } from './compose.ts';
@@ -266,6 +267,30 @@ void test.each(
       addComposeService(tree, cache);
 
       assert.equal(generatedFile(tree, 'compose.yml'), content);
+    }),
+);
+
+void test.each(
+  [
+    'services:\n  cache: &own\n    environment:\n      A: 1\n  other: *own\n',
+    'services:\n  cache:\n    environment: &own\n      A: 1\n  other:\n    environment: *own\n',
+    'services: &own\n  cache:\n    environment:\n      A: 1\nx-other: *own\n',
+  ],
+  (own) =>
+    test(`a map that an anchor shares gets no key, and one that has each key is as asked: ${JSON.stringify(own)}`, () => {
+      const tree = generatorTree();
+      tree.write('compose.yml', own);
+
+      const isAdded = addToComposeServices(tree, {
+        cache: { environment: { B: '2' } },
+      });
+      const isThere = addToComposeServices(tree, {
+        cache: { environment: { A: '2' } },
+      });
+
+      assert.equal(isAdded, false);
+      assert.equal(isThere, true);
+      assert.equal(generatedFile(tree, 'compose.yml'), own);
     }),
 );
 

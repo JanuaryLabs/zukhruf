@@ -5,22 +5,14 @@ import type { Tree } from '@nx/devkit';
 import { test } from '@zukhruf/parameterized-test';
 
 import authGenerator from '../../generators/auth/generator.ts';
-import prismaGenerator from '../../generators/prisma/generator.ts';
 import reactAppGenerator from '../../generators/react-app/generator.ts';
-import { backendToday } from '../../testing/backend-today.ts';
+import { backendToday, withDatabase } from '../../testing/backend-today.ts';
 import { fileContents, generatedFile } from '../../testing/generator-tree.ts';
 import { replaceIn } from '../../testing/replace-in.ts';
 import allowHostOfAuthServer from './allow-host-of-auth-server.ts';
 
 const path = 'apps/backend/src/startup.ts';
 const before = 'allowedOrigins.map((origin) => new URL(origin).host)';
-
-const withDatabase = async (tree: Tree) => {
-  await prismaGenerator(tree, {
-    directory: 'packages/db',
-    backend: 'apps/backend',
-  });
-};
 
 const withAuth = async (tree: Tree) => {
   await withDatabase(tree);

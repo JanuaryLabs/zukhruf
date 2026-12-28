@@ -39,6 +39,11 @@ export const pulledKeys = {
 /** The HEALTHCHECK of the image has no start interval, so Docker would ask for the first time after 5 s. */
 export const healthcheck = { start_period: '60s', start_interval: '250ms' };
 
+/** Only for the watch: the start that fills the cache is slower than one with none (#11732). */
+export const compileCache = (name: string) => ({
+  NODE_COMPILE_CACHE: `\${${variablePrefix(name)}_WATCH:+/tmp/node-compile-cache}`,
+});
+
 /** The service of an app always has its two parts. */
 export interface AppServiceKeys extends ServiceKeys {
   parts: NonNullable<ServiceKeys['parts']>;
@@ -96,9 +101,9 @@ export function appService(
               ? {}
               : { target: `\${${variable}_WATCH:+${watchStage.name}}` }),
           },
-          ...(watchStage.environment === undefined
-            ? {}
-            : { environment: watchStage.environment }),
+          // The key that always stays is first: yaml gives a comment above the first key to the
+          // map, and a switch of --bundler must see a comment above a key that goes.
+          environment: { ...compileCache(name), ...watchStage.environment },
           // Unset, the variable leaves it empty, and Docker then runs the CMD of the image.
           command: `\${${variable}_WATCH:+node --watch ${sourceArguments(projectRoot).join(' ')}}`,
           develop: {

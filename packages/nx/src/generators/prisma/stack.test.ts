@@ -329,7 +329,7 @@ void test.each(
       change: 'an environment that is a list',
       make: (compose: string) =>
         compose.replace(
-          /environment:\n {6}NODE_ENV: production\n.*\n.*\n/,
+          /environment:\n {6}NODE_COMPILE_CACHE: .*\n(?: {6}.*\n)+/,
           'environment:\n      - NODE_ENV=production\n',
         ),
     },
