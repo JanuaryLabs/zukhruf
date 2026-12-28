@@ -47,7 +47,7 @@ An exit code of 130 is not the same as a death by SIGINT. A Bash script stops it
 
 ## Handle a second stop request
 
-The first stop request removes the termination signal listeners of the package. Thus a second termination signal gets the default action, and the process ends at once. Use this when the cleanup does not end. For example, a read from a pipe that no program writes waits in the thread pool of Node.js, and no signal can stop it. The second Ctrl-C ends the process.
+The first stop request removes the termination signal listeners of the package. Thus a second termination signal gets the default action, and the process ends at once. As PID 1 of a container it does not: the kernel applies no default action there, so the second signal does nothing, and the deadline of the supervisor ends a cleanup that does not end ([Run in a container](#run-in-a-container)). Use the second signal when the cleanup does not end. For example, a read from a pipe that no program writes waits in the thread pool of Node.js, and no signal can stop it. The second Ctrl-C ends the process.
 
 The package has no timer. The supervisor owns the deadline of a shutdown:
 

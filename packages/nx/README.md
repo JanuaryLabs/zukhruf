@@ -1708,7 +1708,7 @@ SIGTERM, SIGINT, SIGHUP or a crash stops a backend. A crash is an exception that
 
 While it serves, the server keeps an idle keep-alive connection for 130 s. This is above the 90 s for which Traefik keeps an idle connection to a backend, so the proxy closes first ([ADR 0045](./docs/adr/0045-a-backend-stops-through-shutdown-on-the-server-of-node-and-terminus-leaves.md)).
 
-A second termination signal during these steps ends the process at once, with no cleanup. The server has no route that answers 503 while it stops: write one when a load balancer reads it.
+In the image, where the server is PID 1, a second termination signal during these steps does nothing: the kernel does not apply the default action of a signal to PID 1, so the cleanup goes on, and the grace time of Docker is the limit. On a host, or behind an init process, a second termination signal ends the process at once, with no cleanup. The server has no route that answers 503 while it stops: write one when a load balancer reads it.
 
 ### The commit of an image
 
