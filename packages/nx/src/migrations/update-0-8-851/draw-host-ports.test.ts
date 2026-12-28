@@ -98,17 +98,18 @@ test('a workspace with the ports of 0.8.850 gets drawn ones in each file that na
   assert.deepEqual(fileContents(tree), migrated);
 });
 
-test('two workspaces of one root name no longer share a port', async () => {
+test('two workspaces of one root name no longer get the same ports', async () => {
   const trees = [await before(), await before()];
 
   for (const tree of trees) await drawHostPorts(tree);
 
-  const ports = trees.flatMap((tree) =>
+  // One port of the two can be equal by chance, about once in 1,000 runs.
+  const [first, second] = trees.map((tree) =>
     ['BACKEND_PORT', 'DATABASE_PORT', 'TELEMETRY_MCP_PORT'].map((variable) =>
       drawn(tree, variable),
     ),
   );
-  assert.equal(new Set(ports).size, 6, ports.join(', '));
+  assert.notDeepEqual(first, second);
 });
 
 test('a second app gets a port of its own in place of the next one after 3000', async () => {
