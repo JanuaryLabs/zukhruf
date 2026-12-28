@@ -13,6 +13,16 @@ export class Shutdown implements Disposable {
     get signal(): AbortSignal;
 }
 
+// @public
+export type TerminationSignal = 'SIGINT' | 'SIGTERM' | 'SIGHUP';
+
+// @public
+export class TerminationSignalReceived extends DOMException {
+    constructor(terminationSignal: TerminationSignal);
+    // (undocumented)
+    readonly terminationSignal: TerminationSignal;
+}
+
 // (No @packageDocumentation comment for this package)
 
 ```

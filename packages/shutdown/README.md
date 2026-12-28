@@ -24,7 +24,7 @@ await pipeline.run({ signal: shutdown.signal });
 
 The user presses Ctrl-C while the pipeline runs. Then:
 
-1. The signal aborts. Its reason is a `DOMException` with the name `AbortError` and the message `The process received SIGINT`.
+1. The signal aborts. Its reason is a `TerminationSignalReceived`: a `DOMException` with the name `AbortError`, the message `The process received SIGINT` and the `terminationSignal` `'SIGINT'`. The reason of a crash is not one: [Handle a crash](#handle-a-crash) shows how to tell the two causes apart.
 2. The pipeline stops at its next check of the signal, and `run()` returns.
 3. The `using` scopes end in reverse order: `warehouse` closes, then `shutdown`.
 4. The event loop has no more work. Node.js emits `'exit'`.
@@ -62,9 +62,20 @@ The package has no timer. The supervisor owns the deadline of a shutdown:
 A crash is an exception that no code catches, or a rejection that no code handles. Without the package, Node.js writes the error and ends the process at once. With the package, a crash is a stop request:
 
 1. The package writes the error to standard error.
-2. The signal aborts. Its reason is the error of the crash.
+2. The signal aborts. Its reason is the error of the crash, not a `TerminationSignalReceived`.
 3. The work stops, and the cleanup runs, as for a termination signal.
 4. The process exits with code 1.
+
+To tell a crash from a termination signal, check the class of the reason before the scope of the `Shutdown` ends. For example, log only a crash as an error:
+
+```ts
+const { aborted, reason } = shutdown.signal;
+if (aborted && !(reason instanceof TerminationSignalReceived)) {
+  logger.error('The program crashed', { error: reason });
+}
+```
+
+Do not compare the name or the message of the reason. A rejection that no code handles can have an `AbortError` as its reason too, and it is a crash ([ADR 0004](./docs/adr/0004-the-reason-of-a-termination-signal-is-a-public-class.md)).
 
 A second crash gets the default of Node.js: it writes the error and ends the process at once. A termination signal after the crash also ends the process at once.
 
@@ -175,12 +186,20 @@ export class Shutdown implements Disposable {
   /** Removes the listeners and aborts the signal. A stop request that came before stays. */
   [Symbol.dispose](): void;
 }
+
+export type TerminationSignal = 'SIGINT' | 'SIGTERM' | 'SIGHUP';
+
+/** The reason of the signal when a termination signal is the cause. After a crash, the reason is the error. */
+export class TerminationSignalReceived extends DOMException {
+  constructor(terminationSignal: TerminationSignal);
+  readonly terminationSignal: TerminationSignal;
+}
 ```
 
 | Call or event                       | What the package does                                                                                                                                                                                     |
 | ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `new Shutdown()`                    | `process.on()` for SIGINT, SIGTERM, SIGHUP, `'uncaughtException'`, `'unhandledRejection'` and `'exit'`                                                                                                    |
-| The first termination signal        | `process.off()` for each termination signal listener of the package, then `AbortController.abort()` with the `AbortError`                                                                                 |
+| The first termination signal        | `process.off()` for each termination signal listener of the package, then `AbortController.abort()` with a `TerminationSignalReceived`                                                                    |
 | The first crash                     | `console.error()` of the error, `process.off()` for each termination signal and crash listener of the package, then `abort()` with the error                                                              |
 | A crash after a termination signal  | `console.error()` of the error, then `process.exit()`. The `'exit'` listener then ends the process by the signal                                                                                          |
 | `'exit'` after a termination signal | `process.removeAllListeners()` for that termination signal, then `process.kill(process.pid, signal)`. When the process still runs: `process.exitCode = 128 + n` (`util.convertProcessSignalToExitCode()`) |
@@ -199,3 +218,4 @@ export class Shutdown implements Disposable {
 - [ADR 0001](./docs/adr/0001-the-process-dies-by-its-termination-signal-after-the-cleanup.md): the process dies by its termination signal after the cleanup.
 - [ADR 0002](./docs/adr/0002-only-the-first-stop-request-starts-a-shutdown.md): only the first stop request starts a shutdown.
 - [ADR 0003](./docs/adr/0003-a-crash-starts-a-shutdown.md): a crash starts a shutdown.
+- [ADR 0004](./docs/adr/0004-the-reason-of-a-termination-signal-is-a-public-class.md): the reason of a termination signal is a public class.

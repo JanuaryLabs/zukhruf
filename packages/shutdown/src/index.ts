@@ -1,1 +1,5 @@
-export { Shutdown } from './shutdown.ts';
+export {
+  Shutdown,
+  TerminationSignalReceived,
+  type TerminationSignal,
+} from './shutdown.ts';

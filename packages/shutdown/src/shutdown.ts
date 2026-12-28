@@ -1,11 +1,16 @@
 import { convertProcessSignalToExitCode } from 'node:util';
 
-const terminationSignals = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
+/** The termination signals that start a shutdown: a caller reads which one came from {@link TerminationSignalReceived.terminationSignal}. */
+export type TerminationSignal = 'SIGINT' | 'SIGTERM' | 'SIGHUP';
 
-type TerminationSignal = (typeof terminationSignals)[number];
+const terminationSignals: readonly TerminationSignal[] = [
+  'SIGINT',
+  'SIGTERM',
+  'SIGHUP',
+];
 
-/** The reason of the signal when a termination signal is the cause. */
-class TerminationSignalReceived extends DOMException {
+/** `shutdown.signal.reason instanceof TerminationSignalReceived` means that a termination signal is the cause; any other reason of a stop request is the error of a crash. */
+export class TerminationSignalReceived extends DOMException {
   readonly terminationSignal: TerminationSignal;
 
   constructor(terminationSignal: TerminationSignal) {

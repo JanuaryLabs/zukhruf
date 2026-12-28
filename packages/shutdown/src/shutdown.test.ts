@@ -465,6 +465,78 @@ describe('Shutdown', () => {
   );
 
   void test.each(
+    ['SIGINT', 'SIGTERM', 'SIGHUP'] as const,
+    (terminationSignal) =>
+      test(`after ${terminationSignal}, the reason is a TerminationSignalReceived whose terminationSignal is ${terminationSignal}`, async (t) => {
+        // Arrange
+        await using program = await run(
+          t.signal,
+          `
+            import { aborted } from 'node:util';
+            import { Shutdown, TerminationSignalReceived } from '@zukhruf/shutdown';
+
+            using shutdown = new Shutdown();
+            const work = setInterval(() => {}, 1_000);
+            console.log('ready');
+            await aborted(shutdown.signal, work);
+            clearInterval(work);
+            const { reason } = shutdown.signal;
+            console.log(\`\${reason instanceof TerminationSignalReceived} \${reason.terminationSignal}\`);
+          `,
+        );
+        await program.wrote('ready');
+
+        // Act
+        program.send(terminationSignal);
+        const { stdout } = await program.ended();
+
+        // Assert
+        assert.deepEqual(stdout, ['ready', `true ${terminationSignal}`]);
+      }),
+  );
+
+  const crashes = [
+    {
+      crash: 'an uncaught exception',
+      code: `setTimeout(() => {
+               throw new Error('the work crashed');
+             });`,
+      reason: 'Error: the work crashed',
+    },
+    {
+      crash: 'an unhandled rejection with an AbortError',
+      code: `void Promise.reject(new DOMException('the request was aborted', 'AbortError'));`,
+      reason: 'AbortError: the request was aborted',
+    },
+  ];
+  void test.each(crashes, ({ crash, code, reason }) =>
+    test(`after ${crash}, the reason is not a TerminationSignalReceived`, async (t) => {
+      // Arrange
+      await using program = await run(
+        t.signal,
+        `
+          import { aborted } from 'node:util';
+          import { Shutdown, TerminationSignalReceived } from '@zukhruf/shutdown';
+
+          using shutdown = new Shutdown();
+          const work = setInterval(() => {}, 1_000);
+          ${code}
+          await aborted(shutdown.signal, work);
+          clearInterval(work);
+          const { reason } = shutdown.signal;
+          console.log(\`\${reason instanceof TerminationSignalReceived} \${reason}\`);
+        `,
+      );
+
+      // Act
+      const { stdout } = await program.ended();
+
+      // Assert
+      assert.deepEqual(stdout, [`false ${reason}`]);
+    }),
+  );
+
+  void test.each(
     ['using shutdown = new Shutdown();', 'const shutdown = new Shutdown();'],
     (declaration) =>
       test.each([0, 3], (exitCode) =>

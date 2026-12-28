@@ -25,7 +25,7 @@ The `AbortSignal` of a `Shutdown`. It aborts at the first stop request, or when 
 _Avoid_: Token (Go and .NET use context and cancellation token for the same thing)
 
 **Cause**:
-The first stop request, as the reason of the signal gives it: a `DOMException` with the name `AbortError` that names the termination signal, or the error of the crash.
+The first stop request, as the reason of the signal gives it. For a termination signal, the reason is a `TerminationSignalReceived` that names it. For a crash, the reason is the error of the crash.
 _Avoid_: Reason alone (a reason can also tell that the scope ended)
 
 **Cleanup**:
