@@ -313,6 +313,9 @@ jobs:
           expect "a first release" "$(cat out)" "$(printf 'version=0.1.1\ntagged=false')"
           expect "a's manifest" "$(node -p "require('./packages/a/package.json').version")" "0.1.1"
 
+      - name: The versions of new migrations
+        run: node --test .github/actions/nx-release-version/version.test.mjs
+
   release-tag:
     runs-on: ubuntu-latest
     timeout-minutes: 5

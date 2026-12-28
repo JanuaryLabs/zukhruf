@@ -88,6 +88,28 @@ async function narrowTypescriptEslint(root: string) {
   await writeFile(path, JSON.stringify(manifest, null, 2));
 }
 
+const MIGRATIONS = z.looseObject({
+  packageJsonUpdates: z.record(z.string(), z.unknown()),
+});
+
+// Appends entries with no version, which the release numbers, to the
+// packageJsonUpdates of migrations.json, in this order.
+async function addUnnumberedUpdates(
+  root: string,
+  updates: Readonly<Record<string, object>>,
+) {
+  const path = join(root, 'packages/nx/migrations.json');
+  const migrations = MIGRATIONS.parse(JSON.parse(await readFile(path, 'utf8')));
+  Object.assign(migrations.packageJsonUpdates, updates);
+  await writeFile(path, JSON.stringify(migrations, null, 2));
+}
+
+const moves = (version: string) => ({
+  packages: {
+    'typescript-eslint': { version, alwaysAddToPackageJson: false },
+  },
+});
+
 test('the peer-dependencies step skips a commit that stages no file that the check reads', async () => {
   // Arrange
   await using folder = await workspace();
@@ -194,4 +216,47 @@ test('the peer-dependencies step checks the staged manifest, not the working cop
 
   // Assert
   assert.equal(outcome.kind, 'fail');
+});
+
+test('an update with no version is newer than each numbered one, and a later one than an earlier one', async () => {
+  // Arrange
+  await using folder = await workspace();
+  await narrowTypescriptEslint(folder.path);
+  await addUnnumberedUpdates(folder.path, {
+    'typescript-eslint-998': moves('998.0.0'),
+    'typescript-eslint-999': moves('999.0.0'),
+  });
+  await stage(folder.path, '.');
+
+  // Act
+  const [outcome] = await preCommit(
+    { root: folder.path, environment: process.env },
+    [new PeerDependencies()],
+  );
+  assert.ok(outcome);
+
+  // Assert
+  assert.equal(outcome.kind, 'pass');
+});
+
+test('the peer-dependencies step names an update with no version by its key', async () => {
+  // Arrange
+  await using folder = await workspace();
+  await narrowTypescriptEslint(folder.path);
+  await addUnnumberedUpdates(folder.path, {
+    'typescript-eslint-999': moves('999.0.0'),
+    'typescript-eslint-998': moves('998.0.0'),
+  });
+  await stage(folder.path, '.');
+
+  // Act
+  const [outcome] = await preCommit(
+    { root: folder.path, environment: process.env },
+    [new PeerDependencies()],
+  );
+  assert.ok(outcome);
+
+  // Assert
+  assert.equal(outcome.kind, 'fail');
+  assert.match(outcome.message, /typescript-eslint-998 moves it to 998\.0\.0/);
 });

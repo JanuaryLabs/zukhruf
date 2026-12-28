@@ -25,7 +25,7 @@ interface Manifest {
 }
 
 interface PackageJsonUpdate {
-  version: string;
+  version?: string;
   packages: Record<
     string,
     { version: string; alwaysAddToPackageJson?: boolean }
@@ -90,9 +90,19 @@ function peersThatMigrateDoesNotMove(
       (name) =>
         `versions.ts pins ${name} as an npm alias, which packageJsonUpdates cannot write: decide how nx migrate moves it, then name it beside typescript in tools/peer-dependencies`,
     );
-  const updates = Object.values(migrations.packageJsonUpdates ?? {}).toSorted(
-    (a, b) => rcompare(a.version, b.version),
-  );
+  const entries = Object.entries(migrations.packageJsonUpdates ?? {});
+  // The release gives an entry with no version its number, so it is the newest.
+  const unnumbered = entries
+    .flatMap(([key, { version, packages }]) =>
+      version === undefined ? [{ label: key, packages }] : [],
+    )
+    .toReversed();
+  const numbered = entries
+    .flatMap(([, { version, packages }]) =>
+      version === undefined ? [] : [{ label: version, packages }],
+    )
+    .toSorted((a, b) => rcompare(a.label, b.label));
+  const updates = [...unnumbered, ...numbered];
 
   const outOfRange: string[] = [];
   for (const manifest of published) {
@@ -106,13 +116,13 @@ function peersThatMigrateDoesNotMove(
       ) {
         continue;
       }
-      const [newest] = updates.flatMap(({ version, packages }) => {
+      const [newest] = updates.flatMap(({ label, packages }) => {
         const target = packages[peer]?.version;
-        return target === undefined ? [] : [{ version, target }];
+        return target === undefined ? [] : [{ label, target }];
       });
       if (newest && satisfies(newest.target, range)) continue;
       const moved = newest
-        ? `${newest.version} moves it to ${newest.target}`
+        ? `${newest.label} moves it to ${newest.target}`
         : 'no packageJsonUpdates entry';
       outOfRange.push(
         `${peer} ${range} of ${manifest.name}: ${moved} (packages/nx/migrations.json)`,
@@ -120,12 +130,12 @@ function peersThatMigrateDoesNotMove(
     }
   }
 
-  const addedEverywhere = updates.flatMap(({ version, packages }) =>
+  const addedEverywhere = updates.flatMap(({ label, packages }) =>
     Object.entries(packages)
       .filter(([, update]) => update.alwaysAddToPackageJson !== false)
       .map(
         ([name]) =>
-          `packageJsonUpdates ${version} ${name}: alwaysAddToPackageJson is not false, so nx migrate adds it to a repo that does not declare it (packages/nx/migrations.json)`,
+          `packageJsonUpdates ${label} ${name}: alwaysAddToPackageJson is not false, so nx migrate adds it to a repo that does not declare it (packages/nx/migrations.json)`,
       ),
   );
 
