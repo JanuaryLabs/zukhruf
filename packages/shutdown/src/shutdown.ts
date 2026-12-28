@@ -1,4 +1,5 @@
 import { convertProcessSignalToExitCode } from 'node:util';
+import { isMainThread } from 'node:worker_threads';
 
 /** The termination signals that start a shutdown: a caller reads which one came from {@link TerminationSignalReceived.terminationSignal}. */
 export type TerminationSignal = 'SIGINT' | 'SIGTERM' | 'SIGHUP';
@@ -17,6 +18,47 @@ export class TerminationSignalReceived extends DOMException {
     super(`The process received ${terminationSignal}`, 'AbortError');
     this.terminationSignal = terminationSignal;
   }
+}
+
+// Only as PID 1 does the package end the process itself (ADR 0005). A worker
+// thread of PID 1 has the same process.pid, but its exit ends only the worker.
+const isPidOne = isMainThread && process.pid === 1;
+
+// Here the process cannot run /bin/sh: the image has none, this user may not
+// run it, or the permission model refuses it.
+const execveRefused: ReadonlySet<unknown> = new Set([
+  'ENOENT',
+  'EACCES',
+  'ERR_ACCESS_DENIED',
+]);
+
+// The exit of Node.js waits for each call in the thread pool, with no limit.
+// execve replaces the program in the same process, and the kernel destroys the
+// other threads. A shell can refuse a negative status, and the kernel keeps
+// only the low 8 bits, so the package keeps them itself.
+function endWithoutTheThreadPool() {
+  try {
+    process.execve?.(
+      '/bin/sh',
+      ['sh', '-c', `exit ${Number(process.exitCode) & 0xff}`],
+      {},
+    );
+  } catch (error) {
+    if (
+      !Error.isError(error) ||
+      !('code' in error) ||
+      !execveRefused.has(error.code)
+    ) {
+      throw error;
+    }
+  }
+}
+
+// The default of Node.js emits 'exit' before it writes the error, and as PID 1
+// the process ends at 'exit', so the error would be lost.
+function endAtSecondCrash(error: unknown) {
+  console.error(error);
+  process.exit(1);
 }
 
 export class Shutdown implements Disposable {
@@ -41,6 +83,10 @@ export class Shutdown implements Disposable {
     }
     this.#stopListeningForSignals();
     this.#stopListeningForCrashes();
+    if (isPidOne) {
+      process.on('uncaughtException', endAtSecondCrash);
+      process.on('unhandledRejection', endAtSecondCrash);
+    }
     this.#controller.abort(error);
   };
 
@@ -62,6 +108,9 @@ export class Shutdown implements Disposable {
       const { exitCode } = process;
       if (exitCode === undefined || exitCode === null || exitCode === 0)
         process.exitCode = 1;
+    }
+    if (isPidOne && this.#controller.signal.aborted) {
+      endWithoutTheThreadPool();
     }
   };
 

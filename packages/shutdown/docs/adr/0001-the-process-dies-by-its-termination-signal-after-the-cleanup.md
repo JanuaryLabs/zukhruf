@@ -1,5 +1,7 @@
 # The process dies by its termination signal after the cleanup
 
+Superseded in part on 2026-12-28 (#11766) for the exit of PID 1. As PID 1, the package sets `process.exitCode` to 128 + n and then ends the process with that code through `process.execve()`, so the exit does not wait for the thread pool of Node.js ([ADR 0005](./0005-as-pid-1-the-package-ends-the-process-with-execve-so-that-the-exit-does-not-wait-for-the-thread-pool.md)).
+
 On 2026-11-02, a search of context-compiler and elt found 6 entry points that turn termination signals into a stop of their work. Three use the same lines. Two do the same with SIGINT only or with a promise, and one closes a server:
 
 ```ts

@@ -1,5 +1,7 @@
 # Only the first stop request starts a shutdown
 
+Superseded in part on 2026-12-28 (#11766) for a second crash as PID 1. As PID 1, a second crash does not get the default of Node.js: the package writes the error and ends the process at once, with exit code 1 ([ADR 0005](./0005-as-pid-1-the-package-ends-the-process-with-execve-so-that-the-exit-does-not-wait-for-the-thread-pool.md)).
+
 A shutdown can fail to end. For example, a source can wait in a read from a pipe that no program writes. The read waits in the thread pool of Node.js, and no signal stops it (context-compiler #2234). Then the user, or the supervisor, must be able to end the process.
 
 The supervisors already set a deadline: Docker sends SIGKILL after 10 s, Kubernetes after 30 s, systemd after 90 s and Nx after 5 s. In a terminal, the user presses Ctrl-C again.

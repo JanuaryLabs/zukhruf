@@ -1,5 +1,7 @@
 # A crash starts a shutdown
 
+Superseded in part on 2026-12-28 (#11766) for a crash as PID 1. As PID 1, the package sets `process.exitCode` and then ends the process with that code through `process.execve()`, so the exit does not wait for the thread pool of Node.js. On a second crash, the package writes the error and ends the process, with exit code 1 ([ADR 0005](./0005-as-pid-1-the-package-ends-the-process-with-execve-so-that-the-exit-does-not-wait-for-the-thread-pool.md)).
+
 A crash is an exception that no code catches, or a rejection that no code handles. Node.js writes the error and ends the process with exit code 1. No cleanup runs: a SQLite file is left in the middle of a write, and a Postgres client does not close its connection.
 
 The Node.js documentation of `'uncaughtException'` says: "It is not safe to resume normal operation after 'uncaughtException'." A shutdown does not resume the work. It stops the work and runs the cleanup.

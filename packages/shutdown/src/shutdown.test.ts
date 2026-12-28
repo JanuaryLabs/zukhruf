@@ -48,6 +48,74 @@ async function bundled(source: string): Promise<string> {
   return script.text;
 }
 
+/**
+ * Runs `source` as PID 1 of a container, which the disposal removes. A test
+ * that times out cancels the reads, so it reaches its disposal.
+ */
+async function runAsPidOne(
+  docker: Docker,
+  signal: AbortSignal,
+  source: string,
+  ...nodeFlags: string[]
+) {
+  if ((await docker.images.inspect(nodeImage)) === undefined) {
+    await docker.images.pull(nodeImage);
+  }
+  await using started = new AsyncDisposableStack();
+  const container = started.use(
+    await docker.containers.create({
+      Image: nodeImage,
+      OpenStdin: true,
+      Cmd: [
+        'node',
+        ...nodeFlags,
+        '--input-type=module',
+        '--eval',
+        await bundled(source),
+      ],
+    }),
+  );
+  const output = await container.attach({ signal });
+  await container.start();
+  const chunks = output[Symbol.asyncIterator]();
+  const decoders = { stdout: new TextDecoder(), stderr: new TextDecoder() };
+  const written = { stdout: '', stderr: '' };
+  const read = async (done: () => boolean) => {
+    while (!done()) {
+      const next = await chunks.next();
+      if (next.done) {
+        return;
+      }
+      const { stream, data } = next.value;
+      written[stream] += decoders[stream].decode(data, { stream: true });
+    }
+  };
+  const running = started.move();
+  return {
+    container,
+    /** Reads the output of the program until its standard output holds this text. */
+    async wrote(expected: string) {
+      await read(() => written.stdout.includes(expected));
+    },
+    /** Waits for the end of the program. */
+    async ended() {
+      await read(() => false);
+      return { exitCode: await output.exitCode, ...written };
+    },
+    async [Symbol.asyncDispose]() {
+      await running.disposeAsync();
+    },
+  };
+}
+
+// Keeps a thread of the thread pool of Node.js busy for ever: the standard
+// input of the program is a pipe that stays open, and the test writes nothing.
+const readThatNeverReturns = `
+  import { read } from 'node:fs';
+
+  read(0, Buffer.alloc(1), () => {});
+`;
+
 // The package acts on the whole process: its termination signals, its crash
 // events and the way it ends. Thus each test runs a real program in its own
 // Node.js process, and reads what the program wrote and how it ended. The
@@ -605,6 +673,34 @@ describe('Shutdown', () => {
     }),
   );
 
+  test('not as PID 1, a program that calls process.exit() after the cleanup of a crash lives on while a call in the thread pool never returns, until a termination signal ends it', async (t) => {
+    // Arrange
+    await using program = await run(
+      t.signal,
+      `
+        import { once } from 'node:events';
+        import { Shutdown } from '@zukhruf/shutdown';
+        ${readThatNeverReturns}
+        const shutdown = new Shutdown();
+        process.on('exit', () => console.log('Node.js ends the process'));
+        setTimeout(() => {
+          throw new Error('the work crashed');
+        });
+        await once(shutdown.signal, 'abort');
+        process.exit();
+      `,
+    );
+    await program.wrote('Node.js ends the process');
+
+    // Act
+    // Only a process that is still alive can die by this signal.
+    program.send('SIGTERM');
+    const { end } = await program.ended();
+
+    // Assert
+    assert.deepEqual(end, { signal: 'SIGTERM' });
+  });
+
   test('with no stop request, a program that sets exit code 1 and calls process.exit(), while a timer still runs, exits with code 1', async (t) => {
     // Arrange
     await using program = await run(
@@ -857,6 +953,283 @@ describe('Shutdown', () => {
         );
       },
     ),
+  );
+
+  const crashesAsPidOne = [
+    { failureCode: 'no failure code', code: '', exitCode: 1 },
+    {
+      failureCode: 'the failure code 3',
+      code: 'process.exitCode = 3;',
+      exitCode: 3,
+    },
+    {
+      failureCode: 'the failure code -1',
+      code: 'process.exitCode = -1;',
+      exitCode: 255,
+    },
+  ];
+  void test.each(crashesAsPidOne, ({ failureCode, code, exitCode }) =>
+    test(
+      `as PID 1 in a container, a crash ends a program that sets ${failureCode} with exit code ${exitCode} while a call in the thread pool never returns`,
+      { skip: noEngine },
+      async (t) => {
+        // Arrange
+        await using docker = await Docker.connect({
+          clock: globalThis,
+          environment: process.env,
+        });
+        await using program = await runAsPidOne(
+          docker,
+          t.signal,
+          `
+            import { once } from 'node:events';
+            import { Shutdown } from '@zukhruf/shutdown';
+            ${readThatNeverReturns}
+            const shutdown = new Shutdown();
+            setTimeout(() => {
+              throw new Error('the work crashed');
+            });
+            await once(shutdown.signal, 'abort');
+            console.log('cleanup ran');
+            ${code}
+            process.exit();
+          `,
+        );
+
+        // Act
+        const { exitCode: ended, stdout, stderr } = await program.ended();
+
+        // Assert
+        assert.equal(ended, exitCode);
+        assert.equal(stdout, 'cleanup ran\n');
+        assert.match(stderr, /Error: the work crashed/);
+      },
+    ),
+  );
+
+  test(
+    'as PID 1 in a container, a docker stop ends the process with exit code 143 while a call in the thread pool never returns',
+    { skip: noEngine },
+    async (t) => {
+      // Arrange
+      await using docker = await Docker.connect({
+        clock: globalThis,
+        environment: process.env,
+      });
+      await using program = await runAsPidOne(
+        docker,
+        t.signal,
+        `
+          import { once } from 'node:events';
+          import { Shutdown } from '@zukhruf/shutdown';
+          ${readThatNeverReturns}
+          const shutdown = new Shutdown();
+          console.log('ready');
+          await once(shutdown.signal, 'abort');
+          console.log('cleanup ran');
+          process.exit();
+        `,
+      );
+      await program.wrote('ready\n');
+
+      // Act
+      // Docker sends SIGTERM, and SIGKILL to a process that is alive after `t`
+      // seconds: exit code 137.
+      await program.container.stop({ t: 5 });
+      const { exitCode, stdout } = await program.ended();
+
+      // Assert
+      assert.equal(exitCode, 143);
+      assert.equal(stdout, 'ready\ncleanup ran\n');
+    },
+  );
+
+  const secondCrashesAsPidOne = [
+    {
+      cause: 'a crash',
+      code: `setTimeout(() => {
+               throw new Error('the work crashed');
+             });`,
+      exitCode: 1,
+    },
+    {
+      cause: 'SIGTERM',
+      code: `process.kill(process.pid, 'SIGTERM');`,
+      exitCode: 143,
+    },
+  ];
+  void test.each(secondCrashesAsPidOne, ({ cause, code, exitCode }) =>
+    test(
+      `as PID 1 in a container, a crash during the cleanup of ${cause} writes its error and ends the process at once, with exit code ${exitCode}`,
+      { skip: noEngine },
+      async (t) => {
+        // Arrange
+        await using docker = await Docker.connect({
+          clock: globalThis,
+          environment: process.env,
+        });
+        await using program = await runAsPidOne(
+          docker,
+          t.signal,
+          `
+            import { once } from 'node:events';
+            import { Shutdown } from '@zukhruf/shutdown';
+            ${readThatNeverReturns}
+            const shutdown = new Shutdown();
+            const aborted = once(shutdown.signal, 'abort');
+            ${code}
+            await aborted;
+            console.log('cleanup started');
+            setTimeout(() => {
+              throw new Error('the cleanup crashed');
+            });
+            setInterval(() => {}, 1_000);
+          `,
+        );
+
+        // Act
+        const { exitCode: ended, stdout, stderr } = await program.ended();
+
+        // Assert
+        assert.equal(ended, exitCode);
+        assert.equal(stdout, 'cleanup started\n');
+        assert.match(stderr, /Error: the cleanup crashed/);
+      },
+    ),
+  );
+
+  // In these programs process.execve() throws, so Node.js ends the process, and
+  // the 'exit' listener that comes after the one of the Shutdown runs too.
+  const withoutShell = [
+    {
+      place: 'with no /bin/sh in the image',
+      flags: [],
+      code: `rmSync('/bin/sh');`,
+    },
+    {
+      place: 'with a /bin/sh that the user may not run',
+      flags: [],
+      code: `chmodSync('/bin/sh', 0o600);`,
+    },
+    {
+      place: 'under the permission model with no --allow-child-process',
+      flags: ['--permission', '--allow-fs-read=*'],
+      code: '',
+    },
+  ];
+  void test.each(withoutShell, ({ place, flags, code }) =>
+    test(
+      `as PID 1 in a container, ${place}, a crash still ends the process with the failure code that the program set`,
+      { skip: noEngine },
+      async (t) => {
+        // Arrange
+        await using docker = await Docker.connect({
+          clock: globalThis,
+          environment: process.env,
+        });
+        await using program = await runAsPidOne(
+          docker,
+          t.signal,
+          `
+            import { once } from 'node:events';
+            import { chmodSync, rmSync } from 'node:fs';
+            import { Shutdown } from '@zukhruf/shutdown';
+
+            ${code}
+            const shutdown = new Shutdown();
+            process.on('exit', () => console.log('Node.js ends the process'));
+            setTimeout(() => {
+              throw new Error('the work crashed');
+            });
+            await once(shutdown.signal, 'abort');
+            process.exitCode = 3;
+            process.exit();
+          `,
+          ...flags,
+        );
+
+        // Act
+        const { exitCode, stdout } = await program.ended();
+
+        // Assert
+        assert.equal(exitCode, 3);
+        assert.equal(stdout, 'Node.js ends the process\n');
+      },
+    ),
+  );
+
+  test(
+    'as PID 1 in a container, a program with no stop request ends through Node.js, with its own exit code',
+    { skip: noEngine },
+    async (t) => {
+      // Arrange
+      await using docker = await Docker.connect({
+        clock: globalThis,
+        environment: process.env,
+      });
+      await using program = await runAsPidOne(
+        docker,
+        t.signal,
+        `
+          import { Shutdown } from '@zukhruf/shutdown';
+
+          const shutdown = new Shutdown();
+          process.on('exit', () => console.log('Node.js ends the process'));
+          process.exitCode = 3;
+        `,
+      );
+
+      // Act
+      const { exitCode, stdout } = await program.ended();
+
+      // Assert
+      assert.equal(exitCode, 3);
+      assert.equal(stdout, 'Node.js ends the process\n');
+    },
+  );
+
+  test(
+    'in a worker thread of PID 1, a crash ends only the worker, with the failure code that it set',
+    { skip: noEngine },
+    async (t) => {
+      // Arrange
+      await using docker = await Docker.connect({
+        clock: globalThis,
+        environment: process.env,
+      });
+      const worker = await bundled(`
+        import { once } from 'node:events';
+        import { Shutdown } from '@zukhruf/shutdown';
+
+        const shutdown = new Shutdown();
+        setTimeout(() => {
+          throw new Error('the work crashed');
+        });
+        await once(shutdown.signal, 'abort');
+        process.exitCode = 3;
+        process.exit();
+      `);
+      await using program = await runAsPidOne(
+        docker,
+        t.signal,
+        `
+          import { once } from 'node:events';
+          import { Worker } from 'node:worker_threads';
+
+          // The worker inherits --input-type=module, so its code is a module.
+          const worker = new Worker(${JSON.stringify(worker)}, { eval: true });
+          const [exitCode] = await once(worker, 'exit');
+          console.log(\`the worker exited with code \${exitCode}\`);
+        `,
+      );
+
+      // Act
+      const { exitCode, stdout } = await program.ended();
+
+      // Assert
+      assert.equal(exitCode, 0);
+      assert.equal(stdout, 'the worker exited with code 3\n');
+    },
   );
 
   test('SIGQUIT keeps its default action: the process ends at once, with no abort and no cleanup', async (t) => {

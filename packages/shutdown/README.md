@@ -41,6 +41,8 @@ SIGINT, SIGTERM and SIGHUP start a shutdown. SIGQUIT does not: Ctrl-\ keeps its 
 | A crash                                        | Exit code 1, or the exit code the program set        |
 | No stop request                                | The exit code of the program, as without the package |
 
+As PID 1, a call that waits in the thread pool of Node.js does not delay this end. Elsewhere it delays the end after a crash: see [End a program that a library keeps alive](#end-a-program-that-a-library-keeps-alive).
+
 An exit code of 130 is not the same as a death by SIGINT. A Bash script stops its loop only when the child died by SIGINT. In a terminal, `node app.js && next` runs `next` after Ctrl-C when `app.js` exits with 0. When `app.js` dies by SIGINT, zsh stops the whole line. A parent that calls `waitpid()` sees the difference too: Node.js gives `signal: 'SIGINT'`, not `code: 130`.
 
 ## Handle a second stop request
@@ -73,7 +75,20 @@ Give `process.exit()` no exit code. Node.js emits `'exit'`, and there the packag
 
 A command-line program whose work only reads the signal does not need this call: its event loop has no more work after the cleanup.
 
-`process.exit()` waits for the thread pool of Node.js ([ADR 0001](./docs/adr/0001-the-process-dies-by-its-termination-signal-after-the-cleanup.md)). After a crash, a call that waits in the thread pool thus keeps the process alive. After a termination signal it does not, because the process dies by the signal at `'exit'`, before that wait. PID 1 cannot die by the signal, so it waits.
+`process.exit()` waits for each call in the thread pool of Node.js, with no limit. A read from a pipe that no program writes never returns, so this wait can have no end. The cause and the process decide if the exit waits:
+
+| Cause of the shutdown | PID 1                                               | Not PID 1                                                  |
+| --------------------- | --------------------------------------------------- | ---------------------------------------------------------- |
+| A termination signal  | No wait: the package ends the process with `execve` | No wait: the process dies by the signal at `'exit'`        |
+| A crash               | No wait: the package ends the process with `execve` | The exit waits. A termination signal then ends the process |
+
+As PID 1, the package calls `process.execve()` at `'exit'`. It replaces the program with `/bin/sh`, which exits with the status. The package does this only as PID 1, because `execve` also skips the work that Node.js does for the terminal and the shared pipes at its exit. A command-line program needs that work. PID 1 of a container usually has no terminal and no parent shell ([ADR 0005](./docs/adr/0005-as-pid-1-the-package-ends-the-process-with-execve-so-that-the-exit-does-not-wait-for-the-thread-pool.md)).
+
+Know these effects as PID 1, after a stop request:
+
+- An `'exit'` listener that the program adds before the `Shutdown` runs. One that it adds after the `Shutdown` does not run.
+- Node.js writes no coverage file and no profile file.
+- The exit still waits when the process cannot run `/bin/sh`: the image has none, the user of the process may not run it, or the permission model of Node.js runs with no `--allow-child-process`.
 
 ## Handle a crash
 
@@ -95,7 +110,7 @@ if (aborted && !(reason instanceof TerminationSignalReceived)) {
 
 Do not compare the name or the message of the reason. A rejection that no code handles can have an `AbortError` as its reason too, and it is a crash ([ADR 0004](./docs/adr/0004-the-reason-of-a-termination-signal-is-a-public-class.md)).
 
-A second crash gets the default of Node.js: it writes the error and ends the process at once. A termination signal after the crash also ends the process at once.
+A second crash gets the default of Node.js: it writes the error and ends the process at once. As PID 1, the package does the same itself, with exit code 1. A termination signal after the crash also ends the process at once.
 
 The exit status always follows the cause. A crash during the cleanup of a SIGINT shutdown ends the process at once, and the process dies by SIGINT. For this case the package keeps its crash listeners after a termination signal: it writes the error, and then it sends SIGINT to its own process. The default of Node.js cannot do it, because Node.js emits `'exit'` before it writes the error of a crash.
 
@@ -109,7 +124,9 @@ Write `const shutdown = new Shutdown();` when the work goes on after the end of 
 
 ## Run in a container
 
-When the image starts the program with `CMD ["node", "main.js"]`, Node.js is PID 1. The kernel does not apply the default action of a signal to PID 1, so the process cannot die by the termination signal. Then the package sets the exit code to 128 + the number of the signal. Docker reports `Exited (143)` for SIGTERM.
+When the image starts the program with `CMD ["node", "main.js"]`, Node.js is PID 1. The kernel does not apply the default action of a signal to PID 1, so the process cannot die by the termination signal. Then the package ends the process with the exit code 128 + the number of the signal. Docker reports `Exited (143)` for SIGTERM.
+
+As PID 1, the package ends the process with `/bin/sh` of the image, so a call in the thread pool that never returns does not hold a `docker stop` or a crash. In an image with no `/bin/sh`, the exit code is the same, but the exit waits for that call. Then Docker can end the process with SIGKILL first: `Exited (137)`.
 
 Give the container an init process to make the process die by the signal:
 
@@ -121,7 +138,7 @@ services:
     stop_grace_period: 10s
 ```
 
-With `init: true`, tini is PID 1. The program dies by the signal, and tini gives that exit status to Docker.
+With `init: true`, tini is PID 1. The program dies by the signal, and tini gives that exit status to Docker. But the program is not PID 1, so after a crash its exit waits for the thread pool. While a call there never returns, the container stays alive, and Docker does not start it again.
 
 ## Stop an HTTP server
 
@@ -178,6 +195,7 @@ Without the two property writes, Node.js keeps a connection that becomes idle af
 - Run cleanup hooks. `using`, `await using` and `AsyncDisposableStack` run the cleanup, in reverse order.
 - Stop the work for other causes. `AbortSignal.any([shutdown.signal, failed.signal])` gives a signal that also aborts when the program stops itself.
 - Set a deadline. The supervisor sets it.
+- End a crashed process that is not PID 1 while a call in the thread pool never returns. A termination signal ends it ([ADR 0005](./docs/adr/0005-as-pid-1-the-package-ends-the-process-with-execve-so-that-the-exit-does-not-wait-for-the-thread-pool.md)).
 - Stop child processes. `@zukhruf/process` stops them.
 - A choice of termination signals. A program that must live on after its terminal closes runs under a supervisor or in tmux, not under `nohup`: a listener for SIGHUP replaces the ignore of `nohup`.
 - Windows. Windows has no POSIX signals.
@@ -206,6 +224,7 @@ Each consumer below is an entry point that makes one `Shutdown`. The package its
 | Termination signals that cancel the work | `signal.NotifyContext` of [Go](https://pkg.go.dev/os/signal#NotifyContext); `CancellationToken` and `ctrl_c` of [tokio](https://tokio.rs/tokio/topics/shutdown); `ApplicationStopping` of the .NET Generic Host                                                        |
 | Death by the signal after the cleanup    | [Proper handling of SIGINT/SIGQUIT](https://www.cons.org/cracauer/sigint.html) (Cracauer); [Termination in Handler](https://sourceware.org/glibc/manual/latest/html_node/Termination-in-Handler.html) of the GNU C Library; `signal-exit`; `exitAsInterrupted()` of Nx |
 | The default action for a second signal   | `stop()` of Go's `NotifyContext`; the SIGINT watcher of Playwright                                                                                                                                                                                                     |
+| An exit that skips the thread pool       | `quick_exit()` in [Bun](https://raw.githubusercontent.com/oven-sh/bun/bun-v1.5.0/src/bun_core/Global.rs); `std::_Exit()` for `--process-timeout` of Node.js (`src/node_watchdog.cc:131-142`, v26.15.0)                                                                 |
 | A crash that starts a graceful shutdown  | `close-with-grace`, which the `eject` server templates of fastify-cli use                                                                                                                                                                                              |
 | An init process in a container           | `docker run --init` and tini                                                                                                                                                                                                                                           |
 
@@ -232,16 +251,17 @@ export class TerminationSignalReceived extends DOMException {
 }
 ```
 
-| Call or event                                        | What the package does                                                                                                                                                                                     |
-| ---------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `new Shutdown()`                                     | `process.on()` for SIGINT, SIGTERM, SIGHUP, `'uncaughtException'`, `'unhandledRejection'` and `'exit'`                                                                                                    |
-| The first termination signal                         | `process.off()` for each termination signal listener of the package, then `AbortController.abort()` with a `TerminationSignalReceived`                                                                    |
-| The first crash                                      | `console.error()` of the error, `process.off()` for each termination signal and crash listener of the package, then `abort()` with the error                                                              |
-| A crash after a termination signal                   | `console.error()` of the error, then `process.exit()`. The `'exit'` listener then ends the process by the signal                                                                                          |
-| `'exit'` after a termination signal                  | `process.removeAllListeners()` for that termination signal, then `process.kill(process.pid, signal)`. When the process still runs: `process.exitCode = 128 + n` (`util.convertProcessSignalToExitCode()`) |
-| `'exit'` after a crash                               | `process.exitCode \|\|= 1`: exit code 1, unless the program set a failure code                                                                                                                            |
-| `process.exit()` by the program after a stop request | Nothing at the call. Node.js emits `'exit'`, and the row above for the cause applies                                                                                                                      |
-| `[Symbol.dispose]()`                                 | With no stop request: `process.off()` for each listener of the package, `'exit'` too, then `abort()`. After a stop request: nothing                                                                       |
+| Call or event                                        | What the package does                                                                                                                                                                                                                                                   |
+| ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `new Shutdown()`                                     | `process.on()` for SIGINT, SIGTERM, SIGHUP, `'uncaughtException'`, `'unhandledRejection'` and `'exit'`                                                                                                                                                                  |
+| The first termination signal                         | `process.off()` for each termination signal listener of the package, then `AbortController.abort()` with a `TerminationSignalReceived`                                                                                                                                  |
+| The first crash                                      | `console.error()` of the error, `process.off()` for each termination signal and crash listener of the package, then `abort()` with the error. As PID 1, before `abort()`: `process.on()` for `'uncaughtException'` and `'unhandledRejection'`, for a second crash       |
+| A crash after a termination signal                   | `console.error()` of the error, then `process.exit()`. The `'exit'` listener then ends the process by the signal                                                                                                                                                        |
+| A crash after a crash, as PID 1                      | `console.error()` of the error, then `process.exit(1)`                                                                                                                                                                                                                  |
+| `'exit'` after a termination signal                  | `process.removeAllListeners()` for that termination signal, then `process.kill(process.pid, signal)`. When the process still runs: `process.exitCode = 128 + n` (`util.convertProcessSignalToExitCode()`). As PID 1, then `process.execve('/bin/sh', …)` with that code |
+| `'exit'` after a crash                               | `process.exitCode \|\|= 1`: exit code 1, unless the program set a failure code. As PID 1, then `process.execve('/bin/sh', …)` with that code                                                                                                                            |
+| `process.exit()` by the program after a stop request | Nothing at the call. Node.js emits `'exit'`, and the row above for the cause applies                                                                                                                                                                                    |
+| `[Symbol.dispose]()`                                 | With no stop request: `process.off()` for each listener of the package, `'exit'` too, then `abort()`. After a stop request: nothing                                                                                                                                     |
 
 ## Documentation
 
@@ -256,3 +276,4 @@ export class TerminationSignalReceived extends DOMException {
 - [ADR 0002](./docs/adr/0002-only-the-first-stop-request-starts-a-shutdown.md): only the first stop request starts a shutdown.
 - [ADR 0003](./docs/adr/0003-a-crash-starts-a-shutdown.md): a crash starts a shutdown.
 - [ADR 0004](./docs/adr/0004-the-reason-of-a-termination-signal-is-a-public-class.md): the reason of a termination signal is a public class.
+- [ADR 0005](./docs/adr/0005-as-pid-1-the-package-ends-the-process-with-execve-so-that-the-exit-does-not-wait-for-the-thread-pool.md): as PID 1 the package ends the process with execve, so that the exit does not wait for the thread pool.
