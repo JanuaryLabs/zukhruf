@@ -5,6 +5,10 @@
 ```ts
 
 import { EvlogPlugin } from 'evlog';
+import type { SpanProcessor } from '@opentelemetry/sdk-trace';
+
+// @public (undocumented)
+export function removeErrorText(): SpanProcessor;
 
 // @public (undocumented)
 export function traceContext(): EvlogPlugin;

@@ -244,6 +244,27 @@ The body is evlog/http's batch: a JSON array of `{ event }`, which `createHttpLo
 
 `traceContext()` of `@zukhruf/evlog/opentelemetry` sets `traceId` and `spanId` of each wide event from the active OpenTelemetry span. It reads the span of a request when `requestLogging()` starts, because evlog emits the event of a streamed answer (`text/event-stream`) only when its body ends, after the span. So mount the middleware that starts the server span before `requestLogging()`. An event that has no `spanId` yet, such as one of `log.fork()`, takes the ids of the span that is active at its emit. evlog's own trace enricher reads only an incoming `traceparent` header, so a request's server span and a job's span do not reach the event without this plugin. Register it after `serverPreset()`'s plugins, so it overwrites the ids that the header gave.
 
+## Remove error text from spans
+
+An instrumentation can record the text of an error on its span: `@hono/otel` records the message and the stack of the error of a 5xx, and `@opentelemetry/instrumentation-tedious` puts the message of SQL Server on the span status. Such a message can quote a value of the data. `removeErrorText()` of `@zukhruf/evlog/opentelemetry` is a span processor that removes the status message, `exception.message` and `exception.stacktrace` from each span before it is exported. The status code, `exception.type` and all other attributes stay ([ADR 0014](./docs/adr/0014-the-error-text-of-a-span-is-removed-by-a-span-processor-of-this-package.md)).
+
+```ts title="src/instrumentation.ts"
+import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-proto';
+import { startNodeSdk } from '@opentelemetry/sdk-node';
+import { BatchSpanProcessor } from '@opentelemetry/sdk-trace';
+
+import { removeErrorText } from '@zukhruf/evlog/opentelemetry';
+
+startNodeSdk({
+  spanProcessors: [
+    removeErrorText(),
+    new BatchSpanProcessor({ exporter: new OTLPTraceExporter() }),
+  ],
+});
+```
+
+A `spanProcessors` list given to `startNodeSdk` or `NodeSDK` replaces the processors that the SDK builds from the environment (`@opentelemetry/sdk-node` 0.303.0, `dist/create-from-env.mjs:196-198` and `dist/sdk.mjs:104-107`). So put the processor that exports the spans in the same list. Without it, no span is exported.
+
 ## Name auth operations
 
 better-auth answers every auth call under one catch-all route (`/api/auth/*`). Call `nameAuthOperation(ctx)` of `@zukhruf/evlog/better-auth` in the app's `hooks.before`. It sets `route` to the endpoint's template, such as `/api/auth/reset-password/:token`, so no token reaches the log. A better-auth plugin cannot do it: the app's own `hooks.before` runs before the hooks of a plugin (better-auth `dispatch.mjs:162-188`).
@@ -283,7 +304,7 @@ Ezz ruled on 2026-12-17 that the package works around the gaps of evlog 2.40.1 u
 ## What the package does not do
 
 - **It has no adapter for a service that evlog covers.** Better Stack, Sentry, OTLP, Axiom, Datadog, Loki and the others are evlog's adapters, and `RemoteSink` takes them.
-- **It does not set up OpenTelemetry tracing.** The NodeSDK and its instrumentations are traces, not logs; each app starts them.
+- **It does not set up OpenTelemetry tracing.** The NodeSDK and its instrumentations are traces, not logs; each app starts them, and gives `removeErrorText()` to its own SDK.
 - **It has no browser logger.** The browser side is `evlog/browser`.
 - **It does not choose an app's fields that leave the machine.** Each app lists them in its own `AllowedFields`. The package adds only `timestamp`, `level`, `service` and `environment`, and lets an object leave only through its listed scalar keys.
 - **It does not route alerts.** An alert channel, such as ntfy, is a `RemoteSink` over the app's own adapter.
@@ -378,8 +399,9 @@ export function clientLogs(options: {
   clock: Clock;
 }): Hono;
 
-// @zukhruf/evlog/opentelemetry: @opentelemetry/api is an optional peer
+// @zukhruf/evlog/opentelemetry: @opentelemetry/api and @opentelemetry/sdk-trace are optional peers
 export function traceContext(): EvlogPlugin;
+export function removeErrorText(): SpanProcessor; // @opentelemetry/sdk-trace
 
 // @zukhruf/evlog/better-auth: better-auth and hono are optional peers (it loads hono/context-storage)
 export type AuthOperationContext = Pick<
@@ -414,3 +436,4 @@ export function createCloudLoggingDrain(options: {
 - [ADR 0011](./docs/adr/0011-errors-go-to-a-sentry-protocol-tracker-as-issues-only-until-evlog-has-the-option.md): errors go to a Sentry-protocol tracker as issues only, until evlog has the option (superseded by ADR 0012).
 - [ADR 0012](./docs/adr/0012-errors-reach-a-sentry-protocol-tracker-through-evlogs-own-sender-given-the-errors-only.md): errors reach a Sentry-protocol tracker through evlog's own sender, given the errors only.
 - [ADR 0013](./docs/adr/0013-tracecontext-takes-the-ids-of-a-request-when-the-request-starts.md): `traceContext()` takes the ids of a request when the request starts.
+- [ADR 0014](./docs/adr/0014-the-error-text-of-a-span-is-removed-by-a-span-processor-of-this-package.md): the error text of a span is removed by a span processor of this package.
