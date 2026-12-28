@@ -18,17 +18,47 @@ import {
 import { replaceIn } from '../../testing/replace-in.ts';
 import { restoreHostServe } from '../../testing/restore-host-serve.ts';
 import { restoreLogFile } from '../../testing/restore-log-file.ts';
+import { optionsWithoutMetrics } from '../send-runtime-metrics/written-before-metrics.ts';
 import sendBackendLogsOverOtlp from './send-backend-logs-over-otlp.ts';
 
 const name = 'send-backend-logs-over-otlp';
 const root = 'apps/backend';
 const conventions = '@opentelemetry/semantic-conventions';
 
+/** Removes the dependency that send-runtime-metrics adds. */
+function removeRuntime(tree: Tree): void {
+  updateJson(
+    tree,
+    `${root}/package.json`,
+    (manifest: { dependencies: Record<string, string> }) => {
+      delete manifest.dependencies[
+        '@opentelemetry/instrumentation-runtime-node'
+      ];
+      return manifest;
+    },
+  );
+}
+
 /** The backend that node-app writes now, on the host serve that serve-backends-in-compose then moves. */
 const today = async () => {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: root });
   restoreHostServe(tree);
+  // send-runtime-metrics then adds the metrics.
+  replaceIn(tree, 'src/instrumentation.ts', [
+    [
+      "import { RuntimeNodeInstrumentation } from '@opentelemetry/instrumentation-runtime-node';\n",
+      '',
+    ],
+    [
+      `        // Add each library to trace, such as new PgInstrumentation().
+        instrumentations: [new RuntimeNodeInstrumentation()],
+        // evlog sends the logs.
+`,
+      optionsWithoutMetrics,
+    ],
+  ]);
+  removeRuntime(tree);
   return tree;
 };
 
@@ -49,6 +79,7 @@ async function before(): Promise<Tree> {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: root });
   restoreLogFile(tree);
+  removeRuntime(tree);
   return tree;
 }
 

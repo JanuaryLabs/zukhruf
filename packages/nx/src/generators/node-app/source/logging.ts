@@ -1,3 +1,9 @@
+/** The record shape of the logs, two options of createOTLPDrain. */
+export const recordShapeTs = `          // The defaults of evlog 3: evlog 2.41 without them sends its old shape.
+          recordShape: 'compact',
+          semanticConventions: true,
+`;
+
 export function loggingTs(name: string): string {
   return `import { setImmediate } from 'node:timers/promises';
 
@@ -37,10 +43,7 @@ const otlp =
     : new RemoteSink(
         'otlp',
         createOTLPDrain({
-          // evlog 3 changes both defaults, and with them the stored logs.
-          recordShape: 'json',
-          semanticConventions: false,
-          resourceAttributes,
+${recordShapeTs}          resourceAttributes,
         }),
       );
 

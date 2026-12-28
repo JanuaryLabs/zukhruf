@@ -82,6 +82,8 @@ export function writeProjectPackageJson(tree: Tree, app: App): void {
         '@hono/node-server': versions['@hono/node-server'],
         '@hono/otel': versions['@hono/otel'],
         '@opentelemetry/api': versions['@opentelemetry/api'],
+        '@opentelemetry/instrumentation-runtime-node':
+          versions['@opentelemetry/instrumentation-runtime-node'],
         '@opentelemetry/sdk-node': versions['@opentelemetry/sdk-node'],
         '@opentelemetry/semantic-conventions':
           versions['@opentelemetry/semantic-conventions'],

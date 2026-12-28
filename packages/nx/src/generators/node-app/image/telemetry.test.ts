@@ -87,7 +87,13 @@ test('a laptop starts the telemetry, and the backend sends to its collector', as
   ]);
 
   assert.equal(clickhouse?.ports, undefined);
-  assert.equal(services['telemetry-collector']?.ports, undefined);
+  const collector = services['telemetry-collector'];
+  assert.equal(collector?.ports, undefined);
+  assert.partialDeepStrictEqual(collector?.environment, {
+    HYPERDX_OTEL_EXPORTER_LOGS_TTL: '168h',
+    HYPERDX_OTEL_EXPORTER_TRACES_TTL: '168h',
+    HYPERDX_OTEL_EXPORTER_METRICS_TTL: '168h',
+  });
   const mcp = services['telemetry-mcp'];
   assert.partialDeepStrictEqual(mcp?.ports, [
     { host_ip: '127.0.0.1', published: '29000', target: 8000 },

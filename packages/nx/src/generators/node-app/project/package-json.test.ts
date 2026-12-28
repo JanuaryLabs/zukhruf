@@ -24,6 +24,8 @@ test('the manifest and the portless domain come from the app and the workspace s
     '@hono/node-server': appPackageVersions['@hono/node-server'],
     '@hono/otel': appPackageVersions['@hono/otel'],
     '@opentelemetry/api': appPackageVersions['@opentelemetry/api'],
+    '@opentelemetry/instrumentation-runtime-node':
+      appPackageVersions['@opentelemetry/instrumentation-runtime-node'],
     '@opentelemetry/sdk-node': appPackageVersions['@opentelemetry/sdk-node'],
     '@opentelemetry/semantic-conventions':
       appPackageVersions['@opentelemetry/semantic-conventions'],

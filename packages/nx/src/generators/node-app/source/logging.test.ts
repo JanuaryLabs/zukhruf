@@ -54,6 +54,10 @@ async function runProbe(probe: string, env: NodeJS.ProcessEnv) {
       'export const httpInstrumentationMiddleware = () => (c, next) => next();\n',
     ),
     ...standIn(
+      '@opentelemetry/instrumentation-runtime-node',
+      'export class RuntimeNodeInstrumentation {}\n',
+    ),
+    ...standIn(
       '@opentelemetry/sdk-node',
       'export function startNodeSdk({ resourceAttributes }) { console.log(JSON.stringify(resourceAttributes)); }\n',
     ),
@@ -99,15 +103,14 @@ async function runProbe(probe: string, env: NodeJS.ProcessEnv) {
 }
 
 /**
- * The wide event of one request to the generated app, as the collector gets it:
- * a probe route throws `thrown`, an expression with HTTPException in scope. The
- * probe prints the X-Request-Id of the response.
+ * The wide event of one request to the generated app: `sent` as the collector
+ * gets it, and `logged` as the line of the app's log. A probe route throws
+ * `thrown`, an expression with HTTPException in scope. The probe prints the
+ * X-Request-Id of the response.
  */
-async function wideEventOfThrow(
-  thrown: string,
-): Promise<{ event: Record<string, unknown>; requestId: string }> {
+async function wideEventOfThrow(thrown: string) {
   await using receiver = await otlpReceiver();
-  const { stdout } = await runProbe(
+  const { stdout, stderr } = await runProbe(
     `import { HTTPException } from 'hono/http-exception';
 
 import app from './src/app.ts';
@@ -123,15 +126,33 @@ process.stdout.write('\\n' + response.headers.get('x-request-id'));
     { OTEL_EXPORTER_OTLP_ENDPOINT: receiver.endpoint },
   );
   return {
-    event: onlyEvent(receiver.logs),
+    sent: onlyRecord(receiver.logs),
+    logged: onlyEvent(`${stdout}\n${stderr}`),
     requestId: stdout.split('\n').at(-1) ?? '',
   };
 }
 
-/** The one event that the collector got. */
-function onlyEvent(logs: readonly ReceivedLog[]): Record<string, unknown> {
+/** The one record that the collector got, with the value of each attribute. */
+function onlyRecord(logs: readonly ReceivedLog[]) {
+  const [log] = logs;
+  assert.ok(log, 'The collector got no record');
   assert.equal(logs.length, 1, JSON.stringify(logs));
-  return parseJson<Record<string, unknown>>(logs[0]?.body ?? '');
+  return {
+    resource: log.resource,
+    attributes: Object.fromEntries(
+      log.attributes.map(({ key, value }): [string, unknown] => [
+        key,
+        Object.values(value)[0],
+      ]),
+    ),
+  };
+}
+
+/** The one event that the app logged. */
+function onlyEvent(output: string): Record<string, unknown> {
+  const events = output.split('\n').filter((line) => line.startsWith('{'));
+  assert.equal(events.length, 1, output);
+  return parseJson<Record<string, unknown>>(events[0] ?? '');
 }
 
 const oneEvent = `import { flushLogs, log } from './src/logging.ts';
@@ -140,7 +161,7 @@ log.info({ event: 'order.placed', method: 'POST', order: { id: 7 } });
 await flushLogs();
 `;
 
-test('with an endpoint, an event reaches the collector as one OTLP log that names the service, and its shape is the JSON of evlog 2', async () => {
+test('with an endpoint, an event reaches the collector as one OTLP log that names the service, and its shape is the compact one of evlog 3', async () => {
   await using receiver = await otlpReceiver();
 
   const { stderr, written } = await runProbe(oneEvent, {
@@ -148,22 +169,21 @@ test('with an endpoint, an event reaches the collector as one OTLP log that name
   });
 
   assert.deepEqual(receiver.paths, ['/v1/logs']);
-  const event = onlyEvent(receiver.logs);
-  assert.partialDeepStrictEqual(event, {
-    level: 'info',
-    service: 'backend',
-    event: 'order.placed',
-    order: { id: 7 },
-  });
+  assert.equal(receiver.logs.length, 1);
   const [log] = receiver.logs;
   assert.ok(log);
   assert.equal(log.resource['service.name'], 'backend');
-  // evlog 3 flattens `order` to `order.id` and adds http.request.method.
+  assert.equal(log.body, 'POST');
   assert.deepEqual(log.attributes.map(({ key }) => key).toSorted(), [
     'event',
+    'http.request.method',
     'method',
-    'order',
+    'order.id',
   ]);
+  assert.partialDeepStrictEqual(onlyRecord(receiver.logs).attributes, {
+    event: 'order.placed',
+    'order.id': '7',
+  });
   assert.equal(stderr, '');
   assert.deepEqual(written, []);
 });
@@ -221,12 +241,12 @@ test('a process that is no image names no version', async () => {
 test('with no DEPLOYMENT_ENVIRONMENT, the event and its resource say unknown, not production', async () => {
   await using receiver = await otlpReceiver();
 
-  await runProbe(oneEvent, {
+  const { stdout } = await runProbe(oneEvent, {
     DEPLOYMENT_ENVIRONMENT: undefined,
     OTEL_EXPORTER_OTLP_ENDPOINT: receiver.endpoint,
   });
 
-  assert.equal(onlyEvent(receiver.logs)['environment'], 'unknown');
+  assert.equal(onlyEvent(stdout)['environment'], 'unknown');
   assert.partialDeepStrictEqual(receiver.logs[0]?.resource, {
     'deployment.environment.name': 'unknown',
     'deployment.environment': 'unknown',
@@ -266,62 +286,66 @@ test('a new app names no log file', async () => {
 });
 
 test('a thrown 4xx logs at warn, its error with no stack, and nothing beside it', async () => {
-  const { event } = await wideEventOfThrow(
+  const { sent, logged } = await wideEventOfThrow(
     "new HTTPException(422, { message: 'The dose is not a number', cause: { code: 'api/invalid-dose' } })",
   );
 
-  assert.equal(event['level'], 'warn');
-  assert.equal(event['status'], 422);
-  assert.deepEqual(event['error'], {
-    name: 'Error',
-    message: 'The dose is not a number',
-    status: 422,
-    cause: { code: 'api/invalid-dose' },
+  assert.equal(logged['level'], 'warn');
+  assert.equal(sent.attributes['status'], '422');
+  const errors = Object.entries(sent.attributes).filter(([key]) =>
+    /^(?:error|cause|requestLogs)\b/.test(key),
+  );
+  assert.deepEqual(Object.fromEntries(errors), {
+    'error.name': 'Error',
+    'error.message': 'The dose is not a number',
+    'error.status': '422',
+    'error.cause.code': 'api/invalid-dose',
   });
-  assert.equal(event['cause'], undefined);
-  assert.equal(event['requestLogs'], undefined);
 });
 
 test('a thrown 500 logs at error, its error with the stack', async () => {
-  const { event } = await wideEventOfThrow("new Error('The pool is closed')");
+  const { sent, logged } = await wideEventOfThrow(
+    "new Error('The pool is closed')",
+  );
 
-  assert.equal(event['level'], 'error');
-  assert.equal(event['status'], 500);
-  assert.partialDeepStrictEqual(event['error'], {
-    message: 'The pool is closed',
-  });
+  assert.equal(logged['level'], 'error');
+  assert.equal(sent.attributes['status'], '500');
+  assert.equal(sent.attributes['error.message'], 'The pool is closed');
   assert.match(
-    String(Reflect.get(Object(event['error']), 'stack')),
+    String(sent.attributes['error.stack']),
     /^Error: The pool is closed\n\s+at /,
   );
 });
 
 test('the wide event names the route that answered, not the middleware that logs it', async () => {
-  const { event } = await wideEventOfThrow("new Error('The pool is closed')");
+  const { sent } = await wideEventOfThrow("new Error('The pool is closed')");
 
-  assert.equal(event['route'], '/api/probe');
+  assert.equal(sent.attributes['route'], '/api/probe');
 });
 
 test('the X-Request-Id of the response finds the wide event', async () => {
-  const { event, requestId } = await wideEventOfThrow(
+  const { sent, requestId } = await wideEventOfThrow(
     "new Error('The pool is closed')",
   );
 
   assert.notEqual(requestId, '');
-  assert.equal(event['requestId'], requestId);
+  assert.equal(sent.attributes['requestId'], requestId);
 });
 
 test('each wide event names the deployment environment and the commit, from DEPLOYMENT_ENVIRONMENT and BUILD_SHA', async () => {
-  const { event } = await wideEventOfThrow("new Error('The pool is closed')");
+  const { sent } = await wideEventOfThrow("new Error('The pool is closed')");
 
-  assert.equal(event['environment'], 'test');
-  assert.equal(event['commitHash'], 'c0ffee');
+  assert.partialDeepStrictEqual(sent.resource, {
+    'deployment.environment': 'test',
+    'vcs.commit.id': 'c0ffee',
+  });
 });
 
 test('each wide event has the commit as its version, which evlog gives an error tracker as the release', async () => {
-  const { event } = await wideEventOfThrow("new Error('The pool is closed')");
+  const { logged } = await wideEventOfThrow("new Error('The pool is closed')");
 
-  assert.equal(event['version'], 'c0ffee');
+  // The resource has a version also when the event has none.
+  assert.equal(logged['version'], 'c0ffee');
 });
 
 test('a warning of the process is an event of the log with its code, and with NODE_NO_WARNINGS, which the service and the image set, the only line on stderr', async () => {
@@ -346,10 +370,11 @@ await flushLogs();
     lines.map((line) => parseJson<{ event: unknown }>(line).event),
     ['process.warning'],
   );
-  assert.partialDeepStrictEqual(onlyEvent(receiver.logs), {
-    level: 'warn',
+  assert.equal(onlyEvent(stderr)['level'], 'warn');
+  assert.partialDeepStrictEqual(onlyRecord(receiver.logs).attributes, {
     event: 'process.warning',
-    error: { message: 'The lease was not given back', code: 'LEASE_KEPT' },
+    'error.message': 'The lease was not given back',
+    'error.code': 'LEASE_KEPT',
   });
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: 'apps/backend' });

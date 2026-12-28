@@ -1,4 +1,5 @@
-export const instrumentationTs = `import { startNodeSdk } from '@opentelemetry/sdk-node';
+export const instrumentationTs = `import { RuntimeNodeInstrumentation } from '@opentelemetry/instrumentation-runtime-node';
+import { startNodeSdk } from '@opentelemetry/sdk-node';
 import { timeout, untilAborted } from '@zukhruf/async';
 
 import { lastExportMs, log, resourceAttributes } from './logging.ts';
@@ -8,10 +9,9 @@ const sdk =
     ? undefined
     : startNodeSdk({
         resourceAttributes,
-        // The libraries to trace, such as new PgInstrumentation().
-        instrumentations: [],
-        // Traces only: evlog sends the logs.
-        metricReaders: [],
+        // Add each library to trace, such as new PgInstrumentation().
+        instrumentations: [new RuntimeNodeInstrumentation()],
+        // evlog sends the logs.
         logRecordProcessors: [],
       });
 

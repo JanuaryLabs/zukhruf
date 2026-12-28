@@ -45,11 +45,12 @@ export const appPackageVersions = {
   // node-app: the runtime of the backend, and its build tools.
   '@godaddy/terminus': '4.12.1',
   '@hono/node-server': '2.2.0',
-  // The four of OpenTelemetry are the latest on 2026-12-26 (#9833). The API
+  // The five of OpenTelemetry are the latest on 2026-12-28 (#11674). The API
   // stays a range: the SDK and each traced library share one copy of it, and
   // some of them pin another version (ADR 0042).
   '@hono/otel': '1.4.1',
   '@opentelemetry/api': '^1.10.0',
+  '@opentelemetry/instrumentation-runtime-node': '0.40.0',
   '@opentelemetry/sdk-node': '0.303.0',
   '@opentelemetry/semantic-conventions': '1.45.0',
   '@sdk-it/cli': '0.53.43',

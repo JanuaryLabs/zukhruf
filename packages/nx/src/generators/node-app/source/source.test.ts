@@ -42,6 +42,27 @@ test('writes the Hono boot files and removes the scaffolding of @nx/node', async
   assert.ok(!tree.exists('.vscode/launch.json'), 'launch.json of @nx/node');
 });
 
+test('the backend sends the default metrics of the SDK and those of the Node runtime', async () => {
+  const tree = generatorTree();
+
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+
+  const instrumentation = generatedFile(
+    tree,
+    'apps/backend/src/instrumentation.ts',
+  );
+  assert.match(
+    instrumentation,
+    /^import \{ RuntimeNodeInstrumentation \} from '@opentelemetry\/instrumentation-runtime-node';$/m,
+  );
+  assert.match(
+    instrumentation,
+    /^ +instrumentations: \[new RuntimeNodeInstrumentation\(\)\],$/m,
+  );
+  // An empty list turns off the reader that the SDK makes itself.
+  assert.doesNotMatch(instrumentation, /metricReaders/);
+});
+
 // The modules that node-app writes type-check against @zukhruf/evlog's
 // source, through its @zukhruf/source condition, with the tsconfigs of
 // node-app and init: what a new app's typecheck sees once npm installs the

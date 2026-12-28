@@ -399,6 +399,14 @@
       "version": "0.8.854",
       "description": "The allowedHosts that src/startup.ts gives better-auth have the host of BETTER_AUTH_URL first, then the hosts of ALLOWED_ORIGINS (#11684, ADR 0014). better-auth refuses an empty list, so a backend that ran auth without --web, whose ALLOWED_ORIGINS is empty, stopped at its start. No env file changes. The comment of auth above it moves only with the list. A list of auth in another layout, or with another name of its parameter, stays, with one next step that gives the lines to write. An allowedHosts of yours, with its comment, and a backend with no auth, stay with no step.",
       "implementation": "./dist/migrations/update-0-8-854/allow-host-of-auth-server.js"
+    },
+    "send-compact-logs": {
+      "description": "The logs of a backend leave in the record shape of evlog 3 (#11698): src/logging.ts gives createOTLPDrain recordShape 'compact' and semanticConventions true, where it had 'json' and false. A stored row takes 2.8 times less disk. Body is then only a summary, so a query or an alert of yours that reads it must read LogAttributes. A logging.ts that lost the lines of node-app stays, with one next step; one that has both new values, or that calls no createOTLPDrain, stays with no step.",
+      "implementation": "./dist/migrations/send-compact-logs/send-compact-logs.js"
+    },
+    "send-runtime-metrics": {
+      "description": "A backend sends the default metrics of the OpenTelemetry SDK and those of the Node runtime: event loop delay, heap and garbage collection (#11674, ADR 0042). src/instrumentation.ts loses metricReaders: [] and gets new RuntimeNodeInstrumentation(), and the package.json of the backend gets @opentelemetry/instrumentation-runtime-node, with a next step to run npm install. The telemetry-collector of compose.yml gets HYPERDX_OTEL_EXPORTER_METRICS_TTL with the retention that it has for the spans, 168h as node-app wrote it. A telemetry volume that exists keeps its metrics for 30 days: remove the volume to change that. An instrumentation.ts that lost the lines of node-app stays, with one next step; one that has new RuntimeNodeInstrumentation() and no metricReaders: [] stays with no step, and so does a compose.yml with no telemetry. OTEL_METRICS_EXPORTER=none turns the metrics off.",
+      "implementation": "./dist/migrations/send-runtime-metrics/send-runtime-metrics.js"
     }
   },
   "packageJsonUpdates": {

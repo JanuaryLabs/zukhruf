@@ -128,6 +128,7 @@ const services: ComposeService[] = [
         HYPERDX_OTEL_EXPORTER_CLICKHOUSE_DATABASE: 'default',
         HYPERDX_OTEL_EXPORTER_LOGS_TTL: '168h',
         HYPERDX_OTEL_EXPORTER_TRACES_TTL: '168h',
+        HYPERDX_OTEL_EXPORTER_METRICS_TTL: '168h',
         HYPERDX_OTEL_BATCH_TIMEOUT: '1s',
         HYPERDX_LOG_LEVEL: 'warn',
       },

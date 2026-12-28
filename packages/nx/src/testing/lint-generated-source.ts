@@ -41,10 +41,11 @@ export function httpInstrumentationMiddleware(config: {
   spanNameFactory: (c: Context) => string;
 }): MiddlewareHandler;
 `,
+  'stubs/runtime-node.d.ts': `export class RuntimeNodeInstrumentation {}
+`,
   'stubs/sdk-node.d.ts': `export function startNodeSdk(config: {
   resourceAttributes: Record<string, string | undefined>;
   instrumentations: object[];
-  metricReaders: object[];
   logRecordProcessors: object[];
 }): { shutdown: () => Promise<void> };
 `,
@@ -97,6 +98,9 @@ export async function lintGeneratedSource(
             '@prisma/adapter-pg': ['./stubs/adapter-pg.d.ts'],
             '@godaddy/terminus': ['./stubs/terminus.d.ts'],
             '@hono/otel': ['./stubs/hono-otel.d.ts'],
+            '@opentelemetry/instrumentation-runtime-node': [
+              './stubs/runtime-node.d.ts',
+            ],
             '@opentelemetry/sdk-node': ['./stubs/sdk-node.d.ts'],
             '@acme/db': ['./packages/db/src/index.ts'],
             '@acme/db/testing': ['./packages/db/src/testing.ts'],

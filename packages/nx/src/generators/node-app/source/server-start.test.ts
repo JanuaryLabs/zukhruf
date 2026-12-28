@@ -11,6 +11,7 @@ import { Command } from '@zukhruf/process';
 import { generatorTree } from '../../../testing/generator-tree.ts';
 import { linkPackages } from '../../../testing/link-packages.ts';
 import {
+  type ReceivedLog,
   collectorThatIsDown,
   otlpReceiver,
 } from '../../../testing/otlp-receiver.ts';
@@ -46,10 +47,10 @@ const sdkWithShutdown = (shutdown: string) =>
   `export const startNodeSdk = () => ({ shutdown: async () => { ${shutdown} } });\n`;
 
 /**
- * The app that node-app writes, on disk. zukhruf does not install these three
+ * The app that node-app writes, on disk. zukhruf does not install these four
  * packages, so stand-ins take their place: `terminus`, by default one with no
  * drain, so a SIGTERM ends the server at once, a middleware that makes no span,
- * and `sdk`, by default one that refuses to start. The e2e:image target runs
+ * an instrumentation that does nothing, and `sdk`, by default one that refuses to start. The e2e:image target runs
  * the real ones.
  */
 async function appOnDisk({
@@ -63,6 +64,10 @@ async function appOnDisk({
     ...standIn(
       '@hono/otel',
       'export const httpInstrumentationMiddleware = () => (c, next) => next();\n',
+    ),
+    ...standIn(
+      '@opentelemetry/instrumentation-runtime-node',
+      'export class RuntimeNodeInstrumentation {}\n',
     ),
     ...standIn('@opentelemetry/sdk-node', sdk),
   };
@@ -117,11 +122,22 @@ test('a start with no HOST logs one event, sends it and exits 1, before the SDK 
   assert.equal(lines.length, 1, lines.join('\n'));
   assert.match(lines[0] ?? '', /"event":"environment\.validation\.failed"/);
   assert.match(lines[0] ?? '', /HOST/);
-  assert.deepEqual(
-    receiver.logs.map(({ body }) => body),
-    lines,
-  );
+  assert.deepEqual(receivedEvents(receiver.logs), [
+    'environment.validation.failed',
+  ]);
+  assert.match(received(receiver.logs, 'error.message')[0] ?? '', /HOST/);
 });
+
+/** The text of the attribute `name` in each log that the collector got. */
+const received = (logs: readonly ReceivedLog[], name: string) =>
+  logs.map(
+    ({ attributes }) =>
+      attributes.find(({ key }) => key === name)?.value.stringValue,
+  );
+
+/** The name of each event that the collector got. */
+const receivedEvents = (logs: readonly ReceivedLog[]) =>
+  received(logs, 'event');
 
 /** The events of the lines of an output, each of which must be JSON. */
 const loggedIn = (output: string) =>
@@ -190,12 +206,11 @@ test('the event of a failed export of the spans reaches a collector that takes t
   const { exitCode } = await stopped(app.root, receiver.endpoint, t.signal);
 
   assert.equal(exitCode, 0);
-  assert.deepEqual(
-    receiver.logs
-      .flatMap(({ body }) => loggedIn(body))
-      .map(({ event }) => event),
-    ['server.started', 'server.shutdown.started', 'telemetry.shutdown.failed'],
-  );
+  assert.deepEqual(receivedEvents(receiver.logs), [
+    'server.started',
+    'server.shutdown.started',
+    'telemetry.shutdown.failed',
+  ]);
 });
 
 /** A line gives the number of the lost logs, or says that it is unknown. */

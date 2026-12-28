@@ -16,6 +16,7 @@ import {
   appPackageVersions as versions,
   zukhrufVersion,
 } from '../../generators/versions.ts';
+import { importsWithoutMetrics } from '../send-runtime-metrics/written-before-metrics.ts';
 import { wholeEnvLine } from '../update-0-8-639/move-backends-to-zukhruf-evlog.ts';
 import {
   type Edits,
@@ -209,13 +210,12 @@ function stopWithSpansFirst(tree: Tree, path: string): string[] {
 function moveInstrumentation(tree: Tree, path: string): string[] {
   const instrumentation = tree.read(path, 'utf-8');
   if (instrumentation === null) return [];
-  const sdkImport = part(instrumentationTs, 'import ', "'./logging.ts';\n");
   const resource = '        resourceAttributes,\n';
   const shutdown = ['export async function shutdown', '\n}\n'] as const;
   const moved = edit(instrumentation, [
     [
       part(instrumentationTsWithResource, 'import ', "'./logging.ts';\n"),
-      sdkImport,
+      importsWithoutMetrics,
     ],
     [
       part(

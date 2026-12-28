@@ -13,7 +13,8 @@ const root = 'apps/backend';
 /**
  * Brings the backend that today's node-app wrote in `apps/backend` back to the
  * one of 0.8.840, which wrote its log to a file in LOG_DIR, sent only its
- * spans, and served on the host.
+ * spans, and served on the host. Its package.json keeps the dependency that
+ * send-runtime-metrics adds.
  */
 export function restoreLogFile(tree: Tree): void {
   restoreHostServe(tree);
