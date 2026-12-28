@@ -51,6 +51,7 @@ const nonReaders = new Map([
     'docker compose runs nx in the image, whose graph runs the generator',
   ],
   ['build-deps', 'a no-op that runs the builds of the dependencies'],
+  ['pull-base-image', 'docker pull reads no file of the workspace'],
   ['watch-deps', 'it watches the builds of the dependencies'],
   [
     '@acme/backend-client:typecheck',
