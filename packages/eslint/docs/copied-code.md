@@ -18,13 +18,6 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 - Differs: nothing.
 - Extraction waits for a third place (backlog item in the zukhruf repo, "a third consumer").
 
-**Whether a name is Node's `process`.**
-
-- Places: `isProcess` in `src/process-state/no-abort-only-signal-listener.ts` and in `src/test-files/no-monkey-patch.ts`.
-- Same: each accepts the global `process`, and an import of it from `node:process` or `process`, and refuses a local variable with that name.
-- Differs: `no-monkey-patch.ts` also accepts `globalThis.process`, and reads a binding through its own `sharedBinding`.
-- Extraction waits for a third place (backlog #11279 added the second).
-
 **Which project gets the test target of `@zukhruf/nx/test`.**
 
 - Places: the `createNodes` of `packages/nx/src/test/plugin.ts`, where it gives test files to their roots and where it skips a root (no target for the workspace root, a project that owns a Claude Code mod of `packages/nx/src/mod/mods.ts`, a project with a `vitest.config.*`, or one whose `vite.config.*` has `test`); copied into `ownsMod` and `hasTestTarget` of `src/test-files/test-target.ts` for `tests/no-own-test-timeout`. The test file pattern and the config file names are no copy: both read them from `packages/nx/test.json`, the rule from the `./test.json` export of the `@zukhruf/nx` that `nx.json` names.
