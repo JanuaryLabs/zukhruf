@@ -30,6 +30,7 @@ import { captureLogs } from '../../testing/logger.ts';
 import { asRecord } from '../compose.ts';
 import { pluginName } from '../init/nx-json.ts';
 import nodeAppGenerator from '../node-app/generator.ts';
+import { cleanupStack } from '../node-app/source/server.ts';
 import { appPackageVersions, zukhrufVersion } from '../versions.ts';
 import prismaGenerator from './generator.ts';
 
@@ -1460,7 +1461,27 @@ test('the root gets @zukhruf/testing and the install scripts of Prisma', async (
   assert.ok(!('prisma' in root.devDependencies), 'the package holds the CLI');
 });
 
-test('a backend connects to the database before it serves and disconnects on SIGTERM', async () => {
+test('a second run leaves the one line of server.ts that disconnects the database', async () => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  const wire = () =>
+    prismaGenerator(tree, {
+      directory: 'packages/db',
+      backend: 'apps/backend',
+    });
+
+  await wire();
+  await wire();
+
+  assert.equal(
+    tree
+      .read('apps/backend/src/server.ts', 'utf-8')
+      ?.match(/prisma\.\$disconnect\(\)/g)?.length,
+    1,
+  );
+});
+
+test('a backend connects to the database before it serves and disconnects after the last request', async () => {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
 
@@ -1492,7 +1513,7 @@ test('a backend connects to the database before it serves and disconnects on SIG
   assert.match(server, /import \{ prisma \} from '\.\/startup\.ts';/);
   assert.match(
     server,
-    /await prisma\.\$disconnect\(\);\n {4}\/\/.*\n {4}await shutdownTelemetry\(\);\n {4}await flushLogs\(\);\n {2}\},/,
+    /^ {2}cleanup\.defer\(flushLogs\);\n {2}\/\/.*\n {2}cleanup\.defer\(shutdownTelemetry\);\n {2}cleanup\.defer\(\(\) => prisma\.\$disconnect\(\)\);\n {2}const server = cleanup\.use\($/m,
   );
   const manifest = readManifest(tree, 'apps/backend/package.json');
   assert.ok(!('@acme/db' in manifest.dependencies), 'the bundle inlines it');
@@ -1765,7 +1786,7 @@ void test.each(
       "          BACKEND_ENV_FILE: join(envFile.path, '.env'),\n",
     ],
     ['src/server.ts', "import './startup.ts';"],
-    ['src/server.ts', "    log.info({ event: 'server.shutdown.started' });\n"],
+    ['src/server.ts', cleanupStack],
   ] as const,
   ([path, marker]) =>
     test(`a backend whose ${path} has no ${JSON.stringify(marker)} stops the generator, which names both`, async () => {

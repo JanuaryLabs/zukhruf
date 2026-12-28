@@ -4,16 +4,13 @@ import type { Tree } from '@nx/devkit';
 
 import { test } from '@zukhruf/parameterized-test';
 
-import {
-  baseStage,
-  healthcheckLines,
-} from '../../generators/node-app/server-build/build-stages.ts';
 import pairGenerator from '../../generators/pair/generator.ts';
 import reactAppGenerator from '../../generators/react-app/generator.ts';
 import { backendAlone, backendToday } from '../../testing/backend-today.ts';
 import { fileContents, generatedFile } from '../../testing/generator-tree.ts';
 import { replaceIn, replaceText } from '../../testing/replace-in.ts';
 import addHealthcheckToWatchStage from './add-healthcheck-to-watch-stage.ts';
+import { baseStage, healthcheckBefore } from './written-before-base.ts';
 
 const path = 'apps/backend/Dockerfile';
 const step = `add-healthcheck-to-watch-stage: ${path} is not the one node-app wrote, so it stays, and its stage watch has no health check, which docker compose up --wait backend needs on a laptop. By hand: give the stage watch the HEALTHCHECK of your last stage. node-app wrote it as
@@ -29,7 +26,7 @@ function restoreStages(tree: Tree): void {
       'FROM node:lts-alpine AS manifests\n',
     ],
     ['FROM base AS runtime\n', 'FROM node:lts-alpine AS runtime\n'],
-    ['EXPOSE 3000\n', `EXPOSE 3000\n${healthcheckLines}`],
+    ['EXPOSE 3000\n', `EXPOSE 3000\n${healthcheckBefore}`],
   ]);
 }
 
@@ -217,7 +214,10 @@ test('a Dockerfile whose stage watch got the lines by hand stays, with no step',
   restoreStages(tree);
   replaceIn(tree, 'Dockerfile', [
     ['FROM node:lts-alpine AS runtime\n', 'FROM node:lts-slim AS runtime\n'],
-    ['\nFROM source AS build\n', `${healthcheckLines}\nFROM source AS build\n`],
+    [
+      '\nFROM source AS build\n',
+      `${healthcheckBefore}\nFROM source AS build\n`,
+    ],
   ]);
   const before = fileContents(tree);
 

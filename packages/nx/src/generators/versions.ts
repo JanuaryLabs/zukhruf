@@ -43,7 +43,6 @@ export const rootToolVersions = {
  */
 export const appPackageVersions = {
   // node-app: the runtime of the backend, and its build tools.
-  '@godaddy/terminus': '4.12.1',
   '@hono/node-server': '2.2.0',
   // The five of OpenTelemetry are the latest on 2026-12-28 (#11674). The API
   // stays a range: the SDK and each traced library share one copy of it, and

@@ -29,10 +29,10 @@ test('rejects unknown API routes with a JSON cause', async (t) => {
   const body: unknown = await response.json();
 ${causeAssertionsTs}});
 
-test('ends with exit code 0 when it is stopped', async (t) => {
+test('ends with exit code 143 when it is stopped', async (t) => {
   await using server = await startServer(t);
 
-  assert.equal(await server.stop(), 0);
+  assert.equal(await server.stop(), 143);
 });
 
 test('does not start with a variable that env.ts refuses', async (t) => {

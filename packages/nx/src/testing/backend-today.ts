@@ -4,6 +4,7 @@ import nodeAppGenerator from '../generators/node-app/generator.ts';
 import type { Bundler } from '../generators/node-app/server-build/server-builds.ts';
 import { generatorTree } from './generator-tree.ts';
 import { restoreDefaultPorts } from './restore-default-ports.ts';
+import { restoreTerminus } from './restore-terminus.ts';
 
 /** The other generators of a workspace, which add files and lines to the backend's. */
 export type Stack = (tree: Tree) => Promise<void>;
@@ -13,8 +14,8 @@ export const backendAlone: Stack = async () => {};
 
 /**
  * A workspace as today's generators write it: node-app's backend in
- * `apps/backend`, then `stack` over it, with the ports of 0.8.850. With no
- * `stack`, the backend is alone.
+ * `apps/backend`, then `stack` over it, with the ports of 0.8.850 and the stop
+ * of 0.8.858. With no `stack`, the backend is alone.
  * A migration test compares it with the workspace it migrates.
  */
 export async function backendToday(
@@ -25,5 +26,6 @@ export async function backendToday(
   await nodeAppGenerator(tree, { directory: 'apps/backend', bundler });
   await stack(tree);
   restoreDefaultPorts(tree);
+  restoreTerminus(tree);
   return tree;
 }

@@ -16,7 +16,11 @@ import {
   backendAlone,
   backendToday,
 } from '../../testing/backend-today.ts';
-import { changes, generatorTree } from '../../testing/generator-tree.ts';
+import {
+  changes,
+  generatedFile,
+  generatorTree,
+} from '../../testing/generator-tree.ts';
 import { removeOpentelemetry } from '../../testing/remove-opentelemetry.ts';
 import { restoreLogFile } from '../../testing/restore-log-file.ts';
 import exit1AfterACrash from '../update-0-8-680/exit-1-after-a-crash.ts';
@@ -68,6 +72,16 @@ const fullStack: Stack = async (tree) => {
   });
 };
 
+const serverPath = 'apps/backend/src/server.ts';
+
+/** src/server.ts of then, with the lines that prisma added. */
+const serverTsWithPrisma = serverTsBefore
+  .replace("import './startup.ts';", "import { prisma } from './startup.ts';")
+  .replace(
+    "'server.shutdown.started' });\n",
+    "'server.shutdown.started' });\n    await prisma.$disconnect();\n",
+  );
+
 /**
  * A workspace as the generators wrote it before #6701: node-app's files,
  * manifest and env files of then, and the other generators run over them.
@@ -75,11 +89,13 @@ const fullStack: Stack = async (tree) => {
 async function beforeEvlog(stack: Stack): Promise<Tree> {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  const serverToday = generatedFile(tree, serverPath);
   removeOpentelemetry(tree);
   tree.write('apps/backend/src/app.ts', appTsBefore);
   tree.write('apps/backend/src/env.ts', envTsBefore(3000));
   tree.write('apps/backend/src/logging.ts', loggingTsBefore('backend'));
-  tree.write('apps/backend/src/server.ts', serverTsBefore);
+  // prisma of today wires only the server.ts of today.
+  tree.write(serverPath, serverToday);
   updateJson(tree, 'apps/backend/package.json', (manifest: Manifest) => {
     delete manifest.dependencies?.['@zukhruf/evlog'];
     return manifest;
@@ -92,6 +108,12 @@ async function beforeEvlog(stack: Stack): Promise<Tree> {
   // pair and auth of today read it.
   tree.write('.env.example', 'BACKEND_PORT=3000\n');
   await stack(tree);
+  tree.write(
+    serverPath,
+    generatedFile(tree, serverPath).includes('prisma.$disconnect()')
+      ? serverTsWithPrisma
+      : serverTsBefore,
+  );
   if (tree.exists(uiRoutePath)) tree.write(uiRoutePath, uiRouteTsBefore);
   return tree;
 }

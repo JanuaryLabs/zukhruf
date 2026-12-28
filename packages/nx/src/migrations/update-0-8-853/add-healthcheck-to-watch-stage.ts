@@ -12,15 +12,12 @@ import {
   pulledPart,
 } from '../../generators/node-app/image/compose-service.ts';
 import {
-  baseStage,
-  healthcheckLines,
-} from '../../generators/node-app/server-build/build-stages.ts';
-import {
   buildExecutor,
   serverBuilds,
 } from '../../generators/node-app/server-build/server-builds.ts';
 import { migrateBackends } from '../workspace.ts';
 import {
+  baseStage,
   healthcheckBefore,
   manifestsBefore,
   runtimeBefore,
@@ -48,7 +45,7 @@ function moveDockerfile(tree: Tree, root: string): string[] {
   const moved = withBase(dockerfile);
   if (moved === undefined)
     return [
-      `${path} is not the one node-app wrote, so it stays, and its stage watch has no health check, which docker compose up --wait ${appDirectory(root).name} needs on a laptop. By hand: give the stage watch the HEALTHCHECK of your last stage. node-app wrote it as\n${healthcheckLines.trimEnd()}`,
+      `${path} is not the one node-app wrote, so it stays, and its stage watch has no health check, which docker compose up --wait ${appDirectory(root).name} needs on a laptop. By hand: give the stage watch the HEALTHCHECK of your last stage. node-app wrote it as\n${healthcheckBefore.trimEnd()}`,
     ];
   tree.write(path, moved);
   const services = servicesWithNewCheck(tree, root, path);
@@ -90,7 +87,7 @@ function servicesWithNewCheck(
   });
 }
 
-/** The Dockerfile of today. Undefined when a part that moves is not the one of node-app. */
+/** The Dockerfile of 0.8.853. Undefined when a part that moves is not the one of node-app. */
 function withBase(dockerfile: string): string | undefined {
   const stages = healthchecks(dockerfile).keys();
   if (!stages.every((stage) => stagesBefore.has(stage))) return undefined;

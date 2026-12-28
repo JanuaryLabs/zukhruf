@@ -11,7 +11,11 @@ import {
   backendAlone,
   backendToday,
 } from '../../testing/backend-today.ts';
-import { changes, generatorTree } from '../../testing/generator-tree.ts';
+import {
+  changes,
+  generatedFile,
+  generatorTree,
+} from '../../testing/generator-tree.ts';
 import { removeOpentelemetry } from '../../testing/remove-opentelemetry.ts';
 import serveBackendsOnNode from '../update-0-8-730/serve-backends-on-node.ts';
 import correctStrictLintFindings from '../update-0-8-759/correct-strict-lint-findings.ts';
@@ -68,6 +72,14 @@ process.on('unhandledRejection', (reason) => {
 });
 `;
 
+/** The same file with the lines that prisma added then. */
+const serverTsWithPrisma = serverTsBefore
+  .replace("import './startup.ts';", "import { prisma } from './startup.ts';")
+  .replace(
+    "'server.shutdown.started' });\n",
+    "'server.shutdown.started' });\n    await prisma.$disconnect();\n",
+  );
+
 const withPrisma: Stack = async (tree) => {
   await prismaGenerator(tree, {
     directory: 'packages/db',
@@ -79,9 +91,10 @@ const withPrisma: Stack = async (tree) => {
 async function beforeTheCrashRecord(stack: Stack): Promise<Tree> {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
-  removeOpentelemetry(tree);
-  tree.write(serverPath, serverTsBefore);
   await stack(tree);
+  const isWired = generatedFile(tree, serverPath).includes('$disconnect');
+  removeOpentelemetry(tree);
+  tree.write(serverPath, isWired ? serverTsWithPrisma : serverTsBefore);
   return tree;
 }
 

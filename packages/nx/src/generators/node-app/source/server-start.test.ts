@@ -6,7 +6,7 @@ import { parseJson } from '@nx/devkit';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
-import { Command } from '@zukhruf/process';
+import { Command, type Process } from '@zukhruf/process';
 
 import { generatorTree } from '../../../testing/generator-tree.ts';
 import { linkPackages } from '../../../testing/link-packages.ts';
@@ -15,6 +15,7 @@ import {
   collectorThatIsDown,
   otlpReceiver,
 } from '../../../testing/otlp-receiver.ts';
+import { replaceIn } from '../../../testing/replace-in.ts';
 import nodeAppGenerator from '../generator.ts';
 
 /** An installed package of one file. */
@@ -27,18 +28,6 @@ const standIn = (name: string, source: string) => ({
   [`node_modules/${name}/index.js`]: source,
 });
 
-const terminusWithNoDrain = 'export function createTerminus() {}\n';
-
-/** A terminus that runs the stop of the app on a SIGTERM, and then exits 0. */
-const terminusWithAStop = `export function createTerminus(server, { onSignal, onShutdown }) {
-  process.once('SIGTERM', async () => {
-    await onSignal();
-    await onShutdown();
-    process.exit(0);
-  });
-}
-`;
-
 const sdkThatRefusesToStart =
   "export function startNodeSdk() { throw new Error('The SDK starts'); }\n";
 
@@ -46,21 +35,56 @@ const sdkThatRefusesToStart =
 const sdkWithShutdown = (shutdown: string) =>
   `export const startNodeSdk = () => ({ shutdown: async () => { ${shutdown} } });\n`;
 
+/** A route file of a person, whose requests end each way that a stop or a crash can meet. */
+const routes = `import type { Hono } from 'hono';
+
+import { log } from '../logging.ts';
+
+export default function (router: Hono): void {
+  router.get('/slow', async (c) => {
+    const stopping = new Promise((resolve) => process.once('SIGTERM', resolve));
+    log.info({ event: 'request.waits' });
+    await stopping;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    return c.text('answered');
+  });
+  router.get('/never', () => {
+    log.info({ event: 'request.waits' });
+    return new Promise<Response>(() => {});
+  });
+  router.get('/throws', (c) => {
+    setImmediate(() => {
+      throw new Error('boom');
+    });
+    return c.text('soon');
+  });
+  router.get('/rejects', (c) => {
+    void Promise.reject(new DOMException('aborted', 'AbortError'));
+    return c.text('soon');
+  });
+}
+`;
+
 /**
- * The app that node-app writes, on disk. zukhruf does not install these four
- * packages, so stand-ins take their place: `terminus`, by default one with no
- * drain, so a SIGTERM ends the server at once, a middleware that makes no span,
- * an instrumentation that does nothing, and `sdk`, by default one that refuses to start. The e2e:image target runs
- * the real ones.
+ * The app that node-app writes, on disk, with `routes`. zukhruf does not
+ * install these three packages, so stand-ins take their place: a middleware
+ * that makes no span, an instrumentation that does nothing, and `sdk`, by
+ * default one that refuses to start. The e2e:image target runs the real ones.
  */
 async function appOnDisk({
-  terminus = terminusWithNoDrain,
   sdk = sdkThatRefusesToStart,
+  routeFile = routes,
 } = {}) {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  replaceIn(tree, 'src/app.ts', [
+    [
+      "[import('./routes/healthz.route.ts')]",
+      "[import('./routes/healthz.route.ts'), import('./routes/ends.route.ts')]",
+    ],
+  ]);
+  tree.write('apps/backend/src/routes/ends.route.ts', routeFile);
   const files: Record<string, string> = {
-    ...standIn('@godaddy/terminus', terminus),
     ...standIn(
       '@hono/otel',
       'export const httpInstrumentationMiddleware = () => (c, next) => next();\n',
@@ -87,6 +111,7 @@ async function appOnDisk({
     '@sdk-it/hono',
     '@zukhruf/async',
     '@zukhruf/evlog',
+    '@zukhruf/shutdown',
     'evlog',
     'hono',
     'zod',
@@ -146,49 +171,67 @@ const loggedIn = (output: string) =>
     .filter((line) => line !== '')
     .map((line) => parseJson<{ event: string; message?: string }>(line));
 
-/** Starts the server of the app, sends it a SIGTERM, and gives its end. */
-async function stopped(root: string, endpoint: string, signal: AbortSignal) {
-  await using server = await new Command('./src/server.ts', [], {
-    env: {
-      PATH: process.env['PATH'],
-      NODE_NO_WARNINGS: '1',
-      DEPLOYMENT_ENVIRONMENT: 'test',
-      HOST: '127.0.0.1',
-      PORT: '0',
-      OTEL_EXPORTER_OTLP_ENDPOINT: endpoint,
-    },
+/** Starts the server of the app on a free port, and gives the process and the URL of its API. */
+async function started(root: string, endpoint: string, signal: AbortSignal) {
+  const server = await new Command('./src/server.ts', [], {
+    env: environment(endpoint),
     clock: globalThis,
     cwd: root,
   }).start({ ready: { line: /"event":"server\.started"/ }, signal });
+  const { port } = parseJson<{ port: number }>(server.readyLine);
+  return { server, api: `http://127.0.0.1:${port}/api` };
+}
+
+const environment = (endpoint: string, port = '0') => ({
+  PATH: process.env['PATH'],
+  NODE_NO_WARNINGS: '1',
+  DEPLOYMENT_ENVIRONMENT: 'test',
+  HOST: '127.0.0.1',
+  PORT: port,
+  OTEL_EXPORTER_OTLP_ENDPOINT: endpoint,
+});
+
+/** Sends the server a SIGTERM, and gives its end and the time that it took. */
+async function stopped(server: Process) {
   const start = performance.now();
   server.signal('SIGTERM');
-  const { exitCode } = await server.ended;
-  return {
-    exitCode,
-    seconds: (performance.now() - start) / 1000,
-    logged: loggedIn(server.stderrTail()),
-  };
+  const end = await server.ended;
+  return { end, seconds: (performance.now() - start) / 1000 };
 }
+
+/** Resolves when the server logs `event`. */
+async function logs(
+  server: { lines(): AsyncIterable<string> },
+  event: string,
+): Promise<void> {
+  for await (const line of server.lines())
+    if (line.includes(`"event":"${event}"`)) return;
+  throw new Error(`The server ended and did not log ${event}`);
+}
+
+/** An SDK whose last export fails: the event of it in the collector shows that the telemetry stopped and that the logs were flushed after it. */
+const sdkWithAFailedExport = sdkWithShutdown(
+  "throw new Error('401 Unauthorized');",
+);
 
 const collectorsThatAreDown = ['refuses', 'never answers'] as const;
 
 void test.each(collectorsThatAreDown, (how) =>
-  test(`with a collector that ${how} and an export of the spans that never ends, a stop exits 0 before Docker kills it, and says that it lost the spans and logs`, async (t) => {
+  test(`with a collector that ${how} and an export of the spans that never ends, a stop ends before Docker kills it, and says that it lost the spans and logs`, async (t) => {
     await using collector = await collectorThatIsDown(how);
     await using app = await appOnDisk({
-      terminus: terminusWithAStop,
       sdk: sdkWithShutdown(
         'await new Promise((resolve) => setTimeout(resolve, 60_000));',
       ),
     });
 
-    const { exitCode, seconds, logged } = await stopped(
-      app.root,
-      collector.endpoint,
-      t.signal,
-    );
+    const { server } = await started(app.root, collector.endpoint, t.signal);
+    await using _ = server;
 
-    assert.equal(exitCode, 0);
+    const { end, seconds } = await stopped(server);
+    const logged = loggedIn(server.stderrTail());
+
+    assert.deepEqual(end, { signal: 'SIGTERM' });
     assert.ok(seconds < 10, `the stop took ${seconds.toFixed(1)} s`);
     const events = logged.map(({ event }) => event);
     assert.ok(events.includes('telemetry.shutdown.failed'), events.join());
@@ -196,21 +239,169 @@ void test.each(collectorsThatAreDown, (how) =>
   }),
 );
 
-test('the event of a failed export of the spans reaches a collector that takes the logs', async (t) => {
+test('a SIGTERM with no request stops the telemetry, then sends the logs, and the process dies by the signal', async (t) => {
   await using receiver = await otlpReceiver();
-  await using app = await appOnDisk({
-    terminus: terminusWithAStop,
-    sdk: sdkWithShutdown("throw new Error('401 Unauthorized');"),
-  });
+  await using app = await appOnDisk({ sdk: sdkWithAFailedExport });
+  const { server } = await started(app.root, receiver.endpoint, t.signal);
+  await using _ = server;
 
-  const { exitCode } = await stopped(app.root, receiver.endpoint, t.signal);
+  server.signal('SIGTERM');
+  const end = await server.ended;
 
-  assert.equal(exitCode, 0);
+  assert.deepEqual(end, { signal: 'SIGTERM' });
   assert.deepEqual(receivedEvents(receiver.logs), [
     'server.started',
     'server.shutdown.started',
     'telemetry.shutdown.failed',
   ]);
+  assert.deepEqual(received(receiver.logs, 'signal'), [
+    undefined,
+    'SIGTERM',
+    undefined,
+  ]);
+});
+
+test('a request in flight at a SIGTERM gets its answer before the process ends', async (t) => {
+  await using receiver = await otlpReceiver();
+  await using app = await appOnDisk({ sdk: sdkWithAFailedExport });
+  const { server, api } = await started(app.root, receiver.endpoint, t.signal);
+  await using _ = server;
+  const answer = fetch(`${api}/slow`, { signal: t.signal });
+  await logs(server, 'request.waits');
+
+  server.signal('SIGTERM');
+  const response = await answer;
+
+  assert.equal(response.status, 200);
+  assert.equal(await response.text(), 'answered');
+  assert.deepEqual(await server.ended, { signal: 'SIGTERM' });
+});
+
+test('a request that never answers gets no answer, and the process ends by the signal after its cleanup', async (t) => {
+  await using receiver = await otlpReceiver();
+  await using app = await appOnDisk({ sdk: sdkWithAFailedExport });
+  const { server, api } = await started(app.root, receiver.endpoint, t.signal);
+  await using _ = server;
+  const cut = assert.rejects(fetch(`${api}/never`, { signal: t.signal }), {
+    message: 'fetch failed',
+  });
+  await logs(server, 'request.waits');
+
+  server.signal('SIGTERM');
+  const end = await server.ended;
+
+  await cut;
+  assert.deepEqual(end, { signal: 'SIGTERM' });
+  assert.deepEqual(
+    receivedEvents(receiver.logs).filter((event) => event !== undefined),
+    [
+      'server.started',
+      'request.waits',
+      'server.shutdown.started',
+      'telemetry.shutdown.failed',
+    ],
+  );
+});
+
+void test.each(
+  [
+    { crash: 'an uncaught exception', route: '/throws', message: 'boom' },
+    {
+      crash: 'an unhandled rejection with an AbortError',
+      route: '/rejects',
+      message: 'aborted',
+    },
+  ],
+  ({ crash, route, message }) =>
+    test(`${crash} gives one event with the error, the cleanup runs, and the process exits 1`, async (t) => {
+      await using receiver = await otlpReceiver();
+      await using app = await appOnDisk({ sdk: sdkWithAFailedExport });
+      const { server, api } = await started(
+        app.root,
+        receiver.endpoint,
+        t.signal,
+      );
+      await using _ = server;
+
+      await fetch(`${api}${route}`, { signal: t.signal });
+      const end = await server.ended;
+
+      assert.deepEqual(end, { exitCode: 1 });
+      assert.deepEqual(
+        receivedEvents(receiver.logs).filter((event) => event !== undefined),
+        ['server.started', 'server.crashed', 'telemetry.shutdown.failed'],
+      );
+      assert.ok(received(receiver.logs, 'error.message').includes(message));
+    }),
+);
+
+test('an idle connection stays open for 130 s, longer than the 90 s of Traefik', async (t) => {
+  await using receiver = await otlpReceiver();
+  await using app = await appOnDisk({ sdk: sdkWithAFailedExport });
+  const { server, api } = await started(app.root, receiver.endpoint, t.signal);
+  await using _ = server;
+
+  const response = await fetch(`${api}/healthz`, { signal: t.signal });
+
+  assert.equal(response.headers.get('keep-alive'), 'timeout=130');
+});
+
+/** A route file that keeps the event loop of the process busy for ever. */
+const routesWithATimer = `${routes}\nsetInterval(() => {}, 1000);\n`;
+
+void test.each(
+  [
+    {
+      cause: 'a SIGTERM',
+      stop: (server: Process) => Promise.resolve(server.signal('SIGTERM')),
+      end: { signal: 'SIGTERM' },
+    },
+    {
+      cause: 'an uncaught exception',
+      stop: (_: Process, api: string) => fetch(`${api}/throws`),
+      end: { exitCode: 1 },
+    },
+  ],
+  ({ cause, stop, end }) =>
+    test(`a timer that the app leaves running does not hold the process after ${cause}`, async (t) => {
+      await using receiver = await otlpReceiver();
+      await using app = await appOnDisk({
+        sdk: sdkWithAFailedExport,
+        routeFile: routesWithATimer,
+      });
+      const { server, api } = await started(
+        app.root,
+        receiver.endpoint,
+        t.signal,
+      );
+      await using _ = server;
+
+      await stop(server, api);
+
+      assert.deepEqual(await server.ended, end);
+    }),
+);
+
+test('a port in use gives the event of a crash, which reaches the collector, and the process exits 1', async (t) => {
+  await using receiver = await otlpReceiver();
+  await using app = await appOnDisk({
+    sdk: sdkWithAFailedExport,
+    routeFile: routesWithATimer,
+  });
+  const taken = new URL(receiver.endpoint).port;
+
+  const run = await new Command('./src/server.ts', [], {
+    env: environment(receiver.endpoint, taken),
+    clock: globalThis,
+    cwd: app.root,
+  }).run({ signal: t.signal });
+
+  assert.equal(run.exitCode, 1, run.stderr);
+  assert.deepEqual(receivedEvents(receiver.logs), [
+    'server.crashed',
+    'telemetry.shutdown.failed',
+  ]);
+  assert.match(received(receiver.logs, 'error.message')[0] ?? '', /EADDRINUSE/);
 });
 
 /** A line gives the number of the lost logs, or says that it is unknown. */

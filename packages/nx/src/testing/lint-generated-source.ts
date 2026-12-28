@@ -23,16 +23,6 @@ export function defineConfig(config: {
   constructor(options: { connectionString: string });
 }
 `,
-  'stubs/terminus.d.ts': `export function createTerminus(
-  server: object,
-  options: {
-    healthChecks: Record<string, () => Promise<unknown>>;
-    onSignal: () => Promise<void>;
-    onShutdown: () => Promise<void>;
-    useExit0: boolean;
-  },
-): void;
-`,
   'stubs/hono-otel.d.ts': `import type { Context, MiddlewareHandler } from 'hono';
 
 export function httpInstrumentationMiddleware(config: {
@@ -96,7 +86,6 @@ export async function lintGeneratedSource(
           paths: {
             'prisma/config': ['./stubs/prisma-config.d.ts'],
             '@prisma/adapter-pg': ['./stubs/adapter-pg.d.ts'],
-            '@godaddy/terminus': ['./stubs/terminus.d.ts'],
             '@hono/otel': ['./stubs/hono-otel.d.ts'],
             '@opentelemetry/instrumentation-runtime-node': [
               './stubs/runtime-node.d.ts',

@@ -11,7 +11,6 @@ import { envExample } from '../../generators/node-app/source/env-example.ts';
 import { envTs } from '../../generators/node-app/source/env.ts';
 import { instrumentationTs } from '../../generators/node-app/source/instrumentation.ts';
 import { loggingTs } from '../../generators/node-app/source/logging.ts';
-import { serverTs } from '../../generators/node-app/source/server.ts';
 import {
   appPackageVersions as versions,
   zukhrufVersion,
@@ -34,6 +33,7 @@ import {
   stopWithLogsFirst,
   tracingEntry,
 } from './written-before-otlp-logs.ts';
+import { stopWithSpansFirst } from './written-before-shutdown.ts';
 
 const name = 'send-backend-logs-over-otlp';
 const imported = {
@@ -69,7 +69,7 @@ function moveBackend(tree: Tree, root: string): string[] {
   return [
     ...declareImported(tree, joinPathFragments(root, 'package.json')),
     ...(logging.includes(listener) ? [] : silenceNode(tree, root)),
-    ...stopWithSpansFirst(tree, joinPathFragments(root, 'src/server.ts')),
+    ...moveStop(tree, joinPathFragments(root, 'src/server.ts')),
     ...moveInstrumentation(
       tree,
       joinPathFragments(root, 'src/instrumentation.ts'),
@@ -190,15 +190,10 @@ function silenceNode(tree: Tree, root: string): string[] {
   return [];
 }
 
-function stopWithSpansFirst(tree: Tree, path: string): string[] {
+function moveStop(tree: Tree, path: string): string[] {
   const server = tree.read(path, 'utf-8');
   if (!server?.includes('shutdownTelemetry')) return [];
-  const moved = edit(server, [
-    [
-      stopWithLogsFirst,
-      part(serverTs, '    // Before the logs', '    await flushLogs();\n'),
-    ],
-  ]);
+  const moved = edit(server, [[stopWithLogsFirst, stopWithSpansFirst]]);
   if (moved === undefined)
     return [
       `${path} lost the lines node-app wrote, so it stays. In onSignal, call shutdownTelemetry() before flushLogs(), so that the event of a failed export still reaches the collector`,

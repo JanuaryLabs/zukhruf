@@ -1,5 +1,7 @@
 # The prisma generator writes a Postgres db package and wires a backend
 
+Changed in part on 2026-12-28 (#11692, [ADR 0045](./0045-a-backend-stops-through-shutdown-on-the-server-of-node-and-terminus-leaves.md)) for decision 8: the generator writes `cleanup.defer(() => prisma.$disconnect())` into the cleanup stack of `src/server.ts`, because terminus and its `onSignal` are gone. After SIGTERM the image exits 143, not 0 as in the smoke test below.
+
 Superseded in part on 2026-12-27 (#11645) for decisions 16 and 17, by [ADR 0043](./0043-one-compose-file-is-the-stack-of-a-workspace-and-an-environment-is-a-configuration-of-it.md) decision 10: `compose.dev.yml` is the service `database` of `compose.yml`, and the backend reaches it by that name. In the amendment of 2026-12-25 below, read `compose.yml` for `compose.dev.yml`, with two differences: a file with no service `database` gets one, and a variable of the `ports` entry is read from the root `.env.example`, then `.env`, then its default.
 
 Status, 2026-12-28 (#11673): 5432 is no default any more, neither in the amendment of 2026-12-25 below nor in decision 16. When `compose.yml` has no service `database`, a new db package gets the `DATABASE_PORT` of the root env files, else the one of `--port`, else a free port that the generator draws from 20000 to 29999 ([ADR 0043](./0043-one-compose-file-is-the-stack-of-a-workspace-and-an-environment-is-a-configuration-of-it.md)).

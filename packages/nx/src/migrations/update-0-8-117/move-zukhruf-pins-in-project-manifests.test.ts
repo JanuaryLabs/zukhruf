@@ -41,8 +41,10 @@ async function migratedWorkspace(): Promise<Tree> {
     return manifest;
   });
   updateJson(tree, backendPath, (manifest: Manifest) => {
-    // Meddit's backend had no @zukhruf/evlog, which node-app pins since #6701.
+    // Meddit's backend had no @zukhruf/evlog, which node-app pins since #6701,
+    // and no @zukhruf/shutdown, which it pins since #11692.
     delete manifest.dependencies['@zukhruf/evlog'];
+    delete manifest.dependencies['@zukhruf/shutdown'];
     manifest.dependencies['@zukhruf/async'] = '0.8.74';
     manifest.dependencies['@zukhruf/authentication'] = '^0.8.61';
     // It had no other @zukhruf package either: node-app now pins the packages of its test harness.

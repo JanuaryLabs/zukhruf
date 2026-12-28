@@ -76,6 +76,7 @@ test('the one health check is in the stage that the image and the stage of a lap
       'FROM base AS runtime',
     ],
   );
+  assert.match(dockerfile, /HEALTHCHECK .*\n.* \+ '\/api\/healthz'\)/);
 });
 
 test('npm gets the package name of a backend to which Nx gives another name', async () => {

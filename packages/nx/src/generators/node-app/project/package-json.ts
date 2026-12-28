@@ -83,7 +83,6 @@ export function writeProjectPackageJson(tree: Tree, app: App): void {
       packageJson.scripts = {};
       packageJson.dependencies = {
         ...packageJson.dependencies,
-        '@godaddy/terminus': versions['@godaddy/terminus'],
         '@hono/node-server': versions['@hono/node-server'],
         '@hono/otel': versions['@hono/otel'],
         '@opentelemetry/api': versions['@opentelemetry/api'],
@@ -95,6 +94,7 @@ export function writeProjectPackageJson(tree: Tree, app: App): void {
         '@sdk-it/hono': versions['@sdk-it/hono'],
         '@zukhruf/async': zukhrufVersion,
         '@zukhruf/evlog': zukhrufVersion,
+        '@zukhruf/shutdown': zukhrufVersion,
         evlog: versions.evlog,
         hono: versions.hono,
         zod: versions.zod,

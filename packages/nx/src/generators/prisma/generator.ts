@@ -37,6 +37,7 @@ import { laptopSwitches } from '../node-app/image/stack-switches.ts';
 import { nodeAppDirectory } from '../node-app/node-app.ts';
 import { serverBuildOf } from '../node-app/server-build/server-builds.ts';
 import { envSchemaMarker } from '../node-app/source/env.ts';
+import { cleanupStack, prismaCleanup } from '../node-app/source/server.ts';
 import { connectTestDatabase } from '../node-app/source/stack.ts';
 import { startupTs } from '../node-app/source/startup.ts';
 import {
@@ -677,7 +678,7 @@ export function addMigrateCheck(nxJson: NxJsonConfiguration): void {
 
 /**
  * The backend declares CONNECTION_STRING, connects the client in startup.ts
- * before it serves, and disconnects it when terminus gets SIGTERM. Its serve
+ * before it serves, and disconnects it after the last request. Its serve
  * runs the up target of the db package first. Each step is skipped when the
  * backend already has it.
  */
@@ -743,8 +744,8 @@ function wireBackend(
     insertAt(
       tree,
       serverPath,
-      "    log.info({ event: 'server.shutdown.started' });\n",
-      "    log.info({ event: 'server.shutdown.started' });\n    await prisma.$disconnect();\n",
+      cleanupStack,
+      `${cleanupStack}${prismaCleanup}`,
       purpose,
     );
   }

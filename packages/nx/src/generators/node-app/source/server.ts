@@ -1,26 +1,19 @@
 import { serveHeader } from '../node-app.ts';
 import { preloadArguments } from '../start-command.ts';
 
-/**
- * The lines of server.ts that record a crash, above createTerminus. The
- * generator writes them, and a migration adds them to a server.ts that has
- * none.
- */
-export const crashRecord = `// A crash ends the process through the drain of SIGTERM. useExit0 makes
-// terminus exit 0 after the drain, which a supervisor reads as a clean stop,
-// so onShutdown throws the crash and terminus exits 1. useExit0 stays: the
-// image runs node as PID 1, which ignores a SIGTERM that terminus re-raises.
-const crashed = new AbortController();
-`;
-
-/** The terminus option that turns a recorded crash into exit 1. */
-export const onShutdownOption = `async onShutdown() {
-    crashed.signal.throwIfAborted();
-  },
-`;
-
 /** The line of server.ts that reads the port. env.ts gives PORT its default. */
 export const portTs = 'const port = Number.parseInt(process.env.PORT, 10);';
+
+/** The lines of server.ts that own the cleanup. A step that a generator adds goes after them, so it runs before these. */
+export const cleanupStack = `  // The cleanup, last line first. Each step runs, also after one that throws.
+  await using cleanup = new AsyncDisposableStack();
+  cleanup.defer(flushLogs);
+  // Before the logs: it logs a failed export.
+  cleanup.defer(shutdownTelemetry);
+`;
+
+/** The step that prisma adds after `cleanupStack`. */
+export const prismaCleanup = '  cleanup.defer(() => prisma.$disconnect());\n';
 
 /**
  * The entry of the backend. Its first line starts the server as a program on
@@ -30,12 +23,19 @@ export const serverTs = `#!/usr/bin/env -S node ${preloadArguments('src', 'ts').
 ${serveHeader}
 import './startup.ts';
 
-import { createTerminus } from '@godaddy/terminus';
+import { once } from 'node:events';
+import { Server } from 'node:http';
+
 import { serve } from '@hono/node-server';
+import { Shutdown, TerminationSignalReceived } from '@zukhruf/shutdown';
 
 import app from './app.ts';
 import { shutdownTelemetry } from './instrumentation.ts';
 import { flushLogs, log } from './logging.ts';
+
+// A const: its scope never ends, so the process ends by its cause, a
+// termination signal or a crash.
+const shutdown = new Shutdown();
 
 ${portTs}
 // HOST is required (env.ts). .env binds 127.0.0.1: the dual-stack wildcard
@@ -43,37 +43,52 @@ ${portTs}
 // traffic. The image binds 0.0.0.0.
 const hostname = process.env.HOST;
 
-const server = serve({ fetch: app.fetch, port, hostname }, (info) => {
-  log.info({
-    event: 'server.started',
-    port: info.port,
-    address: info.address,
-  });
-});
+try {
+${cleanupStack}  const server = cleanup.use(
+    serve(
+      {
+        fetch: app.fetch,
+        port,
+        hostname,
+        // Above the 90 s that Traefik keeps an idle connection to a backend,
+        // so the proxy closes first and never sends a request on a closing one.
+        serverOptions: { keepAliveTimeout: 130_000 },
+      },
+      (info) => {
+        log.info({
+          event: 'server.started',
+          port: info.port,
+          address: info.address,
+        });
+      },
+    ),
+  );
+  // The type of serve() also has the HTTP/2 servers, which have no keep-alive.
+  if (!(server instanceof Server)) throw new TypeError('Not an HTTP/1 server');
 
-${crashRecord}
-// terminus answers /healthz before Hono sees the request and turns SIGTERM
-// into a drained shutdown.
-createTerminus(server, {
-  healthChecks: { '/healthz': async () => ({ status: 'ok' }) },
-  async onSignal() {
-    log.info({ event: 'server.shutdown.started' });
-    // Before the logs: it logs a failed export.
-    await shutdownTelemetry();
-    await flushLogs();
-  },
-  ${onShutdownOption}  useExit0: true,
-});
+  if (!shutdown.signal.aborted) await once(shutdown.signal, 'abort');
+  const cause: unknown = shutdown.signal.reason;
+  if (cause instanceof TerminationSignalReceived) {
+    log.info({
+      event: 'server.shutdown.started',
+      signal: cause.terminationSignal,
+    });
+  } else {
+    log.error({ event: 'server.crashed', error: cause });
+  }
 
-process.on('uncaughtException', (error) => {
-  log.error({ event: 'server.uncaught-exception', error });
-  crashed.abort(error);
-  process.kill(process.pid, 'SIGTERM');
-});
-
-process.on('unhandledRejection', (reason) => {
-  log.error({ event: 'server.unhandled-rejection', error: reason });
-  crashed.abort(reason);
-  process.kill(process.pid, 'SIGTERM');
-});
+  // From here a connection closes when its request ends, and after 1 s in
+  // any case. The end of this scope closes the server and waits for them.
+  server.keepAliveTimeout = 1;
+  server.keepAliveTimeoutBuffer = 0;
+  setTimeout(() => server.closeAllConnections(), 1_000).unref();
+} catch (error) {
+  // A cleanup step failed.
+  console.error(error);
+} finally {
+  // A library can leave a timer or a socket open, and then the process never
+  // ends by itself. The stop is over: end it. Shutdown gives the exit status
+  // of its cause at 'exit'.
+  process.exit();
+}
 `;

@@ -339,9 +339,9 @@ const olderApps: AcceptedDifference[] = [
         [undefined, 'a line'],
       'line "  const response = await server.fetch(`${server.url}/api/nope`);"':
         [undefined, 'a line'],
-      'line "test(\'ends with exit code 0 when it is stopped\', async (t) => {"':
+      'line "test(\'ends with exit code 143 when it is stopped\', async (t) => {"':
         [undefined, 'a line'],
-      'line "  assert.equal(await server.stop(), 0);"': [undefined, 'a line'],
+      'line "  assert.equal(await server.stop(), 143);"': [undefined, 'a line'],
       'line "});"': [undefined, '2 lines'],
       'line "test(\'does not start with a variable that env.ts refuses\', async (t) => {"':
         [undefined, 'a line'],
@@ -487,11 +487,13 @@ const app142: AcceptedDifference[] = [
     {
       'apps/backend/Dockerfile': {
         'line "FROM node:lts-alpine AS runtime"': ['a line', undefined],
-        'line "# No `${}` so /bin/sh never sees a substitution; terminus answers /healthz."':
-          ['23 shared lines down', '0 shared lines down'],
+        'line "# No `${}` so /bin/sh never sees a substitution."': [
+          '23 shared lines down',
+          '0 shared lines down',
+        ],
         'line "HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \\\\"':
           ['23 shared lines down', '0 shared lines down'],
-        'line "  CMD node -e \\"fetch(\'http://127.0.0.1:\' + process.env.PORT + \'/healthz\').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))\\""':
+        'line "  CMD node -e \\"fetch(\'http://127.0.0.1:\' + process.env.PORT + \'/api/healthz\').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))\\""':
           ['23 shared lines down', '0 shared lines down'],
         'line "# The image and the stage of a laptop both start here, so both have the check."':
           [undefined, 'a line'],

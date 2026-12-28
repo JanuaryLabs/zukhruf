@@ -18,6 +18,7 @@ import { generatedFile } from './generator-tree.ts';
 import { removeCollector } from './remove-telemetry.ts';
 import { replaceIn } from './replace-in.ts';
 import { restoreDefaultPorts } from './restore-default-ports.ts';
+import { restoreTerminus } from './restore-terminus.ts';
 
 const app = {
   projectRoot: 'apps/backend',
@@ -33,6 +34,7 @@ const app = {
  */
 export function restoreHostServe(tree: Tree): void {
   restoreDefaultPorts(tree);
+  restoreTerminus(tree);
   removeCollector(tree);
   updateJson(
     tree,

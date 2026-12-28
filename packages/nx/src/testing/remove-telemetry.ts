@@ -7,6 +7,7 @@ import { collectorEntryBefore } from '../migrations/update-0-8-844/written-befor
 import { generatedFile } from './generator-tree.ts';
 import { replaceIn } from './replace-in.ts';
 import { restoreDefaultPorts } from './restore-default-ports.ts';
+import { restoreTerminus } from './restore-terminus.ts';
 
 const services = [
   'telemetry-clickhouse',
@@ -20,6 +21,7 @@ const services = [
  */
 export function removeTelemetry(tree: Tree): void {
   restoreDefaultPorts(tree);
+  restoreTerminus(tree);
   const document = parseDocument(generatedFile(tree, composePath));
   for (const service of services) {
     document.deleteIn(['services', service]);

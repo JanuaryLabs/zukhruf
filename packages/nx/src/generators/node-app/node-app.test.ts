@@ -10,6 +10,7 @@ import moveBackendsToHono5 from '../../migrations/update-0-8-639/move-backends-t
 import moveBackendsToZukhrufEvlog from '../../migrations/update-0-8-639/move-backends-to-zukhruf-evlog.ts';
 import moveBackendsToSdkItFieldBuilder from '../../migrations/update-0-8-645/move-backends-to-sdk-it-field-builder.ts';
 import exit1AfterACrash from '../../migrations/update-0-8-680/exit-1-after-a-crash.ts';
+import { onShutdownOption } from '../../migrations/update-0-8-680/written-before-shutdown.ts';
 import moveBackendsToSdkIt05343 from '../../migrations/update-0-8-682/move-backends-to-sdk-it-0-53-43.ts';
 import serveBackendsOnNode from '../../migrations/update-0-8-730/serve-backends-on-node.ts';
 import type { GeneratedManifest } from '../../testing/generated-json.ts';
@@ -24,7 +25,6 @@ import pairGenerator from '../pair/generator.ts';
 import prismaGenerator from '../prisma/generator.ts';
 import reactAppGenerator from '../react-app/generator.ts';
 import nodeAppGenerator from './generator.ts';
-import { onShutdownOption } from './source/server.ts';
 
 test('prisma, pair and auth take a backend that has no sdk-it.config.ts', async () => {
   const tree = generatorTree();

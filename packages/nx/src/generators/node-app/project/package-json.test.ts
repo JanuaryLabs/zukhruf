@@ -20,7 +20,6 @@ test('the manifest comes from the app and the workspace scope, and portless name
   // @zukhruf/eslint reads it to tell a bundled app from a library.
   assert.equal(packageJson.nx.projectType, 'application');
   assert.deepEqual(packageJson.dependencies, {
-    '@godaddy/terminus': appPackageVersions['@godaddy/terminus'],
     '@hono/node-server': appPackageVersions['@hono/node-server'],
     '@hono/otel': appPackageVersions['@hono/otel'],
     '@opentelemetry/api': appPackageVersions['@opentelemetry/api'],
@@ -32,6 +31,7 @@ test('the manifest comes from the app and the workspace scope, and portless name
     '@sdk-it/hono': appPackageVersions['@sdk-it/hono'],
     '@zukhruf/async': zukhrufVersion,
     '@zukhruf/evlog': zukhrufVersion,
+    '@zukhruf/shutdown': zukhrufVersion,
     evlog: appPackageVersions.evlog,
     hono: appPackageVersions.hono,
     zod: appPackageVersions.zod,

@@ -7,6 +7,7 @@ import nodeAppGenerator from '../../generators/node-app/generator.ts';
 import { backendToday } from '../../testing/backend-today.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
 import { restoreDefaultPorts } from '../../testing/restore-default-ports.ts';
+import { restoreTerminus } from '../../testing/restore-terminus.ts';
 import moveBackendsToHono5, {
   answeringRouteImport,
   answeringRouteStep,
@@ -61,6 +62,7 @@ async function hono4Backend(): Promise<Tree> {
       .replace(hono5Step, hono4Step),
   );
   restoreDefaultPorts(tree);
+  restoreTerminus(tree);
   return tree;
 }
 

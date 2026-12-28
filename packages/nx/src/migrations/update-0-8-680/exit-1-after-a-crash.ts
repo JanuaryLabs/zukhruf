@@ -8,11 +8,8 @@ import {
 } from '@nx/devkit';
 import * as ts from 'typescript';
 
-import {
-  crashRecord,
-  onShutdownOption,
-} from '../../generators/node-app/source/server.ts';
 import { nodeAppRoots } from '../workspace.ts';
+import { crashRecord, onShutdownOption } from './written-before-shutdown.ts';
 
 const name = 'exit-1-after-a-crash';
 

@@ -26,13 +26,13 @@ ARG BUILD_SHA
 `;
 
 /** The health check of the server. `compose.yml` gives only its times. */
-export const healthcheckLines = `# No \`\${}\` so /bin/sh never sees a substitution; terminus answers /healthz.
+export const healthcheckLines = `# No \`\${}\` so /bin/sh never sees a substitution.
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \\
-  CMD node -e "fetch('http://127.0.0.1:' + process.env.PORT + '/healthz').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+  CMD node -e "fetch('http://127.0.0.1:' + process.env.PORT + '/api/healthz').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
 `;
 
 /** The stage that `runtime` starts from, and `watch` through `manifests`, so the server has its health check in both. */
-export const baseStage = `# The image and the stage of a laptop both start here, so both have the check.
+const baseStage = `# The image and the stage of a laptop both start here, so both have the check.
 FROM node:lts-alpine AS base
 ${healthcheckLines}`;
 

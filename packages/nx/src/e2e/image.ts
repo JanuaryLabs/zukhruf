@@ -511,7 +511,7 @@ DEPLOYMENT_ENVIRONMENT=test
         });
 
         await t.test(
-          'docker stop ends the server with exit code 0 within the grace time',
+          'docker stop ends the server with exit code 143, the SIGTERM of a PID 1, within the grace time',
           async () => {
             await using server = await serve();
 
@@ -520,7 +520,7 @@ DEPLOYMENT_ENVIRONMENT=test
             const { State } = await server.container.inspect();
             const { output } = await server.container.logs();
             // 137 is the SIGKILL of Docker after the grace time.
-            assert.equal(State?.ExitCode, 0, output);
+            assert.equal(State?.ExitCode, 143, output);
           },
         );
 
@@ -571,7 +571,7 @@ DEPLOYMENT_ENVIRONMENT=test
         );
 
         await t.test(
-          'docker stop ends the server with exit code 0 when the receiver refuses its spans with 401',
+          'docker stop ends the server with exit code 143 when the receiver refuses its spans with 401',
           async () => {
             await using traced = await serveTraced(image.tag, 401);
             await fetch(`${traced.origin}/api/duration`);
@@ -581,7 +581,7 @@ DEPLOYMENT_ENVIRONMENT=test
             const { State } = await traced.server.container.inspect();
             const { output } = await traced.server.container.logs();
             assert.match(output, /"event":"telemetry\.shutdown\.failed"/);
-            assert.equal(State?.ExitCode, 0, output);
+            assert.equal(State?.ExitCode, 143, output);
           },
         );
 

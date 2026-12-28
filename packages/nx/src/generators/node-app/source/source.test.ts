@@ -23,8 +23,7 @@ test('writes the Hono boot files and removes the scaffolding of @nx/node', async
     server,
     /^#!.*\n\/\/ @nx-target-name: serve\nimport '\.\/startup\.ts';/,
   );
-  assert.match(server, /createTerminus\(/);
-  assert.match(server, /await flushLogs\(\)/);
+  assert.match(server, /cleanup\.use\(\n {4}serve\(/);
   // --import loads env.ts before each other module.
   assert.doesNotMatch(server, /env\.ts';/);
   assert.doesNotMatch(

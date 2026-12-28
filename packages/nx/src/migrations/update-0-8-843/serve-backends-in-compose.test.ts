@@ -57,8 +57,9 @@ void test.each(['esbuild', 'none'] as const, (bundler) =>
 );
 
 test('the serve of a backend that prisma wired keeps its ^up', async () => {
-  const tree = await backendToday();
-  await prismaGenerator(tree, { directory: 'packages/db', backend: root });
+  const tree = await backendToday(async (wired) => {
+    await prismaGenerator(wired, { directory: 'packages/db', backend: root });
+  });
   restoreHostServe(tree);
 
   await serveBackendsInCompose(tree);

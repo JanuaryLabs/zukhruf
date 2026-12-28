@@ -1,5 +1,7 @@
 # The app generators move here and call the generators of Nx
 
+Changed in part on 2026-12-28 (#11692, [ADR 0045](./0045-a-backend-stops-through-shutdown-on-the-server-of-node-and-terminus-leaves.md)) for decision 5: `@godaddy/terminus` leaves the template. A backend stops through `Shutdown` of `@zukhruf/shutdown`, which the owner declined in #3338 and chose on 2026-12-28, and it keeps Node's own HTTP server.
+
 Amended on 2026-12-24 (#8837) for the residue of decision 8: `node-app`, `react-app` and `ui-package` give the generators of Nx the linter `none`, because each writes its own `eslint.config.mjs`. In a workspace whose root has a lint target, the linter of Nx writes `eslint.base.config.mjs` and a second `baseConfig` import into the `eslint.config.mjs` of every other project, which then does not load. So Nx adds no `@swc/cli`, `@swc/core`, `eslint-plugin-import`, `eslint-plugin-jsx-a11y` or `eslint-plugin-react`, and these five are no longer residue; the other names of decision 8 are. `react-app` also passes `skipNxJson`, because `@nx/react` stores the linter that it gets as the default of the next `nx g @nx/react:application`.
 
 Amended on 2026-12-24 (#10000) for the esbuild build of decisions 6 and 8: it holds for `--bundler=esbuild`, the default of `node-app`. With `--bundler=none`, `node-app` writes no esbuild package and no esbuild default ([ADR 0039](./0039-node-app-runs-a-bundle-or-the-source-in-the-image-by-the-option-bundler.md)).

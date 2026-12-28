@@ -116,7 +116,7 @@ function moveService(tree: Tree, app: App, keys: AppServiceKeys): void {
 }
 
 /**
- * A Hono backend on @hono/node-server: evlog, terminus, a zod env, a
+ * A Hono backend on @hono/node-server: evlog, a drained stop, a zod env, a
  * Dockerfile whose image reports its commit at /api/healthz, its service in the
  * compose.yml of the workspace beside the local telemetry, and a generated
  * sdk-it client. It runs `init` first. A second run adds what is missing and
