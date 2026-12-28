@@ -60,6 +60,9 @@ test('no-process-env-alias', () => {
         code: `function f(process) { const host = process.env.HOST; g(host); }`,
       },
       {
+        code: `import process = Runtime.process; const host = process.env.HOST; f(host);`,
+      },
+      {
         code: `import { Number } from './number.ts'; const port = Number(process.env.PORT); f(port);`,
       },
     ],
@@ -82,6 +85,11 @@ test('no-process-env-alias', () => {
       {
         code: `import process from 'node:process';\nconst host = process.env.HOST;\nserve(host);`,
         output: `import process from 'node:process';\nserve(process.env.HOST);`,
+        errors: [envAlias],
+      },
+      {
+        code: `import process = require('node:process');\nconst host = process.env.HOST;\nserve(host);`,
+        output: `import process = require('node:process');\nserve(process.env.HOST);`,
         errors: [envAlias],
       },
       // A write of another variable.

@@ -95,6 +95,7 @@ test('no-sleep reports a wait of a fixed time on the real clock', () => {
       `await new Promise((resolve) => globalThis.setTimeout(resolve, 50));`,
       `import { setTimeout as later } from 'node:timers';\nawait new Promise((resolve) => later(resolve, 50));`,
       `import * as timers from 'node:timers';\nawait new Promise((resolve) => timers.setTimeout(resolve, 50));`,
+      `import timers = require('node:timers');\nawait new Promise((resolve) => timers.setTimeout(resolve, 50));`,
       `const answer = () => new Promise((_, reject) => setTimeout(() => reject(failure), 10));`,
       `const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));`,
       // delay of @zukhruf/async on the real clock.

@@ -27,10 +27,12 @@ describe('no-assert-in-retry-until-ready', () => {
       `await ready(() => { assert(rows().length > 0); });`,
       `await wait.retryUntilReady(() => equal(rows()[0], 'a'));`,
       `await retryUntilReady(async () => { rows().forEach((row) => assert.ok(row)); });`,
+      `import required = require('@zukhruf/testing/async');`,
+      `await required.retryUntilReady(() => assert.ok(rows()));`,
     ]);
 
     // Assert
-    assert.deepEqual(lines, [5, 6, 7, 8]);
+    assert.deepEqual(lines, [5, 6, 7, 8, 10]);
   });
 
   test('a retryUntilReady whose shouldRetry names AssertionError is reported, though its check calls no assertion itself', async () => {

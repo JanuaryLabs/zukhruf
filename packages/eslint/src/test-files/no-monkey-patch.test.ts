@@ -208,6 +208,7 @@ test('no-monkey-patch reports a call that changes the current folder or the umas
         `import process from 'node:process';\nprocess.chdir('/tmp');`,
         `import proc from 'process';\nproc.umask(0o077);`,
         `import * as proc from 'node:process';\nproc.chdir('/tmp');`,
+        `import proc = require('node:process');\nproc.chdir('/tmp');`,
       ].map((code) => ({ code, errors: [{ messageId: 'processSetting' }] })),
       // The restore changes it once more for the tests beside it.
       {

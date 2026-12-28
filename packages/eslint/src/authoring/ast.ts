@@ -50,7 +50,8 @@ export function resolvedVariable(
 
 /**
  * The import that `identifier` reads: the module it names, and the name it
- * imports (`*` for a namespace, `default` for a default import).
+ * imports (`*` for a namespace or `import x = require('m')`, `default` for a
+ * default import). `import x = N.f` names no module.
  */
 export function importOf(
   context: Rule.RuleContext,
@@ -58,6 +59,17 @@ export function importOf(
 ): { source: string; imported: string } | undefined {
   const definition = resolvedVariable(context, identifier)?.defs[0];
   if (definition?.type !== 'ImportBinding') return undefined;
+  // The types of ESLint do not have this node of TypeScript.
+  const binding: unknown = definition.node;
+  if (isType(binding, 'TSImportEqualsDeclaration')) {
+    const module = binding['moduleReference'];
+    const required = isType(module, 'TSExternalModuleReference')
+      ? module['expression']
+      : undefined;
+    return isType(required, 'Literal') && typeof required['value'] === 'string'
+      ? { source: required['value'], imported: '*' }
+      : undefined;
+  }
   const source = definition.parent.source.value;
   if (typeof source !== 'string') return undefined;
   const specifier = definition.node;

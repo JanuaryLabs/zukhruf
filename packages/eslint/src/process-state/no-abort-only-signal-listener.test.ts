@@ -46,6 +46,7 @@ describe('no-abort-only-signal-listener', () => {
     reports(
       `import process from 'node:process';\nprocess.once('SIGINT', () => controller.abort());`,
       `import * as host from 'process';\nhost.once('SIGINT', () => controller.abort());`,
+      `import host = require('node:process');\nhost.once('SIGINT', () => controller.abort());`,
     );
   });
 
