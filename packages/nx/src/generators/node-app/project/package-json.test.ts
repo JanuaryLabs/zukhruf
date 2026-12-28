@@ -42,8 +42,17 @@ test('the manifest comes from the app and the workspace scope, and portless name
     '@zukhruf/docker-reaper': zukhrufVersion,
     '@zukhruf/fs': zukhrufVersion,
   });
+  assert.deepEqual(packageJson.nx.targets.serve, {
+    command: 'docker compose up --build --watch backend',
+    dependsOn: ['pull-base-image', '...'],
+  });
+  assert.deepEqual(packageJson.nx.targets['pull-base-image'], {
+    command:
+      'docker pull node:lts-alpine || echo "The registry did not give node:lts-alpine, so serve builds on the one that this machine has."',
+  });
   assert.deepEqual(packageJson.nx.targets.portless, {
     command: 'portless compose up --build --watch backend',
+    dependsOn: ['pull-base-image', '...'],
   });
   assert.match(
     tree.read('apps/backend/.env.example', 'utf-8') ?? '',
@@ -73,11 +82,11 @@ test('node-app run again on a backend that prisma wired keeps the ^up of its ser
     .targets;
   assert.deepEqual(serve, {
     command: 'docker compose up --build --watch backend',
-    dependsOn: ['^up'],
+    dependsOn: ['pull-base-image', '...', '^up'],
   });
   assert.deepEqual(portless, {
     command: 'portless compose up --build --watch backend',
-    dependsOn: ['^up'],
+    dependsOn: ['pull-base-image', '...', '^up'],
   });
 });
 
@@ -109,6 +118,7 @@ test('a new app has no target that builds or starts its image with docker', asyn
     'build',
     'build-deps',
     'portless',
+    'pull-base-image',
     'serve',
   ]);
 });

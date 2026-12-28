@@ -31,7 +31,7 @@ test('both installs run from the root lockfile and the manifest of each workspac
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
 
   const dockerfile = tree.read('apps/backend/Dockerfile', 'utf-8') ?? '';
-  assert.match(dockerfile, /^# syntax=docker\/dockerfile:1\n/);
+  assert.doesNotMatch(dockerfile, /^#\s*syntax\s*=/im);
   const steps = dockerfile
     .replaceAll(/ \\\n +/g, ' ')
     .split('\n')

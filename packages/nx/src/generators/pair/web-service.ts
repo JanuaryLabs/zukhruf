@@ -12,7 +12,10 @@ import {
   readComposeServices,
 } from '../compose.ts';
 import { isNodeApp } from '../node-app/node-app.ts';
-import { portlessCommand } from '../node-app/project/package-json.ts';
+import {
+  portlessCommand,
+  pullFirst,
+} from '../node-app/project/package-json.ts';
 import { portlessOfServe } from '../node-app/served-in-stack.ts';
 import { configurePortlessProxy } from '../portless-env.ts';
 import { tailwindSyncGenerator, webPort } from '../react-app/files.ts';
@@ -59,6 +62,8 @@ export function removeBackendTarget(tree: Tree, api: AppDirectory): void {
     // serve can have an edit of after node-app and prisma wrote the target.
     { command },
     { command, dependsOn: ['^up'] },
+    { command, dependsOn: pullFirst() },
+    { command, dependsOn: pullFirst(['^up']) },
   ];
   updateJson(tree, `${api.projectRoot}/package.json`, (manifest: Manifest) => {
     const { portless } = manifest.nx?.targets ?? {};

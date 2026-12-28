@@ -7,6 +7,7 @@ import { parse } from 'yaml';
 import { test } from '@zukhruf/parameterized-test';
 
 import { readComposeConfig } from '../../../testing/compose-config.ts';
+import { readManifest } from '../../../testing/generated-json.ts';
 import {
   fileContents,
   generatedFile,
@@ -452,6 +453,27 @@ void test.each(['esbuild', 'none'] as const, (bundler) =>
         protocol: 'tcp',
       },
     ]);
+  }),
+);
+
+void test.each(['esbuild', 'none'] as const, (bundler) =>
+  test(`with --bundler=${bundler}, the target before serve pulls the one image that the Dockerfile takes from a registry`, async () => {
+    const tree = generatorTree();
+    await nodeAppGenerator(tree, { directory: 'apps/backend', bundler });
+
+    const dockerfile = generatedFile(tree, 'apps/backend/Dockerfile');
+    const stages = new Set(
+      [...dockerfile.matchAll(/ AS (\S+)$/gm)].map(([, stage]) => stage),
+    );
+    const images = [
+      ...dockerfile.matchAll(/^(?:FROM |ARG \w+=)([^\s$]+)/gm),
+    ].flatMap(([, image = '']) => (stages.has(image) ? [] : [image]));
+    const { targets } = readManifest(tree, 'apps/backend/package.json').nx;
+    const [, pulled] =
+      /^docker pull (\S+) \|\| echo /.exec(
+        targets['pull-base-image'].command,
+      ) ?? [];
+    assert.deepEqual([...new Set(images)], [pulled]);
   }),
 );
 

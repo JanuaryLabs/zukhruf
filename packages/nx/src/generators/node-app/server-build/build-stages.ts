@@ -11,10 +11,13 @@ ENV ${Object.entries(jsonOnlyEnv)
   .join(' ')}
 `;
 
+/** The first line of each Dockerfile that a generator writes (ADR 0046). */
+export const noSyntaxLine =
+  '# No syntax directive: with one, each build asks Docker Hub for the frontend first, also a cached build.\n';
+
 /** The first lines of the Dockerfile. A build argument for a `FROM` goes after them, before the first stage. */
 export function header(projectRoot: string): string {
-  return `# syntax=docker/dockerfile:1
-# @zukhruf/nx:node-app writes this file, and @zukhruf/nx:pair writes it again.
+  return `${noSyntaxLine}# @zukhruf/nx:node-app writes this file, and @zukhruf/nx:pair writes it again.
 # Build from the workspace root: \`docker compose build ${posix.basename(projectRoot)}\`.
 `;
 }

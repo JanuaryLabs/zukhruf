@@ -11,6 +11,7 @@ import { backendToday } from '../../testing/backend-today.ts';
 import { readManifest } from '../../testing/generated-json.ts';
 import { changes, generatedFile } from '../../testing/generator-tree.ts';
 import { removeOpentelemetry } from '../../testing/remove-opentelemetry.ts';
+import { restoreServeWithoutPull } from '../../testing/restore-serve-without-pull.ts';
 import startBackendsWithOpentelemetry from '../update-0-8-817/start-backends-with-opentelemetry.ts';
 import sendBackendLogsOverOtlp from '../update-0-8-842/send-backend-logs-over-otlp.ts';
 import serveBackendsInCompose from '../update-0-8-843/serve-backends-in-compose.ts';
@@ -264,6 +265,7 @@ function writeBefore(
 test('a paired backend gets the Dockerfile and the package.json that node-app and pair write now, and a second run changes nothing', async () => {
   const today = await backendToday(pairedWithWeb);
   const tree = await backendToday(pairedWithWeb);
+  for (const workspace of [today, tree]) restoreServeWithoutPull(workspace);
   removeOpentelemetry(tree);
   writeBefore(tree, dockerfileBefore);
 

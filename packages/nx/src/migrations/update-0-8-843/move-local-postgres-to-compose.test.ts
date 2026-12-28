@@ -22,6 +22,7 @@ import { removeTelemetry } from '../../testing/remove-telemetry.ts';
 import { restoreComposeDev } from '../../testing/restore-compose-dev.ts';
 import { restoreDefaultPorts } from '../../testing/restore-default-ports.ts';
 import { restoreHostServe } from '../../testing/restore-host-serve.ts';
+import { restoreServeWithoutPull } from '../../testing/restore-serve-without-pull.ts';
 import completeDatabaseInCompose from '../update-0-8-844/complete-database-in-compose.ts';
 import moveLocalPostgresToCompose from './move-local-postgres-to-compose.ts';
 import serveBackendsInCompose from './serve-backends-in-compose.ts';
@@ -44,6 +45,7 @@ async function today(): Promise<Tree> {
     database: evidence.database,
   });
   restoreDefaultPorts(tree);
+  restoreServeWithoutPull(tree);
   return tree;
 }
 

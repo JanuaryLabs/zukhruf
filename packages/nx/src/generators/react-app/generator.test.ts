@@ -338,7 +338,10 @@ test('the web dev servers run under development and its component tests under te
   );
   assert.deepEqual(
     readManifest(tree, 'apps/backend/package.json').nx.targets.serve,
-    { command: 'docker compose up --build --watch backend' },
+    {
+      command: 'docker compose up --build --watch backend',
+      dependsOn: ['pull-base-image', '...'],
+    },
   );
 });
 

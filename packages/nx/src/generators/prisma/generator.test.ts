@@ -1415,7 +1415,7 @@ test('the migration image installs the CLI from the lockfile and runs migrate de
 
   const dockerfile =
     tree.read('packages/db/Dockerfile.migration', 'utf-8') ?? '';
-  assert.match(dockerfile, /^# syntax=docker\/dockerfile:1\.7-labs$/m);
+  assert.doesNotMatch(dockerfile, /^#\s*syntax\s*=/im);
   assert.match(dockerfile, /^FROM node:lts-alpine$/m);
   assert.match(dockerfile, /^COPY --parents \*\*\/package\.json \.\/$/m);
   assert.match(dockerfile, /^RUN npm ci --workspace=@acme\/db /m);
@@ -1590,7 +1590,7 @@ test("the backend's serve runs the up target of the db package it imports first"
     readManifest(tree, 'apps/backend/package.json').nx.targets.serve,
     {
       command: 'docker compose up --build --watch backend',
-      dependsOn: ['^up'],
+      dependsOn: ['pull-base-image', '...', '^up'],
     },
   );
 });

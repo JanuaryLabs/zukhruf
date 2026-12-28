@@ -23,6 +23,7 @@ import {
 } from '../../testing/generator-tree.ts';
 import { removeOpentelemetry } from '../../testing/remove-opentelemetry.ts';
 import { restoreLogFile } from '../../testing/restore-log-file.ts';
+import { restoreServeWithoutPull } from '../../testing/restore-serve-without-pull.ts';
 import exit1AfterACrash from '../update-0-8-680/exit-1-after-a-crash.ts';
 import serveBackendsOnNode from '../update-0-8-730/serve-backends-on-node.ts';
 import correctStrictLintFindings from '../update-0-8-759/correct-strict-lint-findings.ts';
@@ -590,8 +591,10 @@ test('a backend with no serve target moves with NODE_NO_WARNINGS in its Dockerfi
 });
 
 test('a backend that node-app wrote before @zukhruf/evlog gets the files, the dependency and the env entry that node-app writes now', async () => {
-  const expected = await backendToday(backendAlone);
-  const tree = await beforeEvlog(backendAlone);
+  const withoutPull: Stack = async (workspace) =>
+    restoreServeWithoutPull(workspace);
+  const expected = await backendToday(withoutPull);
+  const tree = await beforeEvlog(withoutPull);
 
   const { nextSteps } = await moveBackendsToZukhrufEvlog(tree);
   // The migration of 0.8.680 then brings the crash record of server.ts, that

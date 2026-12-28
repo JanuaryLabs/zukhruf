@@ -13,6 +13,7 @@ import { fileContents, generatedFile } from '../../testing/generator-tree.ts';
 import { removeTelemetry } from '../../testing/remove-telemetry.ts';
 import { replaceIn } from '../../testing/replace-in.ts';
 import { restoreHostServe } from '../../testing/restore-host-serve.ts';
+import { restoreServeWithoutPull } from '../../testing/restore-serve-without-pull.ts';
 import serveBackendsInCompose from './serve-backends-in-compose.ts';
 
 const name = 'serve-backends-in-compose';
@@ -23,12 +24,14 @@ const manifestPath = `${root}/package.json`;
 async function release(bundler?: 'esbuild' | 'none'): Promise<Tree> {
   const tree = await backendToday(backendAlone, bundler);
   removeTelemetry(tree);
+  restoreServeWithoutPull(tree);
   return tree;
 }
 
 /** The workspace of `backendToday` as node-app 0.8.841 wrote it. */
 async function before(bundler?: 'esbuild' | 'none'): Promise<Tree> {
   const tree = await backendToday(backendAlone, bundler);
+  restoreServeWithoutPull(tree);
   restoreHostServe(tree);
   return tree;
 }
@@ -60,6 +63,7 @@ test('the serve of a backend that prisma wired keeps its ^up', async () => {
   const tree = await backendToday(async (wired) => {
     await prismaGenerator(wired, { directory: 'packages/db', backend: root });
   });
+  restoreServeWithoutPull(tree);
   restoreHostServe(tree);
 
   await serveBackendsInCompose(tree);

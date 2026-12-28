@@ -60,6 +60,28 @@ export function serveCommand(service: string): string {
   return `docker compose up --build --watch ${service}`;
 }
 
+/** The image that each Dockerfile of node-app and prisma starts from. */
+export const baseImage = 'node:lts-alpine';
+
+/** The target that refreshes the base image before serve and portless (ADR 0046). */
+export const pullTargetName = 'pull-base-image';
+
+/** `docker compose build --pull` does not move the tag of this machine, so the build of serve would go back to the old image. */
+export const pullTarget = {
+  command: `docker pull ${baseImage} || echo "The registry did not give ${baseImage}, so serve builds on the one that this machine has."`,
+};
+
+/**
+ * The `dependsOn` of serve and portless: the pull first. A list that a generator wrote (none, or `^up` of prisma) also gets "...",
+ * which keeps the default one of nx.json. A list of a person replaced that default on purpose, so it gets none.
+ */
+export const pullFirst = <T>(dependsOn: readonly T[] = []): (T | string)[] => {
+  const others = dependsOn.filter((entry) => entry !== pullTargetName);
+  const generated =
+    others.length === 0 || (others.length === 1 && others[0] === '^up');
+  return [pullTargetName, ...(generated ? ['...'] : []), ...others];
+};
+
 /** The command of the portless target of a service that Compose serves. */
 export const portlessCommand = (service: string) =>
   `portless compose up --build --watch ${service}`;
@@ -112,7 +134,11 @@ export function writeProjectPackageJson(tree: Tree, app: App): void {
         targets: {
           ...targets,
           'build-deps': buildDepsTarget,
-          serve: { command: serveCommand(app.name) },
+          serve: {
+            command: serveCommand(app.name),
+            dependsOn: pullFirst(),
+          },
+          [pullTargetName]: pullTarget,
         },
       };
       return packageJson;

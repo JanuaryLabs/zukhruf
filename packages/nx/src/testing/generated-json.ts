@@ -22,6 +22,7 @@ type ReadTarget =
   | 'dev'
   | 'lint'
   | 'portless'
+  | 'pull-base-image'
   | 'sdk'
   | 'serve'
   | 'test'

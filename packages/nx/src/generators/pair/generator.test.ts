@@ -510,6 +510,23 @@ test('a portless target of the backend that a person changed stays', async () =>
   assert.deepEqual(readManifest(tree, path).nx.targets.portless, portless);
 });
 
+test('the portless target of the backend goes too when a person changed serve after node-app wrote it', async () => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  await reactAppGenerator(tree, { directory: 'apps/web' });
+  const path = 'apps/backend/package.json';
+  updateJson(tree, path, (manifest: { nx: { targets: object } }) => {
+    Object.assign(manifest.nx.targets, {
+      serve: { command: 'docker compose up --build --watch backend mail' },
+    });
+    return manifest;
+  });
+
+  await pairGenerator(tree, { api: 'apps/backend', web: 'apps/web' });
+
+  assert.equal(readManifest(tree, path).nx.targets.portless, undefined);
+});
+
 test('the portless target that node-app built from a serve of a person goes too', async () => {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: 'apps/backend' });

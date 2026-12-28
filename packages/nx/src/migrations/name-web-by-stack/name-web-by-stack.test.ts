@@ -25,6 +25,7 @@ import {
 } from '../../testing/generator-tree.ts';
 import { replaceIn, replaceText } from '../../testing/replace-in.ts';
 import { restorePortlessByScope } from '../../testing/restore-portless-by-scope.ts';
+import { restoreServeWithoutPull } from '../../testing/restore-serve-without-pull.ts';
 import nameWebByStack from './name-web-by-stack.ts';
 
 const root = 'apps/backend';
@@ -334,6 +335,7 @@ test('a backend that compose.yml does not serve loses its target, with the gener
 
 test('a portless target of the backend that a person changed stays, with one next step', async () => {
   const tree = await before(backendAlone, 'esbuild', []);
+  restoreServeWithoutPull(tree);
   replaceIn(tree, 'package.json', [['--name backend.acme', '--name api']]);
   const untouched = fileContents(tree);
 

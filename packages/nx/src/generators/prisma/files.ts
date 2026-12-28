@@ -1,3 +1,5 @@
+import { noSyntaxLine } from '../node-app/server-build/build-stages.ts';
+
 // The content of each file that prisma writes. Each is a string in a .ts
 // module, so tsc puts it in dist with no copy step (ADR 0009).
 export const schemaPrisma = `// The models go in models/*.prisma. The generate target writes the client into
@@ -185,8 +187,7 @@ export function migrationDockerfile(
   options: MigrationDockerfileOptions,
 ): string {
   const { projectRoot, packageName } = options;
-  return `# syntax=docker/dockerfile:1.7-labs
-# @zukhruf/nx:prisma writes this file. Build from the workspace root:
+  return `${noSyntaxLine}# @zukhruf/nx:prisma writes this file. Build from the workspace root:
 # \`docker build --file ${projectRoot}/Dockerfile.migration .\`. The container
 # gets CONNECTION_STRING from its environment and applies the migrations.
 
