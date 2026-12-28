@@ -5,7 +5,9 @@
 // baselines/<shape>-<release>.json holds what the generators of that release
 // wrote, path to content. To make one:
 //
-// 1. `npm pack @zukhruf/nx@<release>`, and unpack it in a folder outside the
+// 1. `npm pack @zukhruf/nx@<release>` (0.8.854 or older: a later migration
+//    has no version in the source, so src/testing/baseline.test.ts refuses a
+//    newer baseline), and unpack it in a folder outside the
 //    repo that has a node_modules link to the node_modules of this repo, so the
 //    old generators run on this repo's Nx (24.1.1 for the five here). The dist
 //    of each tarball equals the installed one: 0.8.142 of factory, 0.8.565 of
