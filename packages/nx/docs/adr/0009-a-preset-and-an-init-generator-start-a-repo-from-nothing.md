@@ -1,5 +1,7 @@
 # A preset and an init generator start a repo from nothing
 
+Changed in part on 2026-12-28 (#11705, [ADR 0044](./0044-the-dev-server-of-a-paired-web-app-is-a-compose-service-that-portless-names-by-the-stack.md)) for decision 5: no portless name reads the workspace scope any more, because portless names an app by the stack. The third caller of the scope is now the condition `@<scope>/source` in the `vite.config.ts` of a web app.
+
 Status: Accepted 2026-11-18 by the owner (backlog #3337).
 
 factory writes the root files of the monorepo standard with the `workspace` generator of its private package `@factory/foundation` (`tools/foundation/src/generators/workspace`). Each root file has 3 to 7 copies in the repos: `.husky` hooks and the `prepare` script (7), the `.prettierrc` shape (6), `sync.applyChanges` (7), the Nx plugin list (7), `analytics: false` (6), `tui.enabled: false` (4), `.npmrc` `legacy-peer-deps=false` (4), `.vscode` (5), `.nvmrc` (3), `.gitattributes` (3) (#3337). meddit (`~/Desktop/mo/meddit`) is the third repo that starts from the standard, so condition 48 of #3259 is met. The owner decided on 2026-11-18 to extract the generators to zukhruf first, and then to generate meddit from npm (plan `snoopy-gathering-ripple.md`). meddit already has `.git` and a backlog registration, so it must not be deleted or created again.
