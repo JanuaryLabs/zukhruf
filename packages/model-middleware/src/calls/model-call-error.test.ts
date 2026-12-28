@@ -1354,6 +1354,121 @@ const failedFetch = (cause: unknown) =>
     }),
   );
 
+/** What the `fetch` of Bun 1.5.0 throws, with no cause, when it reaches no host. */
+const unreached = [
+  { code: 'ECONNREFUSED', syscall: 'connect' },
+  { code: 'EAI_AGAIN', syscall: 'getaddrinfo' },
+  { code: 'ENOTFOUND', syscall: 'getaddrinfo' },
+  { code: 'ENETUNREACH', syscall: 'connect' },
+  { code: 'EHOSTUNREACH', syscall: 'connect' },
+].map(({ code, syscall }) => ({
+  code,
+  thrown: () =>
+    Object.assign(new TypeError(`${syscall} ${code} host.test`), {
+      code,
+      syscall,
+    }),
+  words: `${syscall} ${code} host.test`,
+}));
+
+void test.each(
+  unreached.flatMap(({ code, thrown, words }) => {
+    const fetch = async () => {
+      throw thrown();
+    };
+    return [
+      {
+        name: `OpenRouter, whose fetch throws ${code}`,
+        model: createOpenRouter({
+          apiKey: 'KEY-SECRET',
+          fetch,
+        }).textEmbeddingModel('m'),
+        words,
+      },
+      {
+        name: `a gateway, whose fetch throws ${code}`,
+        model: gatewayOver(fetch).embeddingModel('openai/embed'),
+        words,
+      },
+    ];
+  }),
+  ({ name, model, words }) =>
+    test(`an embedding call of ${name} with no cause, got no answer`, async () => {
+      // Act
+      const error = await rejection(() =>
+        embed({ model, value: 'PROMPT-SECRET', maxRetries: 0 }),
+      );
+      const failed = modelCallError(error);
+
+      // Assert
+      assert.deepEqual(failed?.failure, { kind: 'no-answer' });
+      assert.ok(failed.message.endsWith(words), failed.message);
+      assert.doesNotMatch(inspect(failed, { depth: Infinity }), /SECRET/);
+    }),
+);
+
+void test.each(
+  unreached.filter(({ code }) => code !== 'ECONNREFUSED'),
+  ({ code, thrown, words }) =>
+    test(`the bare TypeError of a fetch with the code ${code} is no answer, alone and as the last error of a RetryError`, () => {
+      // Arrange
+      const error = thrown();
+
+      // Act
+      const failed = modelCallError(error);
+      const retried = modelCallError(
+        new RetryError({
+          message: 'Failed after 2 attempts with non-retryable error',
+          reason: 'errorNotRetryable',
+          errors: [apiCallError(408), error],
+        }),
+      );
+
+      // Assert
+      for (const each of [failed, retried]) {
+        assert.deepEqual(each?.failure, { kind: 'no-answer' });
+        assert.equal(each.message, `The model call got no answer: ${words}`);
+      }
+    }),
+);
+
+void test.each(unreached, ({ code, thrown, words }) =>
+  test(`a failed fetch whose cause has the code ${code}, as Node gives it, got no answer`, async () => {
+    // Arrange
+    const error = await failedFetch(thrown());
+
+    // Act
+    const failed = modelCallError(error);
+
+    // Assert
+    assert.deepEqual(failed?.failure, { kind: 'no-answer' });
+    assert.equal(
+      failed.message,
+      `The model call got no answer: Cannot connect to API: ${words}`,
+    );
+  }),
+);
+
+void test('a failed lookup that no fetch threw, as of the database of a cache, is no failed model call', async () => {
+  // Arrange
+  const lost = Object.assign(new Error('getaddrinfo ENOTFOUND db.test'), {
+    code: 'ENOTFOUND',
+    syscall: 'getaddrinfo',
+  });
+  const model = new MockEmbeddingModelV4({
+    doEmbed: async () => {
+      throw lost;
+    },
+  });
+
+  // Act
+  const error = await rejection(() => embed({ model, value: 'hi' }));
+
+  // Assert
+  assert.equal(error, lost);
+  assert.equal(modelCallError(error), undefined);
+});
+
 /**
  * What Node's own connect gives for a host with these addresses, where nothing
  * listens on port 1. It is the cause of a failed `fetch`.

@@ -107,7 +107,24 @@ export function modelCallError(error: unknown): ModelCallError | undefined {
       ? refusedInBody(error)
       : refused(undefined, error);
   }
-  return undefined;
+  return isBareFetchFailure(error) ? noAnswer(error) : undefined;
+}
+
+// `handleFetchError` of @ai-sdk/provider-utils 5.0.99 gives a fetch error with one of these codes back raw.
+const UNREACHED = new Set<unknown>([
+  'EAI_AGAIN',
+  'ENOTFOUND',
+  'ENETUNREACH',
+  'EHOSTUNREACH',
+]);
+
+/**
+ * The `fetch` of Bun throws a `TypeError` that has the code itself, where Node
+ * puts it in the cause. The lost database of a cache has the same codes on a
+ * plain `Error`, and that is no failed model call.
+ */
+function isBareFetchFailure(error: unknown): error is TypeError {
+  return error instanceof TypeError && UNREACHED.has(field(error, 'code'));
 }
 
 /**
