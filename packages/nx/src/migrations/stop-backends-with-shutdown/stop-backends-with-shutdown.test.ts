@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 
-import { type Tree, readJson, updateJson } from '@nx/devkit';
+import { type Tree, parseJson, readJson, updateJson } from '@nx/devkit';
 import * as ts from 'typescript';
 
 import { test } from '@zukhruf/parameterized-test';
@@ -698,6 +700,28 @@ test('the check that node-app wrote moves under a comment of a person', async ()
     generatedFile(tree, path),
     before.replace("'/healthz'", "'/api/healthz'"),
   );
+  assert.deepEqual(nextSteps, [movedStep, installStep]);
+});
+
+test('the migrations.json that nx migrate writes at the root, which holds the description of this migration, is not a next step', async () => {
+  const tree = await backendToday();
+  const { generators } = parseJson<{
+    generators: Record<string, { description: string }>;
+  }>(
+    await readFile(
+      join(import.meta.dirname, '../../../migrations.json'),
+      'utf-8',
+    ),
+  );
+  tree.write(
+    'migrations.json',
+    JSON.stringify({
+      migrations: [{ package: '@zukhruf/nx', name, ...generators[name] }],
+    }),
+  );
+
+  const { nextSteps } = await stopBackendsWithShutdown(tree);
+
   assert.deepEqual(nextSteps, [movedStep, installStep]);
 });
 

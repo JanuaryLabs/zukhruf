@@ -172,6 +172,8 @@ function goneRouteSteps(tree: Tree, moved: string[], left: string[]): string[] {
   const steps: string[] = [];
   visitNotIgnoredFiles(tree, '', (path) => {
     if (path.endsWith('.md')) return;
+    // The file of `nx migrate` at the root holds the description of this migration, which names the route.
+    if (path === 'migrations.json') return;
     if (left.some((root) => path.startsWith(`${root}/`))) return;
     const [line, ...others] = goneRouteLines(
       path,
