@@ -6,6 +6,7 @@
 // `e2e:upgrade` target runs it.
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { parseEnv } from 'node:util';
 
 import { TemporaryFiles, isErrno } from '@zukhruf/fs';
 import { ExitError } from '@zukhruf/process';
@@ -39,6 +40,10 @@ const nxJsonKeys = ['targetDefaults', 'namedInputs', 'plugins'];
 // A command is the repo's to change after the generator wrote it, and no
 // migration rewrites one (ADR 0017 decision 4).
 const commandKeys = new Set(['command', 'commands']);
+
+// Each workspace draws its own host ports (ADR 0043), so two workspaces never
+// have the same numbers: a value names a port by its variable of .env.example.
+const drawnPort = /(?<!\d)2\d{4}(?!\d)/g;
 
 /** The record at `key` of `value`, or an error that names the path. */
 function recordAt(
@@ -183,7 +188,17 @@ async function configuration(root: string): Promise<Map<string, string>> {
       );
     }
   }
-  return compared;
+  const variables = new Map(
+    Object.entries(parseEnv(await readFile(join(root, '.env.example'), 'utf8')))
+      .filter(([variable]) => variable.endsWith('_PORT'))
+      .map(([variable, port]) => [port, `\${${variable}}`] as const),
+  );
+  return new Map(
+    [...compared].map(([path, value]) => [
+      path,
+      value.replaceAll(drawnPort, (port) => variables.get(port) ?? port),
+    ]),
+  );
 }
 
 async function nxVersion(root: string): Promise<string> {

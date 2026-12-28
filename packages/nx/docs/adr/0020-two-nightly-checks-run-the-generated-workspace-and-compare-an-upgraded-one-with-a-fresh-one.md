@@ -4,6 +4,8 @@ Status: Accepted 2026-11-22 by the owner, who picked both checks and said: "we n
 
 Amended on 2026-12-25 (#10171) for decisions 2 and 3: `nx:e2e:upgrade` is no longer the only comparison of a migrated workspace with a fresh one. `src/migrations/baselines.test.ts` compares more, also the source files and the Dockerfile, and it reads the checkout, so it does not wait for a release. It runs in a virtual `Tree`, so the task graph and a real `nx migrate` stay with the nightly check ([ADR 0040](./0040-a-test-compares-the-migrated-workspace-of-an-old-release-with-a-fresh-one-and-the-generators-keep-one-order-of-plugins.md)).
 
+Amended on 2026-12-28 (#11673) for decision 3: the check does not compare the number of a host port either. Each workspace draws its own ports ([ADR 0043](./0043-one-compose-file-is-the-stack-of-a-workspace-and-an-environment-is-a-configuration-of-it.md)), so the check reads each value with the variable of `.env.example` in place of the number.
+
 Amended on 2026-12-24 (#9902) for decision 5: the workflow `ci.yml` of this repository is now `check-and-test.yml`.
 
 Amended on 2026-12-24 (#10280): the checks no longer take the newest version, but the newest release that npm has whole, and each step installs what npm had at that time.
