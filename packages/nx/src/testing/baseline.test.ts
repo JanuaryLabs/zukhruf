@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import { readdir } from 'node:fs/promises';
+import { basename, join } from 'node:path';
 
-import { compare } from 'semver';
+import { compare, gt } from 'semver';
 
 import { test } from '@zukhruf/parameterized-test';
 
@@ -12,6 +14,7 @@ import {
   fresh,
   migrated,
   migrationsAbove,
+  readMigrations,
 } from './baseline.ts';
 
 /** Compares two trees of the release 0.8.674, given as path to content. */
@@ -795,26 +798,59 @@ test('a line that crossed blank lines fails with its number in the file, and doe
   );
 });
 
-test('the migrations above a release run oldest first, and the release itself is not above', () => {
-  const all = migrationsAbove('0.0.0');
-  const versions = all.map(({ version }) => version);
+test('the migrations above a release run oldest first, then those with no version in the order of the file, and the release itself is not above', () => {
+  const migration = (name: string, version?: string) => ({
+    name,
+    implementation: `./dist/migrations/${name}/${name}.js`,
+    ...(version !== undefined && { version }),
+  });
 
-  assert.deepEqual(versions, versions.toSorted(compare));
-  assert.deepEqual(
-    migrationsAbove('0.8.66'),
-    all.filter(({ version }) => compare(version, '0.8.66') > 0),
-  );
+  const above = migrationsAbove('0.8.66', [
+    migration('z-new'),
+    migration('later', '0.8.100'),
+    migration('sooner', '0.8.69'),
+    migration('a-new'),
+    migration('own', '0.8.66'),
+    migration('older', '0.8.7'),
+  ]);
+
+  assert.deepEqual(above, [
+    migration('sooner', '0.8.69'),
+    migration('later', '0.8.100'),
+    migration('z-new'),
+    migration('a-new'),
+  ]);
 });
 
-test('a workspace that the generators write now has no migration to run and ends as it was', async () => {
-  const newest = migrationsAbove('0.0.0').at(-1);
-  assert.ok(newest);
+test('a workspace that the generators write now ends as it was, also after the migrations that no release has numbered', async () => {
+  const newest = readMigrations()
+    .flatMap(({ version }) => version ?? [])
+    .toSorted(compare)
+    .at(-1);
+  if (newest === undefined) {
+    throw new Error('migrations.json has no entry with a version');
+  }
   const files = await fresh(initGenerator);
 
-  const after = await migrated({ release: newest.version, files });
+  const after = await migrated({ release: newest, files });
 
-  assert.deepEqual(migrationsAbove(newest.version), []);
   assert.deepEqual(after, files);
+});
+
+test('no baseline is newer than 0.8.854, the last release whose migrations have their version in the source', async () => {
+  const files = await readdir(
+    join(import.meta.dirname, '..', 'migrations', 'baselines'),
+  );
+
+  const newer = files.filter((file) =>
+    gt(basename(file, '.json').replace(/^.*-/, ''), '0.8.854'),
+  );
+
+  assert.deepEqual(
+    newer,
+    [],
+    `${newer.join(', ')}: a baseline newer than 0.8.854 runs again the migrations that its release already has, because they have no version in migrations.json. Take a baseline of 0.8.854 or older.`,
+  );
 });
 
 test('migrated runs the migrations above the release, and not the one of the release', async () => {

@@ -4,7 +4,10 @@
 // the key never saw (#7102).
 import { join } from 'node:path';
 
-import { migrationsTableDrift } from './migrations-table.ts';
+import {
+  migrationVersionsDrift,
+  migrationsTableDrift,
+} from './migrations-table.ts';
 import {
   STALE,
   generatedReadme,
@@ -37,5 +40,11 @@ if (drift !== undefined) {
 const migrations = await migrationsTableDrift(files);
 if (migrations !== undefined) {
   console.error(migrations);
+  process.exitCode = 1;
+}
+
+const versions = await migrationVersionsDrift(files, workspace);
+if (versions !== undefined) {
+  console.error(versions);
   process.exitCode = 1;
 }

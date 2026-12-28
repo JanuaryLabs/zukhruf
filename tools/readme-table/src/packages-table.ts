@@ -181,7 +181,7 @@ function workspaces(source: string): string[] {
   throw new Error('the root package.json has no workspaces array');
 }
 
-async function git(
+export async function git(
   workspace: string,
   args: readonly string[],
 ): Promise<string> {

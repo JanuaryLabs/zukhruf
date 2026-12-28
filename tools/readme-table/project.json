@@ -20,6 +20,9 @@
       "options": {
         "command": "node tools/readme-table/src/check.ts"
       }
+    },
+    "test": {
+      "inputs": ["...", "{workspaceRoot}/packages/nx/migrations.json"]
     }
   }
 }

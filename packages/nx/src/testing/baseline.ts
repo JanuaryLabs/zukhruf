@@ -28,7 +28,8 @@ export interface Baseline {
 /** An entry of migrations.json, with its name. */
 export interface Migration {
   name: string;
-  version: string;
+  /** The release writes it into an entry that has none. */
+  version?: string;
   implementation: string;
 }
 
@@ -110,15 +111,31 @@ export async function fresh(
   return readFiles(tree);
 }
 
-/** The migrations that `nx migrate` runs on a workspace of `release`, in its order. */
-export function migrationsAbove(release: string): Migration[] {
+/** The entries of migrations.json, in the order of the file. */
+export function readMigrations(): Migration[] {
   const { generators } = readJsonFile<{
     generators: Record<string, Omit<Migration, 'name'>>;
   }>(join(packageRoot, 'migrations.json'));
-  return Object.entries(generators)
-    .map(([name, migration]) => ({ name, ...migration }))
-    .filter(({ version }) => gt(version, release))
-    .toSorted((a, b) => compare(a.version, b.version));
+  return Object.entries(generators).map(([name, migration]) => ({
+    name,
+    ...migration,
+  }));
+}
+
+/** The migrations that `nx migrate` runs on a workspace of `release`, in its order. */
+export function migrationsAbove(
+  release: string,
+  migrations: readonly Migration[],
+): Migration[] {
+  const numbered = migrations.flatMap(({ version, ...migration }) =>
+    version !== undefined && gt(version, release)
+      ? [{ ...migration, version }]
+      : [],
+  );
+  return [
+    ...numbered.toSorted((a, b) => compare(a.version, b.version)),
+    ...migrations.filter(({ version }) => version === undefined),
+  ];
 }
 
 function exportsGenerator(
@@ -141,7 +158,10 @@ export async function migrated(baseline: Baseline): Promise<Files> {
   const tree = generatorTree();
   for (const path of changes(tree).keys()) tree.delete(path);
   for (const [path, content] of baseline.files) tree.write(path, content);
-  for (const { name, implementation } of migrationsAbove(baseline.release)) {
+  for (const { name, implementation } of migrationsAbove(
+    baseline.release,
+    readMigrations(),
+  )) {
     const source = implementation
       .replace(/^\.\/dist\//, './src/')
       .replace(/\.js$/, '.ts');
