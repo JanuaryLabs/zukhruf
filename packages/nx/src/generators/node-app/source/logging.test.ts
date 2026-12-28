@@ -58,6 +58,10 @@ async function runProbe(probe: string, env: NodeJS.ProcessEnv) {
       'export class RuntimeNodeInstrumentation {}\n',
     ),
     ...standIn(
+      '@opentelemetry/exporter-trace-otlp-proto',
+      'export class OTLPTraceExporter {}\n',
+    ),
+    ...standIn(
       '@opentelemetry/sdk-node',
       'export function startNodeSdk({ resourceAttributes }) { console.log(JSON.stringify(resourceAttributes)); }\n',
     ),
@@ -70,6 +74,8 @@ async function runProbe(probe: string, env: NodeJS.ProcessEnv) {
     '@zukhruf/async',
     '@zukhruf/evlog',
     '@opentelemetry/api',
+    '@opentelemetry/exporter-trace-otlp-http',
+    '@opentelemetry/sdk-trace',
     '@opentelemetry/semantic-conventions',
     'evlog',
     'hono',

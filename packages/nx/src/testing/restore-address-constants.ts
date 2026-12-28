@@ -8,6 +8,7 @@ import {
 } from '../migrations/inline-address-and-default-shutdown/written-before-inline-address.ts';
 import { nodeAppRoots } from '../migrations/workspace.ts';
 import { replaceText } from './replace-in.ts';
+import { restoreSpanProcessors } from './restore-span-processors.ts';
 
 const defaultImport = "import shutdownTelemetry from './instrumentation.ts';\n";
 
@@ -18,6 +19,7 @@ const defaultImport = "import shutdownTelemetry from './instrumentation.ts';\n";
  * stays.
  */
 export function restoreAddressConstants(tree: Tree): void {
+  restoreSpanProcessors(tree);
   for (const root of nodeAppRoots(tree)) {
     const path = joinPathFragments(root, 'src/server.ts');
     if (tree.read(path, 'utf-8')?.includes(defaultImport) !== true) continue;

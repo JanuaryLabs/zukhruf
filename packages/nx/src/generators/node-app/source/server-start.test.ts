@@ -67,9 +67,10 @@ export default function (router: Hono): void {
 
 /**
  * The app that node-app writes, on disk, with `routes`. zukhruf does not
- * install these three packages, so stand-ins take their place: a middleware
- * that makes no span, an instrumentation that does nothing, and `sdk`, by
- * default one that refuses to start. The e2e:image target runs the real ones.
+ * install these four packages, so stand-ins take their place: a middleware
+ * that makes no span, an instrumentation and a protobuf exporter that do
+ * nothing, and `sdk`, by default one that refuses to start. The e2e:image
+ * target runs the real ones.
  */
 async function appOnDisk({
   sdk = sdkThatRefusesToStart,
@@ -90,6 +91,10 @@ async function appOnDisk({
       'export const httpInstrumentationMiddleware = () => (c, next) => next();\n',
     ),
     ...standIn(
+      '@opentelemetry/exporter-trace-otlp-proto',
+      'export class OTLPTraceExporter {}\n',
+    ),
+    ...standIn(
       '@opentelemetry/instrumentation-runtime-node',
       'export class RuntimeNodeInstrumentation {}\n',
     ),
@@ -107,6 +112,8 @@ async function appOnDisk({
   await linkPackages(folder.path, [
     '@hono/node-server',
     '@opentelemetry/api',
+    '@opentelemetry/exporter-trace-otlp-http',
+    '@opentelemetry/sdk-trace',
     '@opentelemetry/semantic-conventions',
     '@sdk-it/hono',
     '@zukhruf/async',

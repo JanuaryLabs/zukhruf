@@ -31,10 +31,13 @@ export function httpInstrumentationMiddleware(config: {
   spanNameFactory: (c: Context) => string;
 }): MiddlewareHandler;
 `,
+  'stubs/exporter-proto.d.ts': `export { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http';
+`,
   'stubs/runtime-node.d.ts': `export class RuntimeNodeInstrumentation {}
 `,
   'stubs/sdk-node.d.ts': `export function startNodeSdk(config: {
   resourceAttributes: Record<string, string | undefined>;
+  spanProcessors: object[];
   instrumentations: object[];
   logRecordProcessors: object[];
 }): { shutdown: () => Promise<void> };
@@ -87,6 +90,9 @@ export async function lintGeneratedSource(
             'prisma/config': ['./stubs/prisma-config.d.ts'],
             '@prisma/adapter-pg': ['./stubs/adapter-pg.d.ts'],
             '@hono/otel': ['./stubs/hono-otel.d.ts'],
+            '@opentelemetry/exporter-trace-otlp-proto': [
+              './stubs/exporter-proto.d.ts',
+            ],
             '@opentelemetry/instrumentation-runtime-node': [
               './stubs/runtime-node.d.ts',
             ],

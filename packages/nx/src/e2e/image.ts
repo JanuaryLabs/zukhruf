@@ -268,6 +268,8 @@ interface TraceRequest {
         kind: number;
         traceId: string;
         spanId: string;
+        /** The code 2 is an error. */
+        status: { code?: number };
         attributes: { key: string; value: { stringValue?: string } }[];
       }[];
     }[];
@@ -532,12 +534,13 @@ ${noCollector}
         );
 
         await t.test(
-          'a request gives one server span with the name of its route and no query, whose ids its log event holds, and the health route gives none',
+          'a request gives one server span with the name of its route and no query, whose ids its log event holds, the health route gives none, and the span of a failed request holds no text of its error',
           async () => {
             await using traced = await serveTraced(image.tag, 200);
 
             await fetch(`${traced.origin}/api/healthz`);
             await fetch(`${traced.origin}/api/duration?token=secret`);
+            await fetch(`${traced.origin}/api/broken`);
 
             // A stopped server has sent all of its spans.
             await traced.server.container.stop();
@@ -550,11 +553,14 @@ ${noCollector}
               .flatMap(({ spans }) => spans);
             assert.deepEqual(
               spans.map(({ name }) => name),
-              ['GET /api/duration'],
+              ['GET /api/duration', 'GET /api/broken'],
               output,
             );
-            const [span] = spans;
+            const [span, failed] = spans;
             assert.ok(span);
+            assert.equal(failed?.status.code, 2);
+            // Only the spans: the log goes to the same receiver with the whole error.
+            assert.doesNotMatch(JSON.stringify(spans), /The route is broken/);
             // 2 is SPAN_KIND_SERVER.
             assert.equal(span.kind, 2);
             assert.equal(

@@ -439,6 +439,14 @@
     "inline-ui-root": {
       "description": "src/app.ts of a paired backend mounts the UI route with process.env.UI_ROOT and no constant between, because zukhruf/no-process-env-alias refuses a constant that only renames a variable (#11894). An app.ts with a constant for UI_ROOT that pair did not write, or that another line reads too, stays, with a next step. One with the new lines, or with no UI route, stays with no step.",
       "implementation": "./dist/migrations/inline-ui-root/inline-ui-root.js"
+    },
+    "remove-error-text-from-spans": {
+      "description": "A span leaves a backend without its status message and without the message and stack of each recorded exception, which can quote a value of the data (#11901): src/instrumentation.ts gives the SDK spanProcessors with removeErrorText() of @zukhruf/evlog/opentelemetry and a BatchSpanProcessor on the OTLP exporter that OTEL_EXPORTER_OTLP_PROTOCOL names, so OTEL_TRACES_EXPORTER, OTEL_EXPORTER_OTLP_TRACES_PROTOCOL and OTEL_BSP_* no longer have an effect, and a next step names each one that the settings of the backend hold. The dependencies of the backend get @opentelemetry/exporter-trace-otlp-http, @opentelemetry/exporter-trace-otlp-proto and @opentelemetry/sdk-trace, and an older @zukhruf/evlog or @opentelemetry/sdk-trace moves up, with a next step to install them. An own list of spanProcessors stays, with a next step when it has no removeErrorText(). Any other instrumentation.ts that lost the lines of node-app stays, with a next step that gives the lines to add, and a backend with no instrumentation.ts gets a step too.",
+      "implementation": "./dist/migrations/remove-error-text-from-spans/remove-error-text-from-spans.js"
+    },
+    "sdk-trace-3-2-0-in-project-manifests": {
+      "description": "@opentelemetry/sdk-trace moves to 3.2.0 in each project's package.json that declares it, with the root package.json (#11901).",
+      "implementation": "./dist/migrations/update-0-8-70/move-peers-in-project-manifests.js"
     }
   },
   "packageJsonUpdates": {
@@ -603,6 +611,14 @@
         },
         "@hono/node-server": {
           "version": "2.2.0",
+          "alwaysAddToPackageJson": false
+        }
+      }
+    },
+    "sdk-trace-3-2-0": {
+      "packages": {
+        "@opentelemetry/sdk-trace": {
+          "version": "3.2.0",
           "alwaysAddToPackageJson": false
         }
       }

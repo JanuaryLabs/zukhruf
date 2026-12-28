@@ -55,6 +55,15 @@ export const testDependencies = {
   '@zukhruf/fs': zukhrufVersion,
 };
 
+/** What the span processors of src/instrumentation.ts import. */
+export const spanDependencies = {
+  '@opentelemetry/exporter-trace-otlp-http':
+    versions['@opentelemetry/exporter-trace-otlp-http'],
+  '@opentelemetry/exporter-trace-otlp-proto':
+    versions['@opentelemetry/exporter-trace-otlp-proto'],
+  '@opentelemetry/sdk-trace': versions['@opentelemetry/sdk-trace'],
+};
+
 /** The command of `serve`. It names the service, so its end stops no other service of the stack. */
 export function serveCommand(service: string): string {
   return `docker compose up --build --watch ${service}`;
@@ -108,6 +117,7 @@ export function writeProjectPackageJson(tree: Tree, app: App): void {
         '@hono/node-server': versions['@hono/node-server'],
         '@hono/otel': versions['@hono/otel'],
         '@opentelemetry/api': versions['@opentelemetry/api'],
+        ...spanDependencies,
         '@opentelemetry/instrumentation-runtime-node':
           versions['@opentelemetry/instrumentation-runtime-node'],
         '@opentelemetry/sdk-node': versions['@opentelemetry/sdk-node'],

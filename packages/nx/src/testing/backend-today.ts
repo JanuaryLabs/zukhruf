@@ -6,6 +6,7 @@ import prismaGenerator from '../generators/prisma/generator.ts';
 import { generatorTree } from './generator-tree.ts';
 import { restoreDefaultPorts } from './restore-default-ports.ts';
 import { restoreOptionalEndpoint } from './restore-optional-endpoint.ts';
+import { restoreSpanProcessors } from './restore-span-processors.ts';
 import { restoreTerminus } from './restore-terminus.ts';
 
 /** The other generators of a workspace, which add files and lines to the backend's. */
@@ -22,7 +23,7 @@ export const withDatabase: Stack = async (tree) => {
   });
 };
 
-/** The workspace that today's generators write: node-app's backend in `apps/backend`, then `stack` over it. */
+/** The workspace that today's generators write: node-app's backend in `apps/backend`, then `stack` over it, with the span processors from before #11901. */
 export async function freshBackend(
   stack: Stack = backendAlone,
   bundler: Bundler = 'esbuild',
@@ -30,6 +31,7 @@ export async function freshBackend(
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: 'apps/backend', bundler });
   await stack(tree);
+  restoreSpanProcessors(tree);
   return tree;
 }
 

@@ -23,9 +23,12 @@ test('the manifest comes from the app and the workspace scope, and portless name
     '@hono/node-server': appPackageVersions['@hono/node-server'],
     '@hono/otel': appPackageVersions['@hono/otel'],
     '@opentelemetry/api': appPackageVersions['@opentelemetry/api'],
+    '@opentelemetry/exporter-trace-otlp-http': '0.303.0',
+    '@opentelemetry/exporter-trace-otlp-proto': '0.303.0',
     '@opentelemetry/instrumentation-runtime-node':
       appPackageVersions['@opentelemetry/instrumentation-runtime-node'],
     '@opentelemetry/sdk-node': appPackageVersions['@opentelemetry/sdk-node'],
+    '@opentelemetry/sdk-trace': '3.2.0',
     '@opentelemetry/semantic-conventions':
       appPackageVersions['@opentelemetry/semantic-conventions'],
     '@sdk-it/hono': appPackageVersions['@sdk-it/hono'],
