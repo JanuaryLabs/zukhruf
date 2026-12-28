@@ -29,9 +29,12 @@ import {
   lockHcl,
   mainTf,
   nxignore,
+  otlpEndpointByHand,
   outputsTf,
   prettierignore,
   providersTf,
+  setsOtlpEndpoint,
+  stackCall,
   variablesTf,
   versionsTf,
   zizmorYml,
@@ -271,6 +274,12 @@ export default async function dokployGenerator(
   if (needsDatabase(tree, stack.app.name) && !hasDatabase.test(mainTfText)) {
     logger.warn(
       `The service ${stack.app.name} of compose.yml needs a database, and this production runs none: for a database that runs elsewhere, add ${urlVariable} to env in ${main}, or, to run the services database and migrate, delete ${main} and .github/workflows/deploy.yml and run @zukhruf/nx:dokploy again with --database <root of the db package>.`,
+    );
+  }
+  const call = stackCall(mainTfText);
+  if (call === undefined || !setsOtlpEndpoint(call)) {
+    logger.warn(
+      `The ${stack.app.name} requires OTEL_EXPORTER_OTLP_ENDPOINT, and module "stack" of ${main} does not set it, so the ${stack.app.name} stops at its start in production. ${otlpEndpointByHand}.`,
     );
   }
 }

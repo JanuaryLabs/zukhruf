@@ -12,7 +12,7 @@ import {
   connectTelemetry,
 } from '../../generators/node-app/image/telemetry.ts';
 import { serveCommand } from '../../generators/node-app/project/package-json.ts';
-import { collectorEntry } from '../../generators/node-app/source/env-example.ts';
+import { collectorEntryWithUnset } from '../require-otlp-endpoint/written-before-required-endpoint.ts';
 import { isServedInStack, nodeAppRoots } from '../workspace.ts';
 import { collectorEntryBefore } from './written-before-telemetry.ts';
 
@@ -65,7 +65,10 @@ function sendToCollector(tree: Tree, { projectRoot }: AppDirectory): void {
     const content = tree.read(path, 'utf-8');
     if (content === null || new RegExp(entryStart(endpoint), 'm').test(content))
       continue;
-    const moved = content.replace(collectorEntryBefore, () => collectorEntry);
+    const moved = content.replace(
+      collectorEntryBefore,
+      () => collectorEntryWithUnset,
+    );
     if (moved === content) addEnvEntry(tree, path, endpoint, collectorEndpoint);
     else tree.write(path, moved);
   }

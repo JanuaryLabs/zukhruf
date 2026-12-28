@@ -50,7 +50,7 @@ async function workspace(database?: string): Promise<Tree> {
 
 const read = (tree: Tree, path: string) => tree.read(path, 'utf-8') ?? '';
 
-/** The env map of the module call, with acme.example.com as the host. */
+/** The env map of the module call, with acme.example.com as the host and otlp.example.com as the collector. */
 function productionEnv(tree: Tree): Record<string, string> {
   const [, map = ''] =
     /^ {2}env = \{\n([\s\S]*?)^ {2}\}/m.exec(
@@ -60,8 +60,22 @@ function productionEnv(tree: Tree): Record<string, string> {
     map
       .replaceAll('= local.host', '= "${local.host}"')
       .replaceAll('${local.host}', 'acme.example.com')
+      .replace(
+        '= var.otel_exporter_otlp_endpoint',
+        '= "https://otlp.example.com"',
+      )
       .matchAll(/^ {4}(\w+) += "(.*)"$/gm)
       .map(([, key = '', value = '']) => [key, value]),
+  );
+}
+
+/** What TF_ENV of deploy.yml is on GitHub, with the name of each secret and variable as its value. */
+function readTfEnv(tree: Tree): unknown {
+  return parseJson(
+    read(tree, '.github/workflows/deploy.yml')
+      .replace(/^[\s\S]*TF_ENV: >-\n/, '')
+      .replace(/\n\n[\s\S]*$/, '')
+      .replaceAll(/\$\{\{ toJSON\((?:secrets|vars)\.(\w+)\) \}\}/g, '"$1"'),
   );
 }
 
@@ -152,6 +166,7 @@ void test.each(Object.entries(hosts), ([hostMode, hostOptions]) =>
           // CORS and better-auth trust the public origin in production.
           ALLOWED_ORIGINS: 'https://acme.example.com',
           DEPLOYMENT_ENVIRONMENT: 'production',
+          OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example.com',
         });
         assert.equal(/^ {2}postgres_password = true$/m.test(main), postgres);
         assert.equal(
@@ -180,6 +195,7 @@ void test.each(Object.entries(hosts), ([hostMode, hostOptions]) =>
         const variables = read(tree, `${production}/variables.tf`);
         assert.equal(/variable "ghcr_pull_token"/.test(variables), registry);
         const envExample = read(tree, 'infra/.env.example');
+        assert.match(envExample, /^TF_VAR_otel_exporter_otlp_endpoint=$/m);
         assert.match(
           envExample,
           /^TF_VAR_dokploy_api_key=\$\{DOKPLOY_API_KEY\}$/m,
@@ -206,9 +222,63 @@ void test.each(Object.entries(hosts), ([hostMode, hostOptions]) =>
           ),
           registry,
         );
+        assert.deepEqual(readTfEnv(tree), {
+          ...(registry ? { TF_VAR_ghcr_pull_token: 'GHCR_PULL_TOKEN' } : {}),
+          TF_VAR_otel_exporter_otlp_endpoint: 'OTEL_EXPORTER_OTLP_ENDPOINT',
+        });
       }),
     ),
   ),
+);
+
+test(
+  'a plan stops while the endpoint of the telemetry is not a URL, and names the repository variable to set',
+  {
+    skip: tofuOnPath ? false : 'tofu is not on PATH',
+  },
+  async () => {
+    const tree = await workspace();
+    await dokployGenerator(tree, { api: 'apps/backend', owner: 'acme' });
+    await using folder = await new TemporaryFiles().directory('zukhruf-nx-');
+    // With no provider and no module, the plan needs no init and no network.
+    await writeFile(
+      join(folder.path, 'variables.tf'),
+      read(tree, `${production}/variables.tf`),
+    );
+    const plan = (endpoint: Record<string, string>) =>
+      new Command('tofu', ['plan', '-input=false', '-no-color'], {
+        env: { ...process.env, TF_VAR_dokploy_api_key: 'key', ...endpoint },
+        clock: globalThis,
+        cwd: folder.path,
+      }).run();
+    const variable = 'TF_VAR_otel_exporter_otlp_endpoint';
+
+    const missing = await plan({});
+    const empty = await plan({ [variable]: '' });
+    // toJSON() of a repository variable that is not set.
+    const nothing = await plan({ [variable]: 'null' });
+    const noHost = await plan({ [variable]: 'https://' });
+    const onlyPort = await plan({ [variable]: 'https://:4318' });
+    const space = await plan({ [variable]: 'https:// otlp.example.com' });
+    const noScheme = await plan({ [variable]: 'otlp.example.com:4318' });
+    const set = await plan({ [variable]: 'https://otlp.example.com' });
+    const port = await plan({ [variable]: 'http://collector:4318/v1' });
+
+    assert.equal(missing.exitCode, 1);
+    assert.match(
+      missing.stderr,
+      /variable "otel_exporter_otlp_endpoint" is not set, and\s+has no default value/,
+    );
+    for (const refused of [empty, nothing, noHost, onlyPort, space, noScheme]) {
+      assert.equal(refused.exitCode, 1);
+      assert.match(
+        refused.stderr,
+        /set the repository variable\s+OTEL_EXPORTER_OTLP_ENDPOINT/,
+      );
+    }
+    assert.equal(set.exitCode, 0, set.stderr);
+    assert.equal(port.exitCode, 0, port.stderr);
+  },
 );
 
 test('the deploy workflow is built from the actions of zukhruf and checks the sha only after a new image', async () => {
@@ -360,13 +430,29 @@ test('each variable of the stack refuses an empty value', async () => {
   assert.deepEqual(
     variables.map(([, name = '', body = '']) => [
       name,
-      new RegExp(`condition {5}= length\\(var\\.${name}\\) > 0`).test(body),
+      new RegExp(
+        `condition {5}= (?:length\\(var\\.${name}\\) > 0|can\\(regex\\(".+", var\\.${name}\\)\\))$`,
+        'm',
+      ).test(body),
     ]),
     [
       ['dokploy_api_key', true],
       ['ghcr_pull_token', true],
+      ['otel_exporter_otlp_endpoint', true],
       ['tf_encryption_passphrase', true],
     ],
+  );
+});
+
+test('the endpoint of the telemetry is a host name or an IP address, with an optional user, port of digits and path', async () => {
+  const tree = await workspace();
+
+  await dokployGenerator(tree, { api: 'apps/backend', owner: 'acme' });
+
+  assert.ok(
+    read(tree, `${production}/variables.tf`).includes(
+      String.raw`can(regex("^https?://([^[:space:]/?#@]*@)?(\\[[0-9A-Fa-f:.]+\\]|[^][:space:]/:?#@[]+)(:[0-9]{1,5})?([/?#][^[:space:]]*)?$", var.otel_exporter_otlp_endpoint))`,
+    ),
   );
 });
 
@@ -501,14 +587,14 @@ test('a second run changes nothing', async () => {
   assert.deepEqual(changes(tree), firstRun);
 });
 
-test('a first run writes main.tf as a call of the dokploy-stack module at ref=main, with DEPLOYMENT_ENVIRONMENT production and the marker as the last line of env', async () => {
+test('a first run writes main.tf as a call of the dokploy-stack module at ref=main, with DEPLOYMENT_ENVIRONMENT production, the endpoint of the telemetry from its variable and the marker as the last line of env', async () => {
   const tree = await workspace();
 
   await dokployGenerator(tree, { api: 'apps/backend', owner: 'acme' });
 
   assert.match(
     read(tree, `${production}/main.tf`),
-    /^module "stack" \{\n {2}source = "git::https:\/\/github\.com\/JanuaryLabs\/zukhruf\.git\/\/packages\/nx\/opentofu\/dokploy-stack\?ref=main"\n[\s\S]*\n {2}env = \{\n {4}COMPOSE_PROFILES {9}= "backend"\n(?: {4}[A-Z_]+ += .*\n)+ {4}# The environment on each log event of the app\.\n {4}DEPLOYMENT_ENVIRONMENT = "production"\n {4}# Generators add env keys above this line\.\n {2}\}\n\}\n/m,
+    /^module "stack" \{\n {2}source = "git::https:\/\/github\.com\/JanuaryLabs\/zukhruf\.git\/\/packages\/nx\/opentofu\/dokploy-stack\?ref=main"\n[\s\S]*\n {2}env = \{\n {4}COMPOSE_PROFILES {9}= "backend"\n(?: {4}[A-Z_]+ += .*\n)+ {4}# The environment on each log event of the app\.\n {4}DEPLOYMENT_ENVIRONMENT = "production"\n {4}# The OTLP collector that gets the logs, the spans and the metrics of the app\.\n {4}OTEL_EXPORTER_OTLP_ENDPOINT = var\.otel_exporter_otlp_endpoint\n {4}# Generators add env keys above this line\.\n {2}\}\n\}\n/m,
   );
   assert.match(
     read(tree, `${production}/outputs.tf`),
@@ -615,6 +701,7 @@ void test.each([true, false], (postgres) =>
     assert.partialDeepStrictEqual(backend['environment'], {
       ALLOWED_ORIGINS: 'https://acme.example.com',
       DEPLOYMENT_ENVIRONMENT: 'production',
+      OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example.com',
     });
     if (!postgres) return;
     const url = 'postgresql://postgres:s3cret@database:5432/acme';
@@ -862,6 +949,33 @@ void test.each([true, false], (postgres) =>
 
     assert.deepEqual(warn, []);
   }),
+);
+
+void test.each(
+  [
+    ['no module of main.tf sets', ''],
+    [
+      'only another module of main.tf sets',
+      '\nmodule "worker" {\n  source = "./worker"\n\n  env = {\n    OTEL_EXPORTER_OTLP_ENDPOINT = "https://worker.example.com"\n  }\n}\n',
+    ],
+  ] as const,
+  ([state, otherModule]) =>
+    test(`a rerun keeps a production whose endpoint ${state}, and a next step gives each line to add`, async () => {
+      const tree = await workspace();
+      const options: DokployOptions = { api: 'apps/backend', owner: 'acme' };
+      await dokployGenerator(tree, options);
+      const own = `${read(tree, `${production}/main.tf`).replace(/^ +OTEL_EXPORTER_OTLP_ENDPOINT = .*\n/m, '')}${otherModule}`;
+      tree.write(`${production}/main.tf`, own);
+
+      const { warn } = await captureLogs(() => dokployGenerator(tree, options));
+
+      assert.equal(read(tree, `${production}/main.tf`), own);
+      assert.deepEqual(warn, [
+        [
+          `The backend requires OTEL_EXPORTER_OTLP_ENDPOINT, and module "stack" of ${production}/main.tf does not set it, so the backend stops at its start in production. By hand: declare variable "otel_exporter_otlp_endpoint" with no default in variables.tf if it is not there, add OTEL_EXPORTER_OTLP_ENDPOINT = var.otel_exporter_otlp_endpoint to the env of module "stack", add "TF_VAR_otel_exporter_otlp_endpoint": \${{ toJSON(vars.OTEL_EXPORTER_OTLP_ENDPOINT) }} to the JSON of TF_ENV in .github/workflows/deploy.yml, and set that repository variable.`,
+        ],
+      ]);
+    }),
 );
 
 test('a rerun with no --database keeps a production that has one, with no next step', async () => {

@@ -37,9 +37,12 @@ async function deliveredWithAuth(): Promise<Tree> {
   return tree;
 }
 
-/** The main.tf as the dokploy generator wrote it before #6701. */
+/** The main.tf as the dokploy generator wrote it before #6701, so also before the endpoint of #11746. */
 function writtenBefore(tree: Tree): string {
-  const now = tree.read(mainTf, 'utf-8') ?? '';
+  const now = (tree.read(mainTf, 'utf-8') ?? '').replace(
+    /^ {4}# The OTLP collector .*\n {4}OTEL_EXPORTER_OTLP_ENDPOINT = .*\n/m,
+    '',
+  );
   const before = now.replace(
     /^ {4}# The environment on each log event of the app\.\n {4}DEPLOYMENT_ENVIRONMENT = "production"\n/m,
     '',

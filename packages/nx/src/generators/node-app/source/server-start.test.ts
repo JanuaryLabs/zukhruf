@@ -239,6 +239,40 @@ void test.each(collectorsThatAreDown, (how) =>
   }),
 );
 
+void test.each(
+  [
+    { value: 'no OTEL_EXPORTER_OTLP_ENDPOINT', endpoint: {} },
+    {
+      value: 'an OTEL_EXPORTER_OTLP_ENDPOINT that has no scheme',
+      endpoint: { OTEL_EXPORTER_OTLP_ENDPOINT: 'telemetry-collector:4318' },
+    },
+  ],
+  ({ value, endpoint }) =>
+    test(`a start with ${value} exits 1 and names the variable, before the SDK and the server load`, async (t) => {
+      await using app = await appOnDisk();
+
+      const run = await new Command('./src/server.ts', [], {
+        env: {
+          PATH: process.env['PATH'],
+          NODE_NO_WARNINGS: '1',
+          DEPLOYMENT_ENVIRONMENT: 'test',
+          HOST: '127.0.0.1',
+          PORT: '0',
+          ...endpoint,
+        },
+        clock: globalThis,
+        cwd: app.root,
+      }).run({ signal: t.signal });
+
+      assert.equal(run.exitCode, 1, run.stderr);
+      assert.equal(run.stdout, '');
+      // The lines below it say that this event did not leave.
+      const [refusal] = run.stderr.split('\n');
+      assert.match(refusal ?? '', /"event":"environment\.validation\.failed"/);
+      assert.match(refusal ?? '', /OTEL_EXPORTER_OTLP_ENDPOINT/);
+    }),
+);
+
 test('a SIGTERM with no request stops the telemetry, then sends the logs, and the process dies by the signal', async (t) => {
   await using receiver = await otlpReceiver();
   await using app = await appOnDisk({ sdk: sdkWithAFailedExport });
@@ -443,24 +477,19 @@ void test.each(
   ['OTEL_EXPORTER_OTLP_PROTOCOL', 'OTEL_EXPORTER_OTLP_LOGS_PROTOCOL'],
   (variable) =>
     test(`a start with ${variable}=grpc, over which evlog sends no log, exits 1 and names the variable`, async (t) => {
+      await using receiver = await otlpReceiver();
       await using app = await appOnDisk();
 
       const run = await new Command('./src/server.ts', [], {
-        env: {
-          PATH: process.env['PATH'],
-          NODE_NO_WARNINGS: '1',
-          DEPLOYMENT_ENVIRONMENT: 'test',
-          HOST: '127.0.0.1',
-          PORT: '0',
-          [variable]: 'grpc',
-        },
+        env: { ...environment(receiver.endpoint), [variable]: 'grpc' },
         clock: globalThis,
         cwd: app.root,
       }).run({ signal: t.signal });
 
       assert.equal(run.exitCode, 1, run.stderr);
-      const [refusal] = loggedIn(run.stderr);
-      assert.equal(refusal?.event, 'environment.validation.failed');
-      assert.match(run.stderr, new RegExp(`\\b${variable}\\b`));
+      // Below it, evlog says in plain text that it cannot send this event.
+      const [refusal] = run.stderr.split('\n');
+      assert.match(refusal ?? '', /"event":"environment\.validation\.failed"/);
+      assert.match(refusal ?? '', new RegExp(`\\b${variable}\\b`));
     }),
 );

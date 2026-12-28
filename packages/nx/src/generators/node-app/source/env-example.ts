@@ -25,8 +25,8 @@ export const envComments = [
 `,
 ] as const;
 
-/** The lines of .env.example that send the logs and the spans to the telemetry of compose.yml. */
-export const collectorEntry = `# The OTLP collector that gets the logs and the spans. Unset sends neither.
+/** The lines of .env.example that send the logs, the spans and the metrics to the telemetry of compose.yml. */
+export const collectorEntry = `# The OTLP collector that gets the logs, the spans and the metrics, required.
 # This one is a service of compose.yml: a process of the host does not reach it.
 OTEL_EXPORTER_OTLP_ENDPOINT=${collectorEndpoint}
 `;

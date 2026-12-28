@@ -39,9 +39,9 @@ import {
   addTestSettings,
   connectTestDatabase,
   testingStackPath,
-  testingStackTs,
 } from '../../generators/node-app/source/stack.ts';
 import { ssh2Scripts } from '../../generators/root-dependencies.ts';
+import { testingStackTsWithoutEndpoint } from '../require-otlp-endpoint/written-before-required-endpoint.ts';
 import {
   nodeAppRoots,
   sourceFiles,
@@ -172,7 +172,7 @@ function moveHarness(tree: Tree, app: AppDirectory): string[] {
   if (!text?.includes("'@zukhruf/process'")) return [];
 
   const port = declaredPort(tree, projectRoot);
-  const stack = testingStackTs({
+  const stack = testingStackTsWithoutEndpoint({
     ...app,
     projectName: projectNameOf(tree, projectRoot),
     port: port ?? 3000,

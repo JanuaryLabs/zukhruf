@@ -8,13 +8,16 @@ import {
 } from '../../generators/node-app/project/package-json.ts';
 import { jsonOnlyLines } from '../../generators/node-app/server-build/build-stages.ts';
 import { envExample } from '../../generators/node-app/source/env-example.ts';
-import { envTs } from '../../generators/node-app/source/env.ts';
-import { instrumentationTs } from '../../generators/node-app/source/instrumentation.ts';
-import { loggingTs } from '../../generators/node-app/source/logging.ts';
 import {
   appPackageVersions as versions,
   zukhrufVersion,
 } from '../../generators/versions.ts';
+import {
+  collectorVariables,
+  instrumentationTsWithOptionalEndpoint,
+  loggingTsWithOptionalEndpoint,
+  loggingVariables,
+} from '../require-otlp-endpoint/written-before-required-endpoint.ts';
 import { importsWithoutMetrics } from '../send-runtime-metrics/written-before-metrics.ts';
 import { wholeEnvLine } from '../update-0-8-639/move-backends-to-zukhruf-evlog.ts';
 import {
@@ -89,7 +92,7 @@ function moveLogging(logging: string): string | undefined {
   const service = /^export const service = '([^']*)';$/m.exec(logging)?.[1];
   if (service === undefined) return undefined;
   const before = loggingTsWithFile(service);
-  const today = loggingTs(service);
+  const today = loggingTsWithOptionalEndpoint(service);
   const serviceLine = `export const service = '${service}';\n`;
   const evlogLine = "toLoggerConfig } from 'evlog';\n";
   const otlpImport = "import { createOTLPDrain } from 'evlog/otlp';\n";
@@ -222,7 +225,7 @@ function moveInstrumentation(tree: Tree, path: string): string[] {
     ],
     [
       part(instrumentationTsWithResource, ...shutdown),
-      part(instrumentationTs, ...shutdown),
+      part(instrumentationTsWithOptionalEndpoint, ...shutdown),
     ],
   ]);
   if (moved === undefined)
@@ -247,11 +250,11 @@ interface Lines {
 const envLines: Lines = {
   logDir: {
     before: logVariablesWithFile,
-    today: part(envTs(3000), '  // logging.ts reads', "'production']),\n"),
+    today: loggingVariables,
   },
   endpoint: {
     before: endpointOfSpans,
-    today: part(envTs(3000), '  // The OTLP collector', '\n    .optional(),\n'),
+    today: collectorVariables,
   },
 };
 

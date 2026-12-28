@@ -4,6 +4,7 @@ import type { Tree } from '@nx/devkit';
 
 import { insertAt } from '../../insert-at.ts';
 import { variablePrefix } from '../image/compose-service.ts';
+import { collectorEndpoint } from '../image/telemetry.ts';
 import type { App } from '../node-app.ts';
 import { imageTagFor } from '../project/package-json.ts';
 
@@ -64,6 +65,8 @@ const temporary = new TemporaryFiles();
 /** What env.ts gets in each test: no value of a .env file or of the shell. */
 const settings = {
   DEPLOYMENT_ENVIRONMENT: 'test',
+  // Port 2 refuses at once, while fetch blocks port 9 itself and a service that is off takes about 5 s.
+  OTEL_EXPORTER_OTLP_ENDPOINT: 'http://127.0.0.1:2',
 ${lastSetting}};
 
 export async function startServer(
@@ -72,12 +75,21 @@ export async function startServer(
     variables = {},
     profiles = [],
   }: {
-    variables?: Readonly<Record<string, string>>;
+    variables?: Readonly<Record<string, string>> & {
+      /** The profile telemetry sets it. */
+      OTEL_EXPORTER_OTLP_ENDPOINT?: never;
+    };
     profiles?: readonly string[];
   } = {},
 ) {
   await using resources = new AsyncDisposableStack();
-  const given = { ...settings, ...variables };
+  const given = {
+    ...settings,
+    ...(profiles.includes('telemetry') && {
+      OTEL_EXPORTER_OTLP_ENDPOINT: '${collectorEndpoint}',
+    }),
+    ...variables,
+  };
   // A bare name takes its value from the variables of the stack, as it is.
   const envFile = resources.use(
     await temporary.directory('${name}-env-', {
@@ -86,7 +98,11 @@ export async function startServer(
   );
 ${stackStart}    await stacks.start(
       {
-        start: ['${name}'],
+        start: [
+          '${name}',
+          // The app waits for its start only, not until it answers.
+          ...(profiles.includes('telemetry') ? ['telemetry-mcp'] : []),
+        ],
         logDirectory: join(root, 'test-output/stacks/${name}', folder(name)),
 ${stackVariables}          ...given,
           COMPOSE_PROFILES: ['${name}', ...profiles].join(','),

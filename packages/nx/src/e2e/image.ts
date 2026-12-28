@@ -204,6 +204,9 @@ function lockedVersions(root: string, name: string): string[] {
   );
 }
 
+/** An address that refuses at once, for a server whose telemetry no test reads. */
+const noCollector = 'OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:2';
+
 /** A receiver of OTLP over HTTP on port 4318: it prints the body of each request as one line, and answers each with STATUS. */
 const receiverSource = `
 require('node:http').createServer(async (request, response) => {
@@ -390,7 +393,7 @@ export default function (router: Hono): void {
             );
             await using container = await testbed.start({
               Image: image.tag,
-              Env: ['DEPLOYMENT_ENVIRONMENT=test'],
+              Env: ['DEPLOYMENT_ENVIRONMENT=test', noCollector],
             });
 
             const stopped = await Promise.race([
@@ -412,7 +415,10 @@ export default function (router: Hono): void {
         );
         const serve = () =>
           testbed.serve(
-            { Image: image.tag, Env: ['DEPLOYMENT_ENVIRONMENT=test'] },
+            {
+              Image: image.tag,
+              Env: ['DEPLOYMENT_ENVIRONMENT=test', noCollector],
+            },
             { internalPort: port, wait: started },
           );
 
@@ -482,6 +488,7 @@ export default function (router: Hono): void {
 BACKEND_IMAGE=${published.tag}
 BACKEND_ENV_FILE=.env
 DEPLOYMENT_ENVIRONMENT=test
+${noCollector}
 `,
                 },
               },
@@ -655,6 +662,7 @@ void test.each(serverBuilds, ({ bundler, images }) =>
               Image: image.tag,
               Env: [
                 'DEPLOYMENT_ENVIRONMENT=test',
+                noCollector,
                 `CONNECTION_STRING=${connection.href}`,
                 'BETTER_AUTH_SECRET=a-secret-that-signs-only-the-cookies-of-a-test',
                 'BETTER_AUTH_URL=http://localhost',

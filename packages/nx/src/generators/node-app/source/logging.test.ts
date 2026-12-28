@@ -161,7 +161,7 @@ log.info({ event: 'order.placed', method: 'POST', order: { id: 7 } });
 await flushLogs();
 `;
 
-test('with an endpoint, an event reaches the collector as one OTLP log that names the service, and its shape is the compact one of evlog 3', async () => {
+test('an event reaches the collector as one OTLP log that names the service, and its shape is the compact one of evlog 3', async () => {
   await using receiver = await otlpReceiver();
 
   const { stderr, written } = await runProbe(oneEvent, {
@@ -185,26 +185,6 @@ test('with an endpoint, an event reaches the collector as one OTLP log that name
     'order.id': '7',
   });
   assert.equal(stderr, '');
-  assert.deepEqual(written, []);
-});
-
-test('with no endpoint, nothing is sent and nothing is written to disk, also with a LOG_DIR', async () => {
-  const { stdout, written } = await runProbe(
-    `import { subscribe } from 'node:diagnostics_channel';
-
-let requests = 0;
-subscribe('undici:request:create', () => { requests += 1; });
-const { flushLogs, log } = await import('./src/logging.ts');
-log.info({ event: 'order.placed' });
-await flushLogs();
-console.log(JSON.stringify({ requests }));
-`,
-    { LOG_DIR: 'logs' },
-  );
-
-  const [event, sent] = stdout.trim().split('\n');
-  assert.match(event ?? '', /"event":"order\.placed"/);
-  assert.equal(sent, '{"requests":0}');
   assert.deepEqual(written, []);
 });
 

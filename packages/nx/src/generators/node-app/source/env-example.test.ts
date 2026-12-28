@@ -36,8 +36,9 @@ test('the example names the collector of the stack and the variable of its heade
 
   assert.match(
     first,
-    /^OTEL_EXPORTER_OTLP_ENDPOINT=http:\/\/telemetry-collector:4318$/m,
+    /^# .*, required\.\n# .+\nOTEL_EXPORTER_OTLP_ENDPOINT=http:\/\/telemetry-collector:4318$/m,
   );
+  assert.doesNotMatch(first, /Unset sends/);
   assert.match(first, /^# OTEL_EXPORTER_OTLP_HEADERS=/m);
   assert.equal(generatedFile(tree, 'apps/backend/.env.example'), first);
 });

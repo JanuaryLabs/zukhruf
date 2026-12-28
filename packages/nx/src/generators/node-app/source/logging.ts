@@ -1,9 +1,3 @@
-/** The record shape of the logs, two options of createOTLPDrain. */
-export const recordShapeTs = `          // The defaults of evlog 3: evlog 2.41 without them sends its old shape.
-          recordShape: 'compact',
-          semanticConventions: true,
-`;
-
 export function loggingTs(name: string): string {
   return `import { setImmediate } from 'node:timers/promises';
 
@@ -37,15 +31,15 @@ export const resourceAttributes = {
   }),
 };
 
-const otlp =
-  process.env.OTEL_EXPORTER_OTLP_ENDPOINT === undefined
-    ? undefined
-    : new RemoteSink(
-        'otlp',
-        createOTLPDrain({
-${recordShapeTs}          resourceAttributes,
-        }),
-      );
+const otlp = new RemoteSink(
+  'otlp',
+  createOTLPDrain({
+    // The defaults of evlog 3: evlog 2.41 without them sends its old shape.
+    recordShape: 'compact',
+    semanticConventions: true,
+    resourceAttributes,
+  }),
+);
 
 // serverPreset() sets the level from the status and redacts secrets.
 export const config = defineEvlog({
@@ -59,7 +53,7 @@ export const config = defineEvlog({
   },
   // Readable logs when LOG_PRETTY is true, JSON lines otherwise.
   pretty: process.env.LOG_PRETTY === 'true',
-  plugins: [traceContext(), ...(otlp === undefined ? [] : [otlp.plugin()])],
+  plugins: [traceContext(), otlp.plugin()],
   // evlog globs: \`*\` stops at \`/\`, \`**\` crosses it.
   exclude: ['/api/healthz', '/assets/**'],
 });
@@ -95,7 +89,6 @@ process.on('warning', (warning) => {
 export const lastExportMs = 3000;
 
 export async function flushLogs(): Promise<void> {
-  if (otlp === undefined) return;
   using limit = timeout(lastExportMs, { clock: globalThis });
   try {
     await untilAborted(otlp.flush(), limit.signal);

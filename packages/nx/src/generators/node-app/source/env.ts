@@ -17,14 +17,14 @@ ${envSchemaMarker}  PORT: z.string().optional().default('${port}'),
   // Dockerfile). /api/healthz reports it, so a deploy can tell the new
   // container from the old one. A process that is not an image has none.
   BUILD_SHA: z.string().min(1).optional(),
-  // logging.ts reads these three, and BUILD_SHA, before this check runs. The
+  // logging.ts reads these two, and BUILD_SHA, before this check runs. The
   // environment on each log event, which evlog would otherwise take from the
   // Node environment, production in every setup (ADR 0016). \`true\` for
   // readable logs (unset: JSON lines).
   DEPLOYMENT_ENVIRONMENT: z.enum(['local', 'test', 'production']),
   LOG_PRETTY: z.enum(['true', 'false']).optional(),
-  // The OTLP collector of the logs and the spans (unset: neither is sent).
-  OTEL_EXPORTER_OTLP_ENDPOINT: z.url().optional(),
+  // The OTLP collector of the logs, the spans and the metrics.
+  OTEL_EXPORTER_OTLP_ENDPOINT: z.url({ protocol: /^https?$/ }),
   // The SDK also takes grpc, over which evlog sends no log.
   OTEL_EXPORTER_OTLP_PROTOCOL: z
     .enum(['http/json', 'http/protobuf'])

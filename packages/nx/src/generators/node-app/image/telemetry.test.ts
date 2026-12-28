@@ -105,7 +105,7 @@ test('a laptop starts the telemetry, and the backend sends to its collector', as
   assert.equal(mcp.environment['CLICKHOUSE_ALLOW_WRITE_ACCESS'], undefined);
 });
 
-test('a test with no env file of the app gives the backend no endpoint, and starts no telemetry', async (t) => {
+test('a stack without the profile telemetry starts none of it, and compose.yml names no endpoint', async (t) => {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory });
 

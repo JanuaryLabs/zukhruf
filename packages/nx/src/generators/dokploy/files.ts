@@ -32,6 +32,71 @@ export const deploymentEnvironmentStackEnv = [
   'DEPLOYMENT_ENVIRONMENT = "production"',
 ] as const;
 
+/** The lines of the env map that name the OTLP collector of the deployed app, which node-app's env.ts requires (#11746). */
+export const otlpEndpointStackEnv = [
+  '# The OTLP collector that gets the logs, the spans and the metrics of the app.',
+  'OTEL_EXPORTER_OTLP_ENDPOINT = var.otel_exporter_otlp_endpoint',
+] as const;
+
+/** The block of variables.tf for the endpoint. It has no default, so a plan with no address fails before a deploy. */
+export const otlpEndpointVariable = `
+variable "otel_exporter_otlp_endpoint" {
+  description = "URL of the OTLP collector, supplied through TF_VAR_otel_exporter_otlp_endpoint."
+  type        = string
+
+  # toJSON() in deploy.yml renders an unset repository variable as null.
+  validation {
+    condition     = can(regex("^https?://([^[:space:]/?#@]*@)?(\\\\[[0-9A-Fa-f:.]+\\\\]|[^][:space:]/:?#@[]+)(:[0-9]{1,5})?([/?#][^[:space:]]*)?$", var.otel_exporter_otlp_endpoint))
+    error_message = "The OTLP endpoint is not a URL: set the repository variable OTEL_EXPORTER_OTLP_ENDPOINT."
+  }
+}
+`;
+
+/** The entry of infra/.env.example for the endpoint. */
+export const otlpEndpointEnvExample = `
+# URL of the OTLP collector that gets the logs, the spans and the metrics of the
+# app. CI reads it from the repository variable OTEL_EXPORTER_OTLP_ENDPOINT.
+TF_VAR_otel_exporter_otlp_endpoint=
+`;
+
+/** The entry of TF_ENV in deploy.yml that gives the plan the endpoint. */
+export const otlpEndpointTfEnv =
+  '"TF_VAR_otel_exporter_otlp_endpoint": ${{ toJSON(vars.OTEL_EXPORTER_OTLP_ENDPOINT) }}';
+
+/** The lines that give an infra written before #11746 the endpoint, for a person to add. */
+export const otlpEndpointByHand = `By hand: declare variable "otel_exporter_otlp_endpoint" with no default in variables.tf if it is not there, add ${otlpEndpointStackEnv[1]} to the env of module "stack", add ${otlpEndpointTfEnv} to the JSON of TF_ENV in .github/workflows/deploy.yml, and set that repository variable`;
+
+/** Each module call of a main.tf, as tofu fmt lays it out. */
+export function moduleCalls(mainTf: string): string[] {
+  return Array.from(
+    mainTf.matchAll(/^module "[^"]+" \{\n[\s\S]*?^\}/gm),
+    ([call]) => call,
+  );
+}
+
+/** The call that mainTf writes, which a repo may have replaced by its own. */
+export function stackCall(mainTf: string): string | undefined {
+  return moduleCalls(mainTf).find((call) => call.startsWith('module "stack" '));
+}
+
+export function setsOtlpEndpoint(moduleCall: string): boolean {
+  return /^\s*"?OTEL_EXPORTER_OTLP_ENDPOINT"?\s*=/m.test(moduleCall);
+}
+
+/** TF_ENV of deploy.yml, for images that the server pulls with a token and for images that need none. */
+export const deployTfEnv = {
+  private: `      # The Dokploy registry logs the server in to GHCR with this token. The app
+      # sends its logs, spans and metrics to this endpoint.
+      TF_ENV: >-
+        {"TF_VAR_ghcr_pull_token": \${{ toJSON(secrets.GHCR_PULL_TOKEN) }},
+        ${otlpEndpointTfEnv}}
+`,
+  public: `      # The app sends its logs, spans and metrics to this endpoint.
+      TF_ENV: >-
+        {${otlpEndpointTfEnv}}
+`,
+} as const;
+
 /** The image of the service `database`, on a laptop and in production. */
 export const postgresImage = 'postgres:18-alpine';
 
@@ -138,7 +203,7 @@ ${registry}
 # The state is committed to git encrypted; this passphrase is its key.
 # Min 16 chars. BACK IT UP: losing it makes the committed state unrecoverable.
 TF_ENCRYPTION_PASSPHRASE=
-`;
+${otlpEndpointEnvExample}`;
 }
 
 export const versionsTf = `terraform {
@@ -321,6 +386,7 @@ ${registryInput}${databaseInput}
   env = {
     ${stackEnv(stack).join('\n    ')}
     ${deploymentEnvironmentStackEnv.join('\n    ')}
+    ${otlpEndpointStackEnv.join('\n    ')}
     ${envMarker}
   }
 }
@@ -377,7 +443,7 @@ variable "dokploy_api_key" {
     error_message = "The Dokploy API key is empty: set DOKPLOY_API_KEY."
   }
 }
-${registry}`;
+${registry}${otlpEndpointVariable}`;
 }
 
 export const zizmorYml = `# zizmor (https://docs.zizmor.sh) audits the workflows in CI. Each entry
@@ -548,12 +614,6 @@ export function deployYml(stack: Stack): string {
   const promoteMatrix = images
     .map(({ image }) => `          - image: ${image}`)
     .join('\n');
-  const tfEnv = registry
-    ? `
-      # The Dokploy registry logs the server in to GHCR with this token.
-      TF_ENV: >-
-        {"TF_VAR_ghcr_pull_token": \${{ toJSON(secrets.GHCR_PULL_TOKEN) }}}`
-    : '';
   const packageAccess = registry
     ? `
     # The packages are private: when a package is not linked to this repo, its
@@ -715,8 +775,8 @@ ${promoteMatrix}
     secrets:
       TF_ENCRYPTION_PASSPHRASE: \${{ secrets.TF_ENCRYPTION_PASSPHRASE }}
       DOKPLOY_API_KEY: \${{ secrets.DOKPLOY_API_KEY }}
-      HCLOUD_TOKEN: \${{ secrets.HCLOUD_TOKEN }}${tfEnv}
-
+      HCLOUD_TOKEN: \${{ secrets.HCLOUD_TOKEN }}
+${registry ? deployTfEnv.private : deployTfEnv.public}
   # Dokploy runs a stored compose only on compose.deploy, so a rollout follows
   # new images, an apply that changed the stack, and any infra change since the
   # last successful deploy (a retry of a failed rollout).

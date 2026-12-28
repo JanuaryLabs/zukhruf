@@ -9,8 +9,8 @@ import {
   readComposeServices,
 } from '../../generators/compose.ts';
 import type { ProjectPackageJson } from '../../generators/node-app/project/package-json.ts';
-import { instrumentationTs } from '../../generators/node-app/source/instrumentation.ts';
 import { appPackageVersions as versions } from '../../generators/versions.ts';
+import { instrumentationTsWithOptionalEndpoint } from '../require-otlp-endpoint/written-before-required-endpoint.ts';
 import {
   edit,
   part,
@@ -51,10 +51,17 @@ function moveInstrumentation(tree: Tree, root: string): string[] {
   )
     return [];
   const moved = edit(instrumentation, [
-    [sdkImport, part(instrumentationTs, 'import ', sdkImport)],
+    [
+      sdkImport,
+      part(instrumentationTsWithOptionalEndpoint, 'import ', sdkImport),
+    ],
     [
       optionsWithoutMetrics,
-      part(instrumentationTs, '        // Add each', 'evlog sends the logs.\n'),
+      part(
+        instrumentationTsWithOptionalEndpoint,
+        '        // Add each',
+        'evlog sends the logs.\n',
+      ),
     ],
   ]);
   if (moved === undefined)

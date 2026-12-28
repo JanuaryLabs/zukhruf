@@ -2,11 +2,12 @@ import type { Tree } from '@nx/devkit';
 import { isMap, parseDocument } from 'yaml';
 
 import { composePath } from '../generators/compose.ts';
-import { collectorEntry } from '../generators/node-app/source/env-example.ts';
+import { collectorEntryWithUnset } from '../migrations/require-otlp-endpoint/written-before-required-endpoint.ts';
 import { collectorEntryBefore } from '../migrations/update-0-8-844/written-before-telemetry.ts';
 import { generatedFile } from './generator-tree.ts';
 import { replaceIn } from './replace-in.ts';
 import { restoreDefaultPorts } from './restore-default-ports.ts';
+import { restoreOptionalEndpoint } from './restore-optional-endpoint.ts';
 import { restoreTerminus } from './restore-terminus.ts';
 
 const services = [
@@ -22,6 +23,7 @@ const services = [
 export function removeTelemetry(tree: Tree): void {
   restoreDefaultPorts(tree);
   restoreTerminus(tree);
+  restoreOptionalEndpoint(tree);
   const document = parseDocument(generatedFile(tree, composePath));
   for (const service of services) {
     document.deleteIn(['services', service]);
@@ -48,6 +50,6 @@ export function removeTelemetry(tree: Tree): void {
 /** The part of `removeTelemetry` that is outside compose.yml and the root env files. */
 export function removeCollector(tree: Tree): void {
   for (const file of ['.env.example', '.env'])
-    replaceIn(tree, file, [[collectorEntry, collectorEntryBefore]]);
+    replaceIn(tree, file, [[collectorEntryWithUnset, collectorEntryBefore]]);
   tree.delete('.mcp.json');
 }

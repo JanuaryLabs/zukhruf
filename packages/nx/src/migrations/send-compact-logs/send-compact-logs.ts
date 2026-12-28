@@ -1,6 +1,6 @@
 import { type Tree, joinPathFragments } from '@nx/devkit';
 
-import { recordShapeTs } from '../../generators/node-app/source/logging.ts';
+import { recordShapeTs } from '../require-otlp-endpoint/written-before-required-endpoint.ts';
 import { migrateBackends } from '../workspace.ts';
 
 const shapeBefore = `          // evlog 3 changes both defaults, and with them the stored logs.
