@@ -1003,7 +1003,7 @@ Output:
 
 - **Use it outside the call, not in a middleware.** A middleware runs inside the retries of the AI SDK, which send a call again only for the AI SDK's own errors. The 429 above is sent three times. With `modelCallError` in an `errorTranslationMiddleware` it is sent once.
 - It is `undefined` for a bug (`InvalidArgumentError`, a `TypeError` other than that of a `fetch` that reached no host), for an answer that the AI SDK cannot use (`NoObjectGeneratedError`, `TypeValidationError`), and for an abort or a timeout of the caller's signal. `?? error` throws those as they are.
-- A `RetryError` is judged by its last error. A `TypeError` after two 429s is a bug, not a refusal.
+- A `RetryError` is judged by its last error. A `TypeError` after two 429s is a bug, not a refusal, unless it is that of a `fetch` that reached no host, which is `no-answer`.
 - `generateText` gives the same error for an AI Gateway with no key and for one with a wrong key, so both are `not-configured`. From `embed` a wrong key is `refused` with 401.
 - **Known key shapes are masked in the message.** It keeps the status and the provider's words, as one line of at most 400 characters. A known key shape in them becomes `[redacted]`: Google repeats the whole key of a suspended project in its 403.
 - **The message holds no terminal code.** A provider's words can hold a colour, a cursor move, a hyperlink, another control character or a character that shows text in another order. The message leaves them out, so a host can print it, and the mask finds a key that a colour splits.
