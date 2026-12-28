@@ -20,7 +20,7 @@ import { LogsDroppedWarning, RemoteSink, serverPreset } from '@zukhruf/evlog';
 
 const otlp = new RemoteSink(
   'otlp',
-  createOTLPDrain({ recordShape: 'json', semanticConventions: false }),
+  createOTLPDrain({ recordShape: 'compact', semanticConventions: true }),
 );
 
 export const config = defineEvlog({
