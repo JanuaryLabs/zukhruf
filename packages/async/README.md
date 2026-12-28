@@ -701,14 +701,14 @@ watching.ended.catch((error: unknown) => {
 });
 ```
 
-| Call                                   | What happens                                                                                                                                                                            |
-| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `BackgroundService.start(execute)`     | Calls `execute(signal)` in the same step. A sync throw of `execute` is a failure of the work, as in `Future.run`.                                                                       |
-| `service.ended`                        | A wait on the end: it resolves when the work ends, and rejects with its failure. A failure that nobody reads leaves no unhandled rejection, because a future holds it.                  |
-| `await service[Symbol.asyncDispose]()` | Aborts the signal with an `AbortError`, then waits for the end. It rejects with the failure of the work, if one came. A second dispose waits for the first.                             |
-| The work rejects after the stop        | A rejection whose reason is `signal.reason` is a clean end: `ended` resolves. Each other rejection is a failure, also after the stop.                                                   |
-| The work fails before the stop         | `ended` rejects. The service does not start the work again: the owner decides what comes next, for example `process.exit(1)`, as `StopHost`, the default of .NET.                       |
-| The work ignores the signal            | The dispose waits until the work ends. The limit of a shutdown belongs to the owner, for example `Shutdown` of [`@zukhruf/shutdown`](../shutdown/README.md) or the timeout of terminus. |
+| Call                                   | What happens                                                                                                                                                                     |
+| -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `BackgroundService.start(execute)`     | Calls `execute(signal)` in the same step. A sync throw of `execute` is a failure of the work, as in `Future.run`.                                                                |
+| `service.ended`                        | A wait on the end: it resolves when the work ends, and rejects with its failure. A failure that nobody reads leaves no unhandled rejection, because a future holds it.           |
+| `await service[Symbol.asyncDispose]()` | Aborts the signal with an `AbortError`, then waits for the end. It rejects with the failure of the work, if one came. A second dispose waits for the first.                      |
+| The work rejects after the stop        | A rejection whose reason is `signal.reason` is a clean end: `ended` resolves. Each other rejection is a failure, also after the stop.                                            |
+| The work fails before the stop         | `ended` rejects. The service does not start the work again: the owner decides what comes next, for example `process.exit(1)`, as `StopHost`, the default of .NET.                |
+| The work ignores the signal            | The dispose waits until the work ends. The limit of a shutdown belongs to the owner, for example the signal of `serving.shutdown(signal)` of [`@zukhruf/net`](../net/README.md). |
 
 The service does not acquire anything again. To run work while this process holds a key of [`@zukhruf/mutex`](../mutex/README.md) or leads an election of [`@zukhruf/election`](../election/README.md), and to wait for it again after a loss, use `LeaderSelector` of `@zukhruf/election`, over a `MutexElection` of `@zukhruf/mutex` for a key. It runs its rounds in a background service ([election ADR 0011](../election/docs/adr/0011-a-leader-selector-runs-a-task-each-time-it-wins-a-term-of-a-leader-election.md)).
 
