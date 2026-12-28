@@ -1019,7 +1019,7 @@ test('a push that git refuses because the checked-out branch is behind its remot
   assert.equal(await repo.remoteHead(), repo.local);
 });
 
-test('a commit of another session on the branch while npm updates the lockfiles skips the step and stops the push, and the branch, the index and the working tree keep what that session wrote', async () => {
+test('a commit of another session on the branch while npm updates the lockfiles skips the step, the push sends the judged commit, and the branch, the index and the working tree keep what that session wrote', async () => {
   // Arrange
   await using folder = await new TemporaryFiles().directory('git-hooks-');
   // The peer commits at the first install request of the hook, after the
@@ -1041,15 +1041,12 @@ test('a commit of another session on the branch while npm updates the lockfiles 
   const result = await repo.push('--quiet', 'origin', 'main');
 
   // Assert
-  assert.notEqual(result.code, 0, 'The push must stop');
+  assert.notEqual(result.code, 0, "Git's own send must stop");
   assert.match(
     result.stderr,
     /^bump\s+skipped: main moved while the step ran, so nothing is committed: .+$/m,
   );
-  assert.match(
-    result.stderr,
-    /^✖ refs\/heads\/main moved while the hook ran: the steps judged what was there before; push again$/m,
-  );
+  assert.equal(await repo.remoteHead(), repo.local);
   assert.notEqual(peer, '');
   assert.equal(await repo.head(), peer);
   assert.equal((await repo.git('rev-parse', `${peer}^`)).trim(), repo.local);

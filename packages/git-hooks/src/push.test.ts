@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import { existsSync } from 'node:fs';
 import {
   appendFile,
+  chmod,
   mkdir,
   readFile,
   readdir,
@@ -20,6 +21,7 @@ import { Command, ExitError } from '@zukhruf/process';
 
 import { Format, type Push, Step, prePush } from './index.ts';
 import { prePush as runPrePush } from './testing.ts';
+import { hookedGit } from './testing/hooked-repository.ts';
 import { repository } from './testing/pre-push-repository.ts';
 
 const zukhrufModules = new URL('../../../node_modules', import.meta.url)
@@ -503,42 +505,46 @@ const remoteRefs = async (repo: PushRepository) =>
     '--format=%(objectname) %(refname)',
   );
 
-test('a commit that another session makes on the pushed branch while the hook runs stops a push over http, where git would send it although no step judged it, and the next push sends it', async () => {
+test('a push over http sends the judged commit and not the one that another session makes on the branch while the hook runs, which the next push sends', async () => {
   // Arrange
   await using folder = await new TemporaryFiles().directory('git-hooks-');
   const repo = await repository(folder.path, peerActs);
   await using _ = await overHttp(repo);
   await repo.write('a.txt', 'a\n');
-  await repo.commit('judged');
+  const judged = await repo.commit('judged');
   await writeFile(
     join(repo.top, 'peer.sh'),
     'git commit --quiet --no-verify --allow-empty -m peer\n',
   );
 
   // Act
-  const stopped = await repo.push('--quiet', 'origin', 'main');
-  const refsAfterStop = await remoteRefs(repo);
+  const first = await repo.push('--quiet', 'origin', 'main');
+  const refsAfterFirst = await remoteRefs(repo);
   const next = await repo.push('--quiet', 'origin', 'main');
 
   // Assert
-  assert.notEqual(stopped.code, 0, 'The push must stop');
+  assert.notEqual(first.code, 0, "Git's own send must not run");
+  const line = /^✔ .*$/m.exec(first.stderr)?.[0] ?? '';
   assert.match(
-    stopped.stderr,
-    /^✖ refs\/heads\/main moved while the hook ran: the steps judged what was there before; push again$/m,
+    line,
+    new RegExp(`sent ${judged.slice(0, 7)} to refs/heads/main;`),
   );
-  assert.equal(refsAfterStop, '', 'The remote must get no commit');
+  assert.match(line, /newer commits go with the next push/);
+  // Sessions try a push again when they read these words.
+  assert.doesNotMatch(first.stderr, /push again/);
+  assert.equal(refsAfterFirst, `${judged} refs/heads/main\n`);
   assert.equal(next.code, 0, next.stderr);
   const peer = (await repo.git('rev-parse', 'main')).trim();
   assert.equal(await remoteRefs(repo), `${peer} refs/heads/main\n`);
 });
 
-test('a push of HEAD over http stops when another session switches HEAD to a branch with another commit while the hook runs', async () => {
+test('a push of HEAD over http sends the judged commit when another session switches HEAD to a branch with another commit while the hook runs', async () => {
   // Arrange
   await using folder = await new TemporaryFiles().directory('git-hooks-');
   const repo = await repository(folder.path, peerActs);
   await using _ = await overHttp(repo);
   await repo.write('a.txt', 'a\n');
-  await repo.commit('judged');
+  const judged = await repo.commit('judged');
   await writeFile(
     join(repo.top, 'peer.sh'),
     'git switch --quiet --create other\ngit commit --quiet --no-verify --allow-empty -m peer\n',
@@ -548,9 +554,9 @@ test('a push of HEAD over http stops when another session switches HEAD to a bra
   const result = await repo.push('--quiet', 'origin', 'HEAD:refs/heads/main');
 
   // Assert
-  assert.notEqual(result.code, 0, 'The push must stop');
-  assert.match(result.stderr, /^✖ HEAD moved while the hook ran: /m);
-  assert.equal(await remoteRefs(repo), '', 'The remote must get no commit');
+  assert.notEqual(result.code, 0, "Git's own send must not run");
+  assert.match(result.stderr, /^✔ sent /m);
+  assert.equal(await remoteRefs(repo), `${judged} refs/heads/main\n`);
 });
 
 test('a push over http stops with its reason when another session renames the pushed branch while the hook runs', async () => {
@@ -595,12 +601,620 @@ test('a commit that another session makes on a branch that the push does not sen
   assert.equal(await remoteRefs(repo), `${judged} refs/heads/main\n`);
 });
 
-test('a commit that another session makes on the pushed branch while the hook runs stops a push to a path too', async () => {
+test('a push to a path sends the judged commit and not the one that another session makes on the branch while the hook runs', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await repository(folder.path, peerActs);
+  await repo.write('a.txt', 'a\n');
+  const judged = await repo.commit('judged');
+  await writeFile(
+    join(repo.top, 'peer.sh'),
+    'git commit --quiet --no-verify --allow-empty -m peer\n',
+  );
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  assert.notEqual(result.code, 0, "Git's own send must not run");
+  assert.match(result.stderr, /^✔ sent /m);
+  assert.equal(await remoteRefs(repo), `${judged} refs/heads/main\n`);
+});
+
+test('a push of several refs over http sends each judged ref when another session moves the first one while the hook runs', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await repository(folder.path, peerActs);
+  await using _ = await overHttp(repo);
+  await repo.write('a.txt', 'a\n');
+  const judged = await repo.commit('judged');
+  await repo.git('tag', 'v1');
+  await repo.git('tag', 'v2');
+  await writeFile(
+    join(repo.top, 'peer.sh'),
+    'git commit --quiet --no-verify --allow-empty -m peer\n',
+  );
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', 'main', 'v1', 'v2');
+
+  // Assert
+  assert.notEqual(result.code, 0, "Git's own send must not run");
+  assert.match(result.stderr, /^✔ sent /m);
+  assert.equal(
+    await remoteRefs(repo),
+    `${judged} refs/heads/main\n${judged} refs/tags/v1\n${judged} refs/tags/v2\n`,
+  );
+});
+
+test('a push with an option that its shas do not repeat, such as a dry run in each form that git takes, --atomic and --force, sends nothing when the pushed branch moves while the hook runs', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const options = ['--dry-run', '-n', '--dry', '-qn', '--atomic', '--force'];
+
+  // Act
+  const pushes = await Promise.all(
+    options.map(async (option) => {
+      const top = join(folder.path, option);
+      await mkdir(top);
+      const repo = await repository(top, peerActs);
+      await repo.write('a.txt', 'a\n');
+      await repo.commit('judged');
+      await writeFile(
+        join(repo.top, 'peer.sh'),
+        'git commit --quiet --no-verify --allow-empty -m peer\n',
+      );
+      const { code, stderr } = await repo.push(option, 'origin', 'main');
+      return {
+        option,
+        failed: code !== 0,
+        pushAgain: /^✖ refs\/heads\/main moved .*; push again$/m.test(stderr),
+        refs: await remoteRefs(repo),
+      };
+    }),
+  );
+
+  // Assert
+  assert.deepEqual(
+    pushes,
+    options.map((option) => ({
+      option,
+      failed: true,
+      pushAgain: true,
+      refs: '',
+    })),
+  );
+});
+
+test('a forced push of a rewritten branch leaves the remote as it is when the branch moves while the hook runs', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await repository(folder.path, peerActs);
+  await repo.write('a.txt', 'a\n');
+  const old = await repo.commit('old');
+  await repo.push('--quiet', 'origin', 'main');
+  await repo.git('commit', '--quiet', '--amend', '--no-verify', '-m', 'judged');
+  await writeFile(
+    join(repo.top, 'peer.sh'),
+    'git commit --quiet --no-verify --allow-empty -m peer\n',
+  );
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', '+main');
+
+  // Assert
+  assert.notEqual(result.code, 0, 'The push must stop');
+  assert.match(
+    result.stderr,
+    /^✖ .* moved while the hook ran: .*; push again$/m,
+  );
+  assert.equal(await remoteRefs(repo), `${old} refs/heads/main\n`);
+});
+
+test('a forced push of an older commit does not take a newer commit that another push brings while the hook runs for the judged one', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await repository(folder.path, peerActs);
+  await repo.write('a.txt', 'a\n');
+  await repo.commit('old');
+  await repo.write('a.txt', 'b\n');
+  await repo.commit('new');
+  await repo.push('--quiet', 'origin', 'main');
+  await writeFile(
+    join(repo.top, 'peer.sh'),
+    'git commit --quiet --no-verify --allow-empty -m peer\ngit push --quiet --no-verify origin main\n',
+  );
+
+  // Act
+  const result = await repo.push(
+    '--quiet',
+    'origin',
+    '+main~1:refs/heads/main',
+  );
+
+  // Assert
+  assert.notEqual(result.code, 0, 'The push must stop');
+  assert.match(
+    result.stderr,
+    /^✖ .* moved while the hook ran: .*; push again$/m,
+  );
+  const peer = (await repo.git('rev-parse', 'main')).trim();
+  assert.equal(await remoteRefs(repo), `${peer} refs/heads/main\n`);
+});
+
+test('a commit that another clone pushes while the hook runs stays on the remote, and git refuses the push', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await repository(folder.path, peerActs);
+  await repo.write('a.txt', 'a\n');
+  await repo.commit('old');
+  await repo.push('--quiet', 'origin', 'main');
+  await repo.write('a.txt', 'b\n');
+  await repo.commit('judged');
+  await writeFile(
+    join(repo.top, 'peer.sh'),
+    'unset GIT_DIR GIT_WORK_TREE\ngit clone --quiet ../remote.git ../clone\ncd ../clone\ngit commit --quiet --allow-empty -m theirs\ngit push --quiet --no-verify\n',
+  );
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  assert.notEqual(result.code, 0, 'The push must stop');
+  assert.doesNotMatch(result.stderr, /^✔ /m);
+  const theirs = await repo.gitIn(join(repo.top, 'clone'), 'rev-parse', 'main');
+  assert.equal(await remoteRefs(repo), `${theirs.trim()} refs/heads/main\n`);
+});
+
+test('a push that deletes a ref changes nothing on the remote when a pushed branch moves while the hook runs', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await repository(folder.path, peerActs);
+  await repo.write('a.txt', 'a\n');
+  const old = await repo.commit('old');
+  await repo.push('--quiet', 'origin', 'main:refs/heads/old');
+  await writeFile(
+    join(repo.top, 'peer.sh'),
+    'git commit --quiet --no-verify --allow-empty -m peer\n',
+  );
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', 'main', ':old');
+
+  // Assert
+  assert.notEqual(result.code, 0, 'The push must stop');
+  assert.match(
+    result.stderr,
+    /^✖ .* moved while the hook ran: .*; push again$/m,
+  );
+  assert.equal(await remoteRefs(repo), `${old} refs/heads/old\n`);
+});
+
+test('a branch whose name is not valid UTF-8 and that moves while the hook runs gives the remote no ref', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await repository(folder.path, peerActs);
+  await repo.write('a.txt', 'a\n');
+  const judged = await repo.commit('judged');
+  await repo.write('a.txt', 'b\n');
+  const peer = await repo.commit('peer');
+  // The files of git hold the name, as in the test of a branch that stays.
+  const name = Buffer.from('refs/heads/caf\xe9', 'latin1');
+  const packed = (sha: string) =>
+    Buffer.concat([Buffer.from(`${sha} `), name, Buffer.from('\n')]);
+  await writeFile(join(repo.root, '.git/packed-refs'), packed(judged));
+  await writeFile(join(repo.top, 'moved-refs'), packed(peer));
+  await appendFile(
+    join(repo.root, '.git/config'),
+    Buffer.concat([
+      Buffer.from('[remote "origin"]\n\tpush = '),
+      name,
+      Buffer.from('\n'),
+    ]),
+  );
+  await writeFile(
+    join(repo.top, 'peer.sh'),
+    'cp ../moved-refs .git/packed-refs\n',
+  );
+
+  // Act
+  const result = await repo.push('--quiet', 'origin');
+
+  // Assert
+  assert.notEqual(result.code, 0, 'The push must stop');
+  assert.match(
+    result.stderr,
+    /^✖ .* moved while the hook ran: .*; push again$/m,
+  );
+  assert.equal(await remoteRefs(repo), '', 'The remote must get no ref');
+});
+
+test('a tag that another session makes while the hook runs does not go out with push.followTags when the hook sends the judged commit', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await repository(folder.path, peerActs);
+  await repo.write('a.txt', 'a\n');
+  const judged = await repo.commit('judged');
+  await repo.git('config', 'push.followTags', 'true');
+  await writeFile(
+    join(repo.top, 'peer.sh'),
+    'git tag --annotate --message=peer peer\ngit commit --quiet --no-verify --allow-empty -m peer\n',
+  );
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  assert.notEqual(result.code, 0, "Git's own send must not run");
+  assert.match(result.stderr, /^✔ sent /m);
+  assert.equal(await remoteRefs(repo), `${judged} refs/heads/main\n`);
+});
+
+test('the judged commit goes out when another push moves the remote branch to an older commit of the pushed one while the hook runs', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await repository(folder.path, peerActs);
+  await repo.write('a.txt', 'a\n');
+  await repo.commit('base');
+  await repo.push('--quiet', 'origin', 'main');
+  await repo.write('a.txt', 'b\n');
+  await repo.commit('older');
+  await repo.write('a.txt', 'c\n');
+  const judged = await repo.commit('judged');
+  await writeFile(
+    join(repo.top, 'peer.sh'),
+    'git push --quiet --no-verify origin main~1:refs/heads/main\n',
+  );
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  assert.notEqual(result.code, 0, "Git's own send must not run");
+  assert.match(result.stderr, /^✔ sent /m);
+  assert.equal(await remoteRefs(repo), `${judged} refs/heads/main\n`);
+});
+
+test('a remote branch that another session deletes while the hook runs stays deleted', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await repository(folder.path, peerActs);
+  // A git server does not delete its default branch, main.
+  await repo.git('switch', '--quiet', '--create', 'topic');
+  await repo.write('a.txt', 'a\n');
+  await repo.commit('older');
+  await repo.write('a.txt', 'b\n');
+  await repo.commit('base');
+  await repo.push('--quiet', 'origin', 'topic');
+  await repo.write('a.txt', 'c\n');
+  await repo.commit('judged');
+  await writeFile(
+    join(repo.top, 'peer.sh'),
+    'git push --quiet --no-verify origin :topic\n',
+  );
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', 'topic');
+
+  // Assert
+  assert.notEqual(result.code, 0, 'The push must fail');
+  assert.doesNotMatch(result.stderr, /^✔/m);
+  assert.equal(await remoteRefs(repo), '');
+});
+
+test('a remote branch that another session moves back while the hook runs stays where that session put it', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await repository(folder.path, peerActs);
+  // A git server does not delete its default branch, main.
+  await repo.git('switch', '--quiet', '--create', 'topic');
+  await repo.write('a.txt', 'a\n');
+  const older = await repo.commit('older');
+  await repo.write('a.txt', 'b\n');
+  await repo.commit('base');
+  await repo.push('--quiet', 'origin', 'topic');
+  await repo.write('a.txt', 'c\n');
+  await repo.commit('judged');
+  await writeFile(
+    join(repo.top, 'peer.sh'),
+    'git push --quiet --no-verify --force origin topic~2:refs/heads/topic\n',
+  );
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', 'topic');
+
+  // Assert
+  assert.notEqual(result.code, 0, 'The push must fail');
+  assert.doesNotMatch(result.stderr, /^✔/m);
+  assert.equal(await remoteRefs(repo), `${older} refs/heads/topic\n`);
+});
+
+test('a remote branch that another clone deletes while the branch moves here too stays deleted', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await repository(folder.path, peerActs);
+  // A git server does not delete its default branch, main.
+  await repo.git('switch', '--quiet', '--create', 'topic');
+  await repo.write('a.txt', 'a\n');
+  await repo.commit('older');
+  await repo.write('a.txt', 'b\n');
+  await repo.commit('base');
+  await repo.push('--quiet', 'origin', 'topic');
+  await repo.write('a.txt', 'c\n');
+  await repo.commit('judged');
+  await writeFile(
+    join(repo.top, 'peer.sh'),
+    'git commit --quiet --no-verify --allow-empty -m newer\nunset GIT_DIR GIT_WORK_TREE\ngit clone --quiet --branch topic ../remote.git ../clone\ncd ../clone\ngit push --quiet --no-verify origin :topic\n',
+  );
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', 'topic');
+
+  // Assert
+  assert.notEqual(result.code, 0, 'The push must stop');
+  assert.doesNotMatch(result.stderr, /^✔/m);
+  assert.match(result.stderr, /; push again$/m);
+  assert.equal(await remoteRefs(repo), '');
+});
+
+test('a remote branch that another clone moves back while the branch moves here too stays where that clone put it', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await repository(folder.path, peerActs);
+  // A git server does not delete its default branch, main.
+  await repo.git('switch', '--quiet', '--create', 'topic');
+  await repo.write('a.txt', 'a\n');
+  const older = await repo.commit('older');
+  await repo.write('a.txt', 'b\n');
+  await repo.commit('base');
+  await repo.push('--quiet', 'origin', 'topic');
+  await repo.write('a.txt', 'c\n');
+  await repo.commit('judged');
+  await writeFile(
+    join(repo.top, 'peer.sh'),
+    'git commit --quiet --no-verify --allow-empty -m newer\nunset GIT_DIR GIT_WORK_TREE\ngit clone --quiet --branch topic ../remote.git ../clone\ncd ../clone\ngit push --quiet --no-verify --force origin topic~1:refs/heads/topic\n',
+  );
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', 'topic');
+
+  // Assert
+  assert.notEqual(result.code, 0, 'The push must stop');
+  assert.doesNotMatch(result.stderr, /^✔/m);
+  assert.match(result.stderr, /; push again$/m);
+  assert.equal(await remoteRefs(repo), `${older} refs/heads/topic\n`);
+});
+
+test('a fetch from another URL than the push goes to does not count as a move of the remote branch', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await repository(folder.path, peerActs);
+  await repo.write('a.txt', 'a\n');
+  await repo.commit('base');
+  await repo.gitIn(
+    repo.top,
+    'clone',
+    '--quiet',
+    '--bare',
+    'repo',
+    'upstream.git',
+  );
+  await repo.git('config', 'remote.origin.pushurl', repo.remote);
+  await repo.git('config', 'remote.origin.url', join(repo.top, 'upstream.git'));
+  await repo.push('--quiet', 'origin', 'main');
+  await repo.write('a.txt', 'b\n');
+  const judged = await repo.commit('judged');
+  await repo.git(
+    'push',
+    '--quiet',
+    '--no-verify',
+    join(repo.top, 'upstream.git'),
+    'main',
+  );
+  await writeFile(join(repo.top, 'peer.sh'), 'git fetch --quiet origin\n');
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(await remoteRefs(repo), `${judged} refs/heads/main\n`);
+});
+
+test('a commit that a reset takes back while the hooks of the git config run again does not go out', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await repository(folder.path, peerActs);
+  await repo.write('a.txt', 'a\n');
+  await repo.commit('base');
+  await repo.write('a.txt', 'b\n');
+  await repo.commit('judged');
+  await writeFile(
+    join(repo.top, 'peer.sh'),
+    'git commit --quiet --no-verify --allow-empty -m newer\n',
+  );
+  // Git runs this hook before the steps, and the hook runs it again after them.
+  await writeFile(
+    join(repo.top, 'guard.sh'),
+    `[ -e "${repo.top}/peer.sh" ] || git reset --quiet --hard HEAD~2\n`,
+  );
+  await repo.git('config', 'hook.guard.event', 'pre-push');
+  await repo.git('config', 'hook.guard.command', `sh "${repo.top}/guard.sh"`);
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  assert.notEqual(result.code, 0, 'The push must stop');
+  assert.match(result.stderr, /; push again$/m);
+  assert.equal(await remoteRefs(repo), '');
+});
+
+test('the judged commit goes out when another push makes the remote branch at an older commit of the pushed one while the hook runs', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await repository(folder.path, peerActs);
+  await repo.write('a.txt', 'a\n');
+  await repo.commit('base');
+  await repo.write('a.txt', 'b\n');
+  await repo.commit('older');
+  await repo.write('a.txt', 'c\n');
+  const judged = await repo.commit('judged');
+  await writeFile(
+    join(repo.top, 'peer.sh'),
+    'git push --quiet --no-verify origin main~1:refs/heads/main\n',
+  );
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  assert.notEqual(result.code, 0, "Git's own send must not run");
+  assert.match(result.stderr, /^✔ sent /m);
+  assert.equal(await remoteRefs(repo), `${judged} refs/heads/main\n`);
+});
+
+test('a push says that the remote already has the judged commit when another push brings it while the hook runs', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await repository(folder.path, peerActs);
+  await repo.write('a.txt', 'a\n');
+  const judged = await repo.commit('judged');
+  await writeFile(
+    join(repo.top, 'peer.sh'),
+    'git push --quiet --no-verify origin main\n',
+  );
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  assert.notEqual(result.code, 0, "Git's own send must not run");
+  assert.match(
+    result.stderr,
+    new RegExp(
+      `^✔ the remote already has ${judged.slice(0, 7)} on refs/heads/main;`,
+      'm',
+    ),
+  );
+  assert.equal(await remoteRefs(repo), `${judged} refs/heads/main\n`);
+});
+
+test('a push says that the remote already has the judged commit when another push brings a newer commit on top of it while the hook runs', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await repository(folder.path, peerActs);
+  await repo.write('a.txt', 'a\n');
+  const judged = await repo.commit('judged');
+  await writeFile(
+    join(repo.top, 'peer.sh'),
+    'git commit --quiet --no-verify --allow-empty -m peer\ngit push --quiet --no-verify origin main\n',
+  );
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  assert.notEqual(result.code, 0, "Git's own send must not run");
+  assert.match(
+    result.stderr,
+    new RegExp(
+      `^✔ the remote already has ${judged.slice(0, 7)} on refs/heads/main;`,
+      'm',
+    ),
+  );
+  const peer = (await repo.git('rev-parse', 'main')).trim();
+  assert.equal(await remoteRefs(repo), `${peer} refs/heads/main\n`);
+});
+
+test('a tag that another push puts on a newer commit while the hook runs does not pass for the judged tag', async () => {
   // Arrange
   await using folder = await new TemporaryFiles().directory('git-hooks-');
   const repo = await repository(folder.path, peerActs);
   await repo.write('a.txt', 'a\n');
   await repo.commit('judged');
+  await repo.git('tag', 'v1');
+  await writeFile(
+    join(repo.top, 'peer.sh'),
+    'git commit --quiet --no-verify --allow-empty -m peer\ngit push --quiet --no-verify origin main:refs/tags/v1\n',
+  );
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', 'v1');
+
+  // Assert
+  assert.notEqual(result.code, 0, 'The push must stop');
+  assert.doesNotMatch(result.stderr, /^✔ /m);
+  const peer = (await repo.git('rev-parse', 'main')).trim();
+  assert.equal(await remoteRefs(repo), `${peer} refs/tags/v1\n`);
+});
+
+test('a push through an alias of git sends the judged commit when the branch moves while the hook runs', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await repository(folder.path, peerActs);
+  await repo.write('a.txt', 'a\n');
+  const judged = await repo.commit('judged');
+  await repo.git('config', 'alias.p', 'push --quiet');
+  await writeFile(
+    join(repo.top, 'peer.sh'),
+    'git commit --quiet --no-verify --allow-empty -m peer\n',
+  );
+
+  // Act
+  const result = await hookedGit(
+    ['-c', 'core.hooksPath=.husky', 'p', 'origin', 'main'],
+    { cwd: repo.root, env: repo.environment },
+  );
+
+  // Assert
+  assert.notEqual(result.code, 0, "Git's own send must not run");
+  assert.match(result.stderr, /^✔ sent /m);
+  assert.equal(await remoteRefs(repo), `${judged} refs/heads/main\n`);
+});
+
+test('a push whose hook runs below two shells, as husky starts it, sends the judged commit when the branch moves while the hook runs', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await repository(folder.path, peerActs);
+  await repo.write('a.txt', 'a\n');
+  await repo.write(
+    'shells/pre-push',
+    '#!/bin/sh\nsh -e shells/inner "$@"\nexit $?\n',
+  );
+  await repo.write('shells/inner', 'node .husky/pre-push.ts "$@"\nexit $?\n');
+  await chmod(join(repo.root, 'shells/pre-push'), 0o755);
+  const judged = await repo.commit('judged');
+  await repo.git('config', 'core.hooksPath', 'shells');
+  await writeFile(
+    join(repo.top, 'peer.sh'),
+    'git commit --quiet --no-verify --allow-empty -m peer\n',
+  );
+
+  // Act
+  const result = await hookedGit(['push', '--quiet', 'origin', 'main'], {
+    cwd: repo.root,
+    env: repo.environment,
+  });
+
+  // Assert
+  assert.notEqual(result.code, 0, "Git's own send must not run");
+  assert.match(result.stderr, /^✔ sent /m);
+  assert.equal(await remoteRefs(repo), `${judged} refs/heads/main\n`);
+});
+
+test('a push that a pre-push hook of the git config refuses gives the remote nothing when the pushed branch moves while the hook runs', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await repository(folder.path, peerActs);
+  await repo.write('a.txt', 'a\n');
+  await repo.commit('judged');
+  await writeFile(
+    join(repo.top, 'guard.sh'),
+    'echo the guard refuses >&2\nexit 1\n',
+  );
+  await repo.git('config', 'hook.guard.event', 'pre-push');
+  await repo.git('config', 'hook.guard.command', 'sh ../guard.sh');
   await writeFile(
     join(repo.top, 'peer.sh'),
     'git commit --quiet --no-verify --allow-empty -m peer\n',
@@ -613,35 +1227,507 @@ test('a commit that another session makes on the pushed branch while the hook ru
   assert.notEqual(result.code, 0, 'The push must stop');
   assert.match(
     result.stderr,
-    /^✖ refs\/heads\/main moved while the hook ran: the steps judged what was there before; push again$/m,
+    /^✖ refs\/heads\/main moved while the hook ran: .*; push again$/m,
   );
+  assert.match(result.stderr, /^✖ .*\nthe guard refuses$/m);
   assert.equal(await remoteRefs(repo), '', 'The remote must get no commit');
 });
 
-test('a push of several refs over http sends nothing when another session moves the first one while the hook runs', async () => {
+test('a push that a pre-push hook of the git config accepts sends the judged commit when the branch moves while the hook runs', async () => {
   // Arrange
   await using folder = await new TemporaryFiles().directory('git-hooks-');
   const repo = await repository(folder.path, peerActs);
-  await using _ = await overHttp(repo);
   await repo.write('a.txt', 'a\n');
-  await repo.commit('judged');
-  await repo.git('tag', 'v1');
-  await repo.git('tag', 'v2');
+  const judged = await repo.commit('judged');
+  // It accepts only the remote and the line that git gives the hooks of a push.
+  await writeFile(
+    join(repo.top, 'guard.sh'),
+    `[ "$1" = origin ] && [ "$2" = '${repo.remote}' ] && grep -q '^refs/heads/main ${judged} refs/heads/main 0*$'\n`,
+  );
+  await repo.git('config', 'hook.guard.event', 'pre-push');
+  await repo.git('config', 'hook.guard.command', 'sh ../guard.sh');
   await writeFile(
     join(repo.top, 'peer.sh'),
     'git commit --quiet --no-verify --allow-empty -m peer\n',
   );
 
   // Act
-  const result = await repo.push('--quiet', 'origin', 'main', 'v1', 'v2');
+  const result = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  assert.notEqual(result.code, 0, "Git's own send must not run");
+  assert.match(result.stderr, /^✔ sent /m);
+  assert.equal(await remoteRefs(repo), `${judged} refs/heads/main\n`);
+});
+
+test('a push whose hook the git config names, not the hooks folder, sends the judged commit when the branch moves while the hook runs', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await repository(folder.path, peerActs);
+  await repo.write('a.txt', 'a\n');
+  const judged = await repo.commit('judged');
+  await repo.git('config', 'hook.steps.event', 'pre-push');
+  await repo.git('config', 'hook.steps.command', 'node .husky/pre-push.ts');
+  await writeFile(
+    join(repo.top, 'peer.sh'),
+    'git commit --quiet --no-verify --allow-empty -m peer\n',
+  );
+
+  // Act
+  const result = await hookedGit(['push', '--quiet', 'origin', 'main'], {
+    cwd: repo.root,
+    env: repo.environment,
+  });
+
+  // Assert
+  assert.notEqual(result.code, 0, "Git's own send must not run");
+  assert.match(result.stderr, /^✔ sent /m);
+  assert.equal(await remoteRefs(repo), `${judged} refs/heads/main\n`);
+});
+
+test('a push whose hook the git config names sends nothing that the hook of the hooks folder refuses when another push moves the remote branch', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await repository(folder.path, peerActs);
+  await repo.write('a.txt', 'a\n');
+  await repo.commit('older');
+  await repo.write('a.txt', 'b\n');
+  await repo.commit('refused');
+  await repo.git('config', 'hook.steps.event', 'pre-push');
+  await repo.git('config', 'hook.steps.command', 'node .husky/pre-push.ts');
+  await writeFile(
+    join(repo.root, '.git/hooks/pre-push'),
+    '#!/bin/sh\nexit 1\n',
+    { mode: 0o755 },
+  );
+  await writeFile(
+    join(repo.top, 'peer.sh'),
+    'git push --quiet --no-verify origin main~1:refs/heads/main\n',
+  );
+  const older = (await repo.git('rev-parse', 'main~1')).trim();
+
+  // Act
+  const result = await hookedGit(['push', '--quiet', 'origin', 'main'], {
+    cwd: repo.root,
+    env: repo.environment,
+  });
+
+  // Assert
+  assert.notEqual(result.code, 0, 'The push must stop');
+  assert.equal(await remoteRefs(repo), `${older} refs/heads/main\n`);
+});
+
+test('a push that another hook makes, such as a mirror, runs the steps too when the pushed branch moves while the hook runs', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await repository(
+    folder.path,
+    `import { execFileSync } from 'node:child_process';
+import { type Push, Step, prePush } from '@zukhruf/git-hooks';
+class NoBackup extends Step<Push> {
+  readonly name = 'backup';
+  async run(push: Push) {
+    if (push.remote.name === 'backup') return this.fail('nothing goes to backup');
+    execFileSync('git', ['commit', '--quiet', '--no-verify', '--allow-empty', '-m', 'peer']);
+    return this.pass('judged');
+  }
+}
+await prePush([new NoBackup()]);
+`,
+  );
+  await repo.write('a.txt', 'a\n');
+  const judged = await repo.commit('judged');
+  const backup = join(repo.top, 'backup.git');
+  await repo.gitIn(repo.top, 'init', '--quiet', '--bare', backup);
+  await repo.git('remote', 'add', 'backup', backup);
+  await repo.git('config', 'hook.mirror.event', 'pre-push');
+  await repo.git(
+    'config',
+    'hook.mirror.command',
+    'sh -c \'[ "$1" = backup ] || git push --quiet backup main || true\' mirror',
+  );
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  assert.match(result.stderr, /^✔ sent /m);
+  assert.equal(await remoteRefs(repo), `${judged} refs/heads/main\n`);
+  assert.equal(
+    await repo.gitIn(repo.top, '--git-dir', backup, 'for-each-ref'),
+    '',
+  );
+});
+
+test('a command after prePush in the hook file that refuses the push gives the remote nothing when the branch moves while the hook runs', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await repository(folder.path, peerActs);
+  await repo.write('a.txt', 'a\n');
+  await rm(join(repo.root, '.husky/pre-push'));
+  await writeFile(
+    join(repo.root, '.husky/pre-push'),
+    '#!/bin/sh\nnode .husky/pre-push.ts "$@" || exit 1\necho refused >&2\nexit 1\n',
+    { mode: 0o755 },
+  );
+  await repo.commit('judged');
+  await writeFile(
+    join(repo.top, 'peer.sh'),
+    'git commit --quiet --no-verify --allow-empty -m peer\n',
+  );
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  assert.notEqual(result.code, 0, 'The push must stop');
+  assert.match(result.stderr, /^refused$/m);
+  assert.equal(await remoteRefs(repo), '');
+});
+
+test('a second run of the hook file with other steps that refuse the push gives the remote nothing when the branch moves in the first run', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await repository(
+    folder.path,
+    `import { execFileSync } from 'node:child_process';
+import { Step, prePush } from '@zukhruf/git-hooks';
+class Peer extends Step {
+  readonly name = 'peer';
+  async run() {
+    execFileSync('git', ['commit', '--quiet', '--no-verify', '--allow-empty', '-m', 'peer']);
+    return this.pass('a peer worked in the repo');
+  }
+}
+class Refuse extends Step {
+  readonly name = 'refuse';
+  async run() {
+    return this.fail('refused');
+  }
+}
+await prePush([process.env.PHASE === '1' ? new Peer() : new Refuse()]);
+`,
+  );
+  await repo.write('a.txt', 'a\n');
+  await rm(join(repo.root, '.husky/pre-push'));
+  await writeFile(
+    join(repo.root, '.husky/pre-push'),
+    '#!/bin/sh\ncat > ../lines\nPHASE=1 node .husky/pre-push.ts "$@" < ../lines || exit 1\nPHASE=2 node .husky/pre-push.ts "$@" < ../lines\n',
+    { mode: 0o755 },
+  );
+  await repo.commit('judged');
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  assert.notEqual(result.code, 0, 'The push must stop');
+  assert.match(result.stderr, /^refuse\s+refused$/m);
+  assert.equal(await remoteRefs(repo), '');
+});
+
+test('a push to a remote with two push URLs sends the judged commit to neither when the branch moves while the hook runs for the first', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await repository(folder.path, peerActs);
+  await repo.write('a.txt', 'a\n');
+  await repo.commit('judged');
+  const second = join(repo.top, 'second.git');
+  await repo.git('init', '--quiet', '--bare', second);
+  for (const url of [repo.remote, second])
+    await repo.git('remote', 'set-url', '--add', '--push', 'origin', url);
+  await writeFile(
+    join(repo.top, 'peer.sh'),
+    'git commit --quiet --no-verify --allow-empty -m peer\n',
+  );
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', 'main');
 
   // Assert
   assert.notEqual(result.code, 0, 'The push must stop');
   assert.match(
     result.stderr,
-    /^✖ refs\/heads\/main moved while the hook ran: /m,
+    /^✖ refs\/heads\/main moved while the hook ran: .*; push again$/m,
   );
-  assert.equal(await remoteRefs(repo), '', 'The remote must get no ref');
+  assert.equal(await remoteRefs(repo), '', 'The remote must get no commit');
+  // Git runs the hook again for the second URL, with the same judged commit,
+  // so that run stops too.
+  assert.equal(await remoteRefs({ ...repo, remote: second }), '');
+});
+
+test('a push with push.recurseSubmodules=only, which sends no ref of the repo, does not say that the judged commit went out when the branch moves while the hook runs', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await repository(folder.path, peerActs);
+  await repo.write('a.txt', 'a\n');
+  await repo.commit('judged');
+  await repo.git('config', 'push.recurseSubmodules', 'only');
+  await writeFile(
+    join(repo.top, 'peer.sh'),
+    'git commit --quiet --no-verify --allow-empty -m peer\n',
+  );
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  assert.notEqual(result.code, 0, 'The push must stop');
+  assert.match(
+    result.stderr,
+    /^✖ refs\/heads\/main moved while the hook ran: .*; push again$/m,
+  );
+  assert.doesNotMatch(result.stderr, /^✔ /m);
+  assert.equal(await remoteRefs(repo), '', 'The remote must get no commit');
+});
+
+test('a hook that a script starts by hand below the push of another repo sends nothing when a pushed ref moves while it runs', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const [outer, inner] = await Promise.all(
+    ['outer', 'inner'].map(async (name) => {
+      const top = join(folder.path, name);
+      await mkdir(top);
+      const repo = await repository(top, peerActs);
+      await repo.write('a.txt', 'a\n');
+      return { ...repo, judged: await repo.commit('judged') };
+    }),
+  );
+  assert.ok(outer);
+  assert.ok(inner);
+  await writeFile(
+    join(inner.top, 'peer.sh'),
+    'git commit --quiet --no-verify --allow-empty -m peer\n',
+  );
+  await writeFile(
+    join(outer.top, 'peer.sh'),
+    `unset GIT_DIR GIT_WORK_TREE
+cd '${inner.root}'
+echo 'refs/heads/main ${inner.judged} refs/heads/main ${'0'.repeat(40)}' > ../input
+node .husky/pre-push.ts origin '${inner.remote}' < ../input 2> ../stderr || true
+`,
+  );
+
+  // Act
+  const result = await outer.push('--quiet', 'origin', 'main');
+
+  // Assert
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(
+    await readFile(join(inner.top, 'stderr'), 'utf8'),
+    /^✖ refs\/heads\/main moved while the hook ran: .*; push again$/m,
+  );
+  assert.equal(await remoteRefs(inner), '', 'The remote must get no commit');
+});
+
+test('a commit that a reset takes back while the hook runs does not go out', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await repository(folder.path, peerActs);
+  await repo.write('a.txt', 'a\n');
+  await repo.commit('base');
+  await repo.write('a.txt', 'b\n');
+  await repo.commit('judged');
+  await writeFile(
+    join(repo.top, 'peer.sh'),
+    'git reset --quiet --hard HEAD~1\n',
+  );
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  assert.notEqual(result.code, 0, 'The push must stop');
+  assert.match(
+    result.stderr,
+    /^✖ refs\/heads\/main moved while the hook ran: .*; push again$/m,
+  );
+  assert.equal(await remoteRefs(repo), '', 'The remote must get no commit');
+});
+
+test('a commit that an amend takes back while the hook runs does not go out', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await repository(folder.path, peerActs);
+  await repo.write('a.txt', 'a\n');
+  await repo.commit('base');
+  await repo.write('a.txt', 'b\n');
+  await repo.commit('judged');
+  await writeFile(
+    join(repo.top, 'peer.sh'),
+    'git commit --quiet --no-verify --amend --allow-empty -m amended\n',
+  );
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  assert.notEqual(result.code, 0, 'The push must stop');
+  assert.match(
+    result.stderr,
+    /^✖ refs\/heads\/main moved while the hook ran: .*; push again$/m,
+  );
+  assert.equal(await remoteRefs(repo), '', 'The remote must get no commit');
+});
+
+test('a tag that another session moves to a newer commit while the hook runs does not go out', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await repository(folder.path, peerActs);
+  await repo.write('a.txt', 'a\n');
+  await repo.commit('judged');
+  await repo.git('tag', 'v1');
+  await writeFile(
+    join(repo.top, 'peer.sh'),
+    'git commit --quiet --no-verify --allow-empty -m peer\ngit tag --force v1\n',
+  );
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', 'v1');
+
+  // Assert
+  assert.notEqual(result.code, 0, 'The push must stop');
+  assert.match(
+    result.stderr,
+    /^✖ refs\/tags\/v1 moved while the hook ran: .*; push again$/m,
+  );
+  assert.equal(await remoteRefs(repo), '', 'The remote must get no tag');
+});
+
+test('a dry run whose arguments are longer than ps prints sends nothing when the branch moves while the hook runs', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await repository(folder.path, peerActs);
+  await repo.write('a.txt', 'a\n');
+  await repo.commit('judged');
+  await writeFile(
+    join(repo.top, 'peer.sh'),
+    'git commit --quiet --no-verify --allow-empty -m peer\n',
+  );
+  // ps of Linux cuts the arguments at 128 KiB: here in the long name of the
+  // remote branch, so what is left is a push without --dry-run.
+  const quiet = Array.from({ length: 16_300 }, () => '--quiet');
+  const branch = Array.from({ length: 7 }, () => 'a'.repeat(200)).join('/');
+
+  // Act
+  const result = await repo.push(
+    ...quiet,
+    'origin',
+    `main:refs/heads/${branch}`,
+    '--dry-run',
+  );
+
+  // Assert
+  assert.notEqual(result.code, 0, 'The push must stop');
+  assert.match(
+    result.stderr,
+    /^✖ refs\/heads\/main moved while the hook ran: .*; push again$/m,
+  );
+  assert.equal(await remoteRefs(repo), '', 'The remote must get no commit');
+});
+
+test('a push to a URL sends the judged commit when the branch moves while the hook runs', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await repository(folder.path, peerActs);
+  await repo.write('a.txt', 'a\n');
+  const judged = await repo.commit('judged');
+  await writeFile(
+    join(repo.top, 'peer.sh'),
+    'git commit --quiet --no-verify --allow-empty -m peer\n',
+  );
+
+  // Act
+  const result = await repo.push('--quiet', repo.remote, 'main');
+
+  // Assert
+  assert.notEqual(result.code, 0, "Git's own send must not run");
+  assert.match(result.stderr, /^✔ sent /m);
+  assert.equal(await remoteRefs(repo), `${judged} refs/heads/main\n`);
+});
+
+test('git sends a push when nothing moves while the hook runs and the remote-tracking ref was behind the remote before', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await repository(folder.path, peerActs);
+  await repo.write('a.txt', 'a\n');
+  await repo.commit('base');
+  await repo.push('--quiet', 'origin', 'main');
+  await repo.write('a.txt', 'b\n');
+  const older = await repo.commit('older');
+  await repo.write('a.txt', 'c\n');
+  const judged = await repo.commit('judged');
+  const clone = join(repo.top, 'clone');
+  await repo.gitIn(repo.top, 'clone', '--quiet', repo.remote, clone);
+  await repo.gitIn(clone, 'fetch', '--quiet', repo.root, 'main');
+  await repo.gitIn(
+    clone,
+    'push',
+    '--quiet',
+    'origin',
+    `${older}:refs/heads/main`,
+  );
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  assert.equal(result.code, 0, result.stderr);
+  assert.doesNotMatch(result.stderr, /^✔ /m);
+  assert.equal(await remoteRefs(repo), `${judged} refs/heads/main\n`);
+});
+
+test('git sends a push when a step fetches a remote-tracking ref that was behind the remote before the push', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await repository(folder.path, peerActs);
+  await repo.write('a.txt', 'a\n');
+  await repo.commit('base');
+  await repo.push('--quiet', 'origin', 'main');
+  await repo.write('a.txt', 'b\n');
+  const older = await repo.commit('older');
+  await repo.write('a.txt', 'c\n');
+  const judged = await repo.commit('judged');
+  const clone = join(repo.top, 'clone');
+  await repo.gitIn(repo.top, 'clone', '--quiet', repo.remote, clone);
+  await repo.gitIn(clone, 'fetch', '--quiet', repo.root, 'main');
+  await repo.gitIn(
+    clone,
+    'push',
+    '--quiet',
+    'origin',
+    `${older}:refs/heads/main`,
+  );
+  await writeFile(join(repo.top, 'peer.sh'), 'git fetch --quiet origin\n');
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  assert.equal(result.code, 0, result.stderr);
+  assert.doesNotMatch(result.stderr, /^✔ /m);
+  assert.equal(await remoteRefs(repo), `${judged} refs/heads/main\n`);
+});
+
+test('a push of a commit whose name holds a space goes out when nothing moves', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await repository(folder.path, peerActs);
+  await repo.write('a.txt', 'a\n');
+  const oldest = await repo.commit('oldest');
+  await repo.write('a.txt', 'b\n');
+  await repo.commit('newest');
+
+  // Act
+  const result = await repo.push(
+    '--quiet',
+    'origin',
+    'HEAD@{10 years ago}:refs/heads/main',
+  );
+
+  // Assert
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(await remoteRefs(repo), `${oldest} refs/heads/main\n`);
 });
 
 test('no commit goes out unjudged over http when another session commits on the first pushed ref between two git commands that the hook runs after its last step', async () => {

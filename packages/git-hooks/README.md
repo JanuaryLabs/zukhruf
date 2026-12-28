@@ -463,7 +463,7 @@ export class OpenApi extends Step<Commit> {
 
 ### Test a step
 
-`@zukhruf/git-hooks/testing` runs steps as each hook runs them, with the folder and the environment that the test gives. It gives the outcome of each step that ran, in order, and stops after the first fail, as the hook does. When a guard of the hook stops the commit or the push after the steps, the last outcome is that fail. The index guard, the guard against [a ref that moves while the hook runs](#a-ref-that-moves-while-the-hook-runs), `generate` and the snapshots work as in the hook:
+`@zukhruf/git-hooks/testing` runs steps as each hook runs them, with the folder and the environment that the test gives. It gives the outcome of each step that ran, in order, and stops after the first fail, as the hook does. When a guard of the hook stops the commit or the push after the steps, the last outcome is that fail. `prePush` of this entry never sends a commit: no `git push` runs it, so a local ref that moved is a fail. The index guard, the guard against [a ref that moves while the hook runs](#a-ref-that-moves-while-the-hook-runs), `generate` and the snapshots work as in the hook:
 
 - `preCommit({ root, environment }, steps)` runs pre-commit steps against the index of the repo at `root`.
 - `prePush({ root, environment, remote, input }, steps)` runs pre-push steps. `remote` has the `name` and the `url`, and `input` holds the lines that git gives the hook on its standard input.
@@ -523,13 +523,42 @@ Git gives the hook the name and the URL of the remote, and one line for each ref
 
 ### A ref that moves while the hook runs
 
-Git gives the hook the commit of each pushed ref, and the steps judge that commit. But over some transports, such as `https`, git reads the ref again after the hook. Thus a commit that another session makes on the branch while the hook runs could go out, and no step judged it. When each step passed or skipped, the hook reads each pushed ref again, and stops the push when one moved, whatever the remote is:
+Git gives the hook the commit of each pushed ref, and the steps judge that commit. But over some transports, such as `https`, git reads the ref again after the hook. Thus a commit that another session makes on the branch while the hook runs could go out, and no step judged it. Another push of the checkout can also move the branch on the remote meanwhile, and git then refuses its own send (`cannot lock ref`).
+
+When each step passed or skipped, the hook reads each pushed ref again, and the remote-tracking ref of each remote branch. A push or a fetch of this checkout writes the remote-tracking ref, so the hook makes no network call for this. It reads this ref only when the remote has one URL for fetch and push. When one of them moved, the hook sends the commits that the steps judged, by their shas, and stops git's own send:
+
+```text
+✔ sent b7c04c5 to refs/heads/main; refs/heads/main moved while the hook ran, and newer commits go with the next push; git reports a failed push, because the hook stopped git's own send
+error: failed to push some refs to 'https://github.com/acme/app.git'
+```
+
+The judged commit is on the remote, although `git push` ends with exit code 1. The next push gives the newer commits to the steps. When another push brought the judged commit already, the line says `the remote already has b7c04c5 on refs/heads/main`. With `-u`, the push that the hook sent does not set the upstream; the next push does.
+
+In each of these cases, the hook sends nothing. When a pushed ref moved here, it stops the push:
+
+| Case                                                                                                                    | Why                                                                             |
+| ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| The branch no longer contains the judged commit, as after `git reset` or `git commit --amend`, or it is gone or renamed | The owner took the commit back                                                  |
+| A pushed tag moved                                                                                                      | It is another tag                                                               |
+| Another push deleted the remote branch, or moved it back                                                                | The send would undo that                                                        |
+| The push deletes a ref, or a ref has a name that is not UTF-8                                                           | A push by sha cannot name it                                                    |
+| The remote has more than one push URL                                                                                   | Git runs the hook for one URL at a time, and a push by name goes to all of them |
+| The `git push` has an option that the shas do not repeat, such as `--dry-run`, `--force`, `--atomic` or `--push-option` | The hook would do what you did not ask                                          |
+| The arguments of the `git push` are longer than 4096 characters                                                         | `ps` can cut a long line, and `--dry-run` could be in the part that is missing  |
+| No `git push` runs the hook, such as when you start the hook file by hand, or the hook runs on Windows                  | The hook cannot see the options                                                 |
+| Another pre-push hook refuses the push                                                                                  | See below                                                                       |
 
 ```text
 ✖ refs/heads/main moved while the hook ran: the steps judged what was there before; push again
 ```
 
-The next push gives the new commit to the steps.
+When only the remote branch moved, git makes its own send in these cases, and refuses it. Only when another pre-push hook refuses does the hook itself stop the push.
+
+Git does not give the options of the push to a hook, so the hook reads them from the process table with `ps`, and it sends only when it knows each one.
+
+The send only adds commits. It names what this checkout last saw on the remote (`--force-with-lease`), so git refuses it when another clone moved the branch meanwhile, and the push stops with git's reason.
+
+The git config can name more pre-push hooks (`hook.<name>.event`). Git runs each hook, also after one that refused, and does not tell the others. So before the hook sends, it runs all hooks again on the same lines with `git hook run`, and it stops the push when one refuses. In that run, `prePush` accepts these lines at once, because its steps judged them, and a command after it in the same hook file runs too. The hooks run a second time only when a ref moved. A hook that refuses the first time and accepts the next time does not hold the commit back. This is tested with git 2.54. When an older git refuses the command, the push stops as above.
 
 ## Merge the remote branch before a push
 
@@ -612,7 +641,7 @@ Else the step never stops a push for a reason outside the push. It skips and wri
   pull      skipped: git fetch of origin/main failed; the push goes on: fatal: couldn't find remote ref refs/heads/main
   ```
 
-- When another session commits on the branch while the step runs. The branch keeps that commit, and [the push stops after the last step](#a-ref-that-moves-while-the-hook-runs).
+- When another session commits on the branch while the step runs. The branch keeps that commit, and [the hook sends the commit that the steps judged](#a-ref-that-moves-while-the-hook-runs).
 - When HEAD is on no branch.
 - When the push names refs and none of them is HEAD's branch, or sends HEAD's branch only to a remote ref of another name, such as `git push origin main:release`. `git push origin HEAD`, `HEAD:main` and `@` send HEAD's branch.
 - When the push names a URL instead of a remote: there is no remote-tracking ref to fetch into.
@@ -771,7 +800,7 @@ Apart from a migration or a pre-commit hook that fails, the step never stops a p
               package.json: eslint 10.15.0: @zukhruf/eslint@0.8.487 asks for ^11.0.0
   ```
 
-- When another session commits on the branch while the step runs. The branch keeps that commit, and [the push stops after the last step](#a-ref-that-moves-while-the-hook-runs):
+- When another session commits on the branch while the step runs. The branch keeps that commit, and [the hook sends the commit that the steps judged](#a-ref-that-moves-while-the-hook-runs), without the move; the next push makes it:
 
   ```text
   bump      skipped: main moved while the step ran, so nothing is committed: fatal: …

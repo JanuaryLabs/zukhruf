@@ -23,13 +23,16 @@ export type RefUpdate =
 // The sha that git writes for an object that is not there.
 export const absent = /^0+$/;
 
+// Only the local ref can hold a space, such as `HEAD@{10 years ago}`: git
+// prints it as the user wrote it. So the other fields count from the end.
 export function readRefLines(input: string): RefLine[] {
   return input
     .split('\n')
     .filter((line) => line.trim() !== '')
     .map((line) => {
-      const [localRef = '', localSha = '', remoteRef = '', remoteSha = ''] =
-        line.trim().split(' ');
+      const fields = line.trim().split(' ');
+      const [localSha = '', remoteRef = '', remoteSha = ''] = fields.slice(-3);
+      const localRef = fields.slice(0, -3).join(' ');
       return { localRef, localSha, remoteRef, remoteSha };
     });
 }

@@ -1,6 +1,10 @@
+import { createHash } from 'node:crypto';
 import { buffer } from 'node:stream/consumers';
 import { parseArgs } from 'node:util';
 
+import { Command, StartError } from '@zukhruf/process';
+
+import { isRepeatablePush } from '../push-options.ts';
 import { withoutRepoVariables } from '../repo-variables.ts';
 
 // The process of a hook: what git gives it, and where its outcomes go. This
@@ -30,11 +34,57 @@ export class Host {
     return buffer(process.stdin);
   }
 
+  // Names a run of this hook file with these arguments, input and steps.
+  mark(input: Buffer, steps: readonly { readonly name: string }[]): string {
+    return createHash('sha256')
+      .update(
+        JSON.stringify([
+          process.argv.slice(1),
+          this.root,
+          steps.map(({ name }) => name),
+        ]),
+      )
+      .update(input)
+      .digest('hex');
+  }
+
+  // Whether a `git push` to `remote` runs this hook, with only options that
+  // allow to send it again by the shas that it gave the hook. Git gives a hook
+  // nothing of its command line, so it comes from the process table. Without a
+  // table to read, the answer is no.
+  async isRunByRepeatablePush(remote: {
+    readonly name: string;
+    readonly url: string;
+  }): Promise<boolean> {
+    if (process.platform === 'win32') return false;
+    try {
+      const table = await new Command(
+        'ps',
+        ['-A', '-ww', '-o', 'pid=,ppid=,args='],
+        { env: this.hookEnvironment, clock: globalThis },
+      ).run();
+      return (
+        table.exitCode === 0 &&
+        isRepeatablePush(table.stdout, process.ppid, remote)
+      );
+    } catch (error) {
+      if (error instanceof StartError) return false;
+      throw error;
+    }
+  }
+
   // Prints a message of a step under its name, with its next lines indented.
   print(name: string, message: string): void {
     const [first = '', ...rest] = message.split('\n');
     console.error(`${name.padEnd(9)} ${first}`);
     for (const line of rest) console.error(`${' '.repeat(10)}${line}`);
+  }
+
+  // Ends a push whose commits the hook sent itself. Git's own send must not
+  // run, so git reads an exit code that stops it.
+  sent(message: string): void {
+    console.error(`✔ ${message}`);
+    process.exitCode = 1;
   }
 
   // Stops the commit or the push: git reads the exit code of the hook.

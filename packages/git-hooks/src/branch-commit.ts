@@ -17,6 +17,7 @@ import {
 } from './old-copy.ts';
 import { PrivateSnapshot } from './snapshot/snapshot.ts';
 import type { PrivateSnapshotClone, Snapshots } from './snapshot/snapshots.ts';
+import { trackingRef } from './tracking-ref.ts';
 
 // The branch that HEAD is on, and the commit that it names.
 export interface Branch {
@@ -317,8 +318,7 @@ export async function mergeUpstream({
   const git = gitIn(root, environment);
   const answer = (...args: string[]) => yesOrNo(root, environment, args);
   const name = branch.ref.replace(/^refs\/heads\//, '');
-  // `Push.distanceFromUpstream` names the same ref (docs/copied-code.md).
-  const tracking = `refs/remotes/${remote}/${name}`;
+  const tracking = trackingRef(remote, branch.ref);
   // Exit code 1: no such ref yet, as before the first fetch.
   const previous = await answer('rev-parse', '--verify', '--quiet', tracking);
   try {
