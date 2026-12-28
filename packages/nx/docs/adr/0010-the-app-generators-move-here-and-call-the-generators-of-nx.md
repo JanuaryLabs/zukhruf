@@ -12,6 +12,8 @@ Superseded in part on 2026-11-25 (#5649) for the sdk-it `allowDefaultProject` of
 
 Superseded in part on 2026-11-22 (#5219) for `^sdk` in decision 6. `init` writes it for every reader, and `node-app` gives the rule to the `@nx/esbuild:esbuild` default ([ADR 0019](./0019-a-task-that-reads-generated-code-runs-its-generator-first-and-hashes-its-output.md)).
 
+Amended on 2026-12-28 (#11705) for decision 1: portless names an app by the stack, and nothing by `<app>.<scope>`. A backend alone has a `portless` target. `react-app` writes none: `pair` gives the web app a service of `compose.yml` and the target that starts it, and takes the one of the backend away ([ADR 0044](./0044-the-dev-server-of-a-paired-web-app-is-a-compose-service-that-portless-names-by-the-stack.md)).
+
 Status: Accepted 2026-11-18 by the owner (backlog #3338), with decision 1 changed: the generated web app keeps the theme script and the `dark` variant of the monorepo standard §10.
 
 Status, 2026-12-24 (#9834): the decision holds, and `serve` of a backend runs on Node, not tsx: node-app writes `#!/usr/bin/env node` and `// @nx-target-name: serve` in `src/server.ts` and registers `@nx/js/node`, which infers `serve` from that header as `@nx/js/tsx` did; node flags go in the header (`#!/usr/bin/env -S node --import ./src/instrumentation.ts`). The migration of 0.8.730 moves existing apps. Ezz: "no tsx. we use latest of node."

@@ -12,9 +12,11 @@ import {
 
 import { appDirectory, projectNameOf } from '../app-directory.ts';
 import { composeEntries, composePath, moveComposeService } from '../compose.ts';
+import { envEntry } from '../env-file.ts';
 import { declaredHostPort, hostPort as hostPortFor } from '../host-port.ts';
 import initGenerator from '../init/generator.ts';
 import { nxPlugin } from '../nx-plugin.ts';
+import { apiProxyPort } from '../react-app/files.ts';
 import {
   fseventsScript,
   rootDependencyNames,
@@ -49,8 +51,8 @@ import { eslintConfig } from './project/eslint-config.ts';
 import { mergeNodeNxJson } from './project/nx-json.ts';
 import {
   type ProjectPackageJson,
+  completePortless,
   completeProjectPackageJson,
-  portlessPort,
   writeBuildTarget,
   writeProjectPackageJson,
 } from './project/package-json.ts';
@@ -67,10 +69,24 @@ import { writeSource } from './source/source.ts';
 export interface NodeAppOptions {
   /** The project root, for example `apps/backend`. */
   directory: string;
-  /** The port of this machine that reaches a new app: in the root env files and the portless target. When unset, a free one from 20000 to 29999. An app that is there keeps its port. The container listens on 3000. */
+  /** The port of this machine that reaches a new app: in the root env files. When unset, a free one from 20000 to 29999. An app that is there keeps its port. The container listens on 3000. */
   port?: number;
   /** What the image runs: with `esbuild` a bundle, with `none` the TypeScript source. A new app gets `esbuild` when it is unset, and an app that is there keeps what it has. Another value than the app has replaces its `build` target and its Dockerfile. */
   bundler?: Bundler;
+}
+
+/** The port of this machine that the URL of auth or the web app of a backend names, when the root env files are gone. */
+function namedPort(tree: Tree, projectRoot: string): number | undefined {
+  if (!isNodeApp(tree, projectRoot)) return undefined;
+  const example = tree.read(`${projectRoot}/.env.example`, 'utf-8') ?? '';
+  const url = URL.parse(envEntry(example, 'BETTER_AUTH_URL') ?? '');
+  if (url?.hostname === 'localhost' && url.port !== '') return Number(url.port);
+  const web = pairedWeb(tree, projectRoot, projectNameOf(tree, projectRoot));
+  return web === undefined
+    ? undefined
+    : apiProxyPort(
+        tree.read(`${web.projectRoot}/vite.config.ts`, 'utf-8') ?? '',
+      );
 }
 
 /** The files of the app before @nx/node writes its own over them. A folder that is no node-app has none. */
@@ -115,7 +131,7 @@ export default async function nodeAppGenerator(
   const { projectRoot, name, rootOffset } = appDirectory(options.directory);
   const portVariable = hostPortVariable(name);
   const written =
-    declaredHostPort(tree, portVariable) ?? portlessPort(tree, projectRoot);
+    declaredHostPort(tree, portVariable) ?? namedPort(tree, projectRoot);
   const hostPort = await hostPortFor(tree, {
     variable: portVariable,
     written,
@@ -134,11 +150,11 @@ export default async function nodeAppGenerator(
     containerPort;
   if (own.size > 0 && written === undefined) {
     logger.warn(
-      `${projectRoot} gets the new port ${hostPort}, because neither ${portVariable} in the root .env.example and .env nor its portless target has one. Write it into each URL of the app on localhost, such as BETTER_AUTH_URL in its .env.example and .env and the proxy in the vite.config.ts of its web app.`,
+      `${projectRoot} gets the new port ${hostPort}, because ${portVariable} in the root .env.example and .env has none. Write it into each URL of the app on localhost, such as BETTER_AUTH_URL in its .env.example and .env and the proxy in the vite.config.ts of its web app.`,
     );
   } else if (options.port !== undefined && options.port !== hostPort) {
     logger.warn(
-      `${projectRoot} keeps its port ${hostPort}, because a second run changes no value that is there. For ${options.port}, change ${portVariable} in the root .env.example and .env, the port in the portless target of ${projectRoot}/package.json, and each URL with http://localhost:${hostPort} or http://127.0.0.1:${hostPort}, such as BETTER_AUTH_URL in its .env.example and .env and the proxy in the vite.config.ts of its web app.`,
+      `${projectRoot} keeps its port ${hostPort}, because a second run changes no value that is there. For ${options.port}, change ${portVariable} in the root .env.example and .env, and each URL with http://localhost:${hostPort} or http://127.0.0.1:${hostPort}, such as BETTER_AUTH_URL in its .env.example and .env and the proxy in the vite.config.ts of its web app.`,
     );
   }
   const bundler =
@@ -184,7 +200,6 @@ export default async function nodeAppGenerator(
     rootOffset,
     scope,
     port,
-    hostPort,
   };
 
   writeTsconfigs(tree, app);
@@ -209,13 +224,16 @@ export default async function nodeAppGenerator(
       `${projectRoot} now has the build target and the Dockerfile of --bundler=${bundler}, and the rest of the app is as it was. Its package.json still declares what the other choice needs for the workspace packages it imports: nx run ${projectName}:lint names what is missing. Then run npm install.`,
     );
   }
+  const spa = pairedWeb(tree, projectRoot, projectName);
   completeProjectPackageJson(tree, projectRoot, newPackageJson);
+  // The one of its web app names the backend too.
+  if (spa === undefined) completePortless(tree, app);
   completeEnvExample(tree, app);
   writeDockerfile(tree, serverBuild, {
     projectRoot,
     projectName,
     port,
-    spa: pairedWeb(tree, projectRoot, projectName),
+    spa,
   });
   const service = appService(app, serverBuild);
   const nameTaken = addAppService(tree, app, service);

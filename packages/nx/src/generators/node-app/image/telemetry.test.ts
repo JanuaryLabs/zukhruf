@@ -25,6 +25,7 @@ const telemetry = [
 interface Service {
   profiles?: string[];
   mem_limit?: string;
+  labels?: Record<string, string>;
   environment: Record<string, string>;
   volumes?: { type: string; source: string; target: string }[];
   ports?: { host_ip: string; published: string; target: number }[];
@@ -98,7 +99,8 @@ test('a laptop starts the telemetry, and the backend sends to its collector', as
   assert.partialDeepStrictEqual(mcp?.ports, [
     { host_ip: '127.0.0.1', published: '29000', target: 8000 },
   ]);
-  assert.equal(mcp?.environment['CLICKHOUSE_MCP_MAX_RESULT_BYTES'], '65536');
+  assert.deepEqual(mcp?.labels, { 'portless.enable': 'false' });
+  assert.equal(mcp.environment['CLICKHOUSE_MCP_MAX_RESULT_BYTES'], '65536');
   // The server reads only, unless this variable is there.
   assert.equal(mcp.environment['CLICKHOUSE_ALLOW_WRITE_ACCESS'], undefined);
 });

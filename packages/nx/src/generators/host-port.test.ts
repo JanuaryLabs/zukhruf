@@ -6,7 +6,6 @@ import { type Tree, parseJson } from '@nx/devkit';
 
 import { test } from '@zukhruf/parameterized-test';
 
-import { readManifest } from '../testing/generated-json.ts';
 import {
   fileContents,
   generatedFile,
@@ -52,14 +51,12 @@ const rootEnv = ['.env.example', '.env'];
 
 /** Each number that names the app, the MCP server and the database on this machine. */
 function addresses(tree: Tree, hasDatabase: boolean): number[][] {
-  const { portless } = readManifest(tree, `${backend}/package.json`).nx.targets;
   const { mcpServers } = parseJson<{
     mcpServers: { telemetry: { url: string } };
   }>(generatedFile(tree, '.mcp.json'));
   const envFiles = (root: string) => rootEnv.map((path) => `${root}/${path}`);
   const app = [
     ...portsIn(tree, rootEnv, /^BACKEND_PORT=(\d+)$/m),
-    Number(/ --app-port (\d+) /.exec(portless.command)?.[1]),
     ...portsIn(
       tree,
       ['apps/web/vite.config.ts'],
@@ -160,10 +157,6 @@ test('a port that the root .env.example has wins', async () => {
 
   await nodeAppGenerator(tree, { directory: backend, port: 4300 });
 
-  assert.match(
-    generatedFile(tree, `${backend}/package.json`),
-    / --app-port 4100 /,
-  );
   assert.match(generatedFile(tree, '.mcp.json'), /127\.0\.0\.1:4200\/mcp/);
   assert.match(generatedFile(tree, '.env.example'), /^BACKEND_PORT=4100$/m);
 });

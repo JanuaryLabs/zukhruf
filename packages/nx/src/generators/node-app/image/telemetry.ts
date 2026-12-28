@@ -7,6 +7,7 @@ import {
   addToComposeServices,
   asRecord,
   composePath,
+  readComposeServices,
 } from '../../compose.ts';
 import { hostPort } from '../../host-port.ts';
 import type { App } from '../node-app.ts';
@@ -76,6 +77,9 @@ const healthcheck = (
   start_period: '60s',
   start_interval,
 });
+
+/** portless compose moves the port of each service that it routes, and .mcp.json names the one of the MCP server. */
+const notRouted = { 'portless.enable': 'false' };
 
 const afterDatabase = {
   depends_on: { [database]: { condition: 'service_healthy' } },
@@ -160,6 +164,7 @@ const services: ComposeService[] = [
         CLICKHOUSE_MCP_MAX_RESULT_BYTES: '65536',
       },
       ports: [`127.0.0.1:\${${mcpPortVariable}:-0}:8000`],
+      labels: notRouted,
       ...afterDatabase,
       healthcheck: healthcheck(
         [
@@ -189,6 +194,23 @@ export async function publishTelemetry(tree: Tree): Promise<string[]> {
   });
   addSwitches(tree, profile, `${mcpPortVariable}=${port}\n`);
   return addMcpEntry(tree, port);
+}
+
+/** Keeps portless compose off the MCP server that is there. Returns what to do by hand. */
+export function keepMcpPort(tree: Tree): string | undefined {
+  const service = asRecord(readComposeServices(tree)[mcp]);
+  if (
+    service === undefined ||
+    addToComposeServices(tree, { [mcp]: { labels: notRouted } })
+  )
+    return undefined;
+  const { labels } = service;
+  if (
+    Array.isArray(labels) &&
+    labels.some((label) => String(label).startsWith('portless.enable='))
+  )
+    return undefined;
+  return `${mcp} in ${composePath} has an anchor or labels that are no map, so it stays, and portless compose moves the port that ${mcpPath} names. By hand: give it the label portless.enable=false`;
 }
 
 const mcpPath = '.mcp.json';

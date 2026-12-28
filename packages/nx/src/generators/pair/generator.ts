@@ -1,6 +1,7 @@
 import {
   type Tree,
   formatFiles,
+  logger,
   names,
   readJson,
   updateJson,
@@ -12,6 +13,7 @@ import {
   appDirectory,
   projectNameOf,
 } from '../app-directory.ts';
+import { authClientPath, trustPortless } from '../auth/web-origin.ts';
 import { insertAt } from '../insert-at.ts';
 import { writeDockerfile } from '../node-app/image/image.ts';
 import { hostPortOf, nodeAppDirectory, portOf } from '../node-app/node-app.ts';
@@ -28,6 +30,11 @@ import {
   uiRouteImport,
   uiRouteTs,
 } from './files.ts';
+import {
+  addWebService,
+  removeBackendTarget,
+  serveInStack,
+} from './web-service.ts';
 
 export interface PairOptions {
   /** The project root of a node-app, for example `apps/backend`. */
@@ -83,9 +90,10 @@ function proxyToApi(tree: Tree, path: string, api: AppDirectory): void {
 
 /**
  * Pairs a react-app with a node-app: the web gets the generated client, and
- * the api serves the web build and puts it in its image. The app generators
- * never name each other, so pairing is one explicit step that is safe to run
- * again. The web depends on the api only through the client library: an
+ * the api serves the web build and puts it in its image. The dev server of the
+ * web becomes a service of compose.yml, which its portless target starts (ADR
+ * 0044). The app generators never name each other, so pairing is one explicit
+ * step that is safe to run again. The web depends on the api only through the client library: an
  * app-to-app edge would make dependency-checks ask the web for the runtime
  * dependencies of the api, and fail @nx/enforce-module-boundaries.
  */
@@ -95,12 +103,14 @@ export default async function pairGenerator(
 ): Promise<void> {
   const api = nodeAppDirectory(tree, options.api);
   const { projectRoot: apiRoot, name: apiDirectory } = api;
-  const webRoot = appDirectory(options.web).projectRoot;
+  const web = appDirectory(options.web);
+  const { projectRoot: webRoot } = web;
   if (!tree.exists(`${webRoot}/vite.config.ts`)) {
     throw new Error(
       `${webRoot} has no vite.config.ts, so it is not a react-app. Run @zukhruf/nx:react-app ${webRoot} first.`,
     );
   }
+  const port = portOf(tree, apiRoot);
   const serverBuild = serverBuildOf(tree, apiRoot);
   const apiName = projectNameOf(tree, apiRoot);
   const webName = projectNameOf(tree, webRoot);
@@ -135,9 +145,24 @@ export default async function pairGenerator(
   writeDockerfile(tree, serverBuild, {
     projectRoot: apiRoot,
     projectName: apiName,
-    port: portOf(tree, apiRoot),
+    port,
     spa: { projectName: webName, projectRoot: webRoot },
   });
+  const nameTaken = addWebService(tree, {
+    web: { ...web, projectName: webName },
+    api: { ...api, port },
+  });
+  removeBackendTarget(tree, api);
+  if (nameTaken === undefined) {
+    serveInStack(tree, web);
+    // An auth before pair had no portless target to read.
+    const step = tree.exists(`${webRoot}/${authClientPath}`)
+      ? trustPortless(tree, webRoot, api)
+      : undefined;
+    if (step !== undefined) logger.warn(step);
+  } else {
+    logger.warn(nameTaken);
+  }
 
   await formatFiles(tree);
 }

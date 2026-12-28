@@ -765,15 +765,17 @@ function wireBackend(
       // ^up reaches the db package through the import graph
       // (zukhruf/no-depends-on-project refuses a named project).
       const targets = packageJson.nx?.targets ?? {};
-      const serve = targets['serve'] ?? {};
+      const { serve = {}, portless } = targets;
+      const afterUp = (target: { dependsOn?: unknown[] }) => ({
+        ...target,
+        dependsOn: unique([...(target.dependsOn ?? []), '^up']),
+      });
       packageJson.nx = {
         ...packageJson.nx,
         targets: {
           ...targets,
-          serve: {
-            ...serve,
-            dependsOn: unique([...(serve.dependsOn ?? []), '^up']),
-          },
+          serve: afterUp(serve),
+          ...(portless === undefined ? {} : { portless: afterUp(portless) }),
         },
       };
       return packageJson;

@@ -3,6 +3,7 @@ import {
   type Tree,
   formatFiles,
   installPackagesTask,
+  logger,
   readJson,
   runTasksInSerial,
   updateJson,
@@ -11,6 +12,7 @@ import {
 
 import { appDirectory } from '../app-directory.ts';
 import initGenerator from '../init/generator.ts';
+import { mountPackage } from '../pair/web-service.ts';
 import {
   rootDependencyNames,
   settleRootDependencies,
@@ -186,6 +188,8 @@ export default async function libraryGenerator(
     tsconfig.references = references;
     return tsconfig;
   });
+
+  for (const step of mountPackage(tree, projectRoot)) logger.warn(step);
 
   await formatFiles(tree);
   return runTasksInSerial(initTask, () => installPackagesTask(tree, true));

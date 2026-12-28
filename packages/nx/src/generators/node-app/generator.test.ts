@@ -266,10 +266,7 @@ test('node-app run again keeps the values of package.json and adds the target th
 
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
 
-  mine.nx.targets.portless = {
-    ...portless,
-    command: portless.command.replace('@acme/backend:serve', '@acme/api:serve'),
-  };
+  mine.nx.targets.portless = portless;
   assert.deepEqual(readManifest(tree, path), mine);
   assert.match(
     generatedFile(tree, 'apps/backend/Dockerfile'),
@@ -384,7 +381,7 @@ test('node-app run again with another --port keeps the port of the app, and says
   assert.deepEqual(fileContents(tree), before);
   assert.deepEqual(warn, [
     [
-      'apps/backend keeps its port 4100, because a second run changes no value that is there. For 8080, change BACKEND_PORT in the root .env.example and .env, the port in the portless target of apps/backend/package.json, and each URL with http://localhost:4100 or http://127.0.0.1:4100, such as BETTER_AUTH_URL in its .env.example and .env and the proxy in the vite.config.ts of its web app.',
+      'apps/backend keeps its port 4100, because a second run changes no value that is there. For 8080, change BACKEND_PORT in the root .env.example and .env, and each URL with http://localhost:4100 or http://127.0.0.1:4100, such as BETTER_AUTH_URL in its .env.example and .env and the proxy in the vite.config.ts of its web app.',
     ],
   ]);
 });
@@ -397,14 +394,6 @@ test('node-app run again for an app that lost its port draws one, and says which
       path,
       generatedFile(tree, path).replace('BACKEND_PORT=4100\n', ''),
     );
-  updateJson(
-    tree,
-    'apps/backend/package.json',
-    (manifest: GeneratedManifest) => {
-      Reflect.deleteProperty(manifest.nx.targets, 'portless');
-      return manifest;
-    },
-  );
 
   const { warn } = await captureLogs(() =>
     nodeAppGenerator(tree, { directory: 'apps/backend' }),
@@ -414,7 +403,7 @@ test('node-app run again for an app that lost its port draws one, and says which
     /^BACKEND_PORT=(\d+)$/m.exec(generatedFile(tree, '.env.example')) ?? [];
   assert.deepEqual(warn, [
     [
-      `apps/backend gets the new port ${port}, because neither BACKEND_PORT in the root .env.example and .env nor its portless target has one. Write it into each URL of the app on localhost, such as BETTER_AUTH_URL in its .env.example and .env and the proxy in the vite.config.ts of its web app.`,
+      `apps/backend gets the new port ${port}, because BACKEND_PORT in the root .env.example and .env has none. Write it into each URL of the app on localhost, such as BETTER_AUTH_URL in its .env.example and .env and the proxy in the vite.config.ts of its web app.`,
     ],
   ]);
 });

@@ -4,10 +4,14 @@ import { test } from 'node:test';
 import { readManifest } from '../../testing/generated-json.ts';
 import {
   changes,
+  generatedFile,
   generatorTree,
   rootPackageNames,
 } from '../../testing/generator-tree.ts';
 import { lintManifests } from '../../testing/lint-manifests.ts';
+import nodeAppGenerator from '../node-app/generator.ts';
+import pairGenerator from '../pair/generator.ts';
+import reactAppGenerator from '../react-app/generator.ts';
 import { appPackageVersions } from '../versions.ts';
 import uiPackageGenerator from './generator.ts';
 
@@ -122,4 +126,28 @@ test('what ui-package writes lints clean under @zukhruf/eslint', async () => {
   await uiPackageGenerator(tree, options);
 
   assert.deepEqual(await lintManifests(tree), []);
+});
+
+test('the service of a paired web app gets the src of the new package, and keeps what a person wrote', async () => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  await reactAppGenerator(tree, { directory: 'apps/web' });
+  await pairGenerator(tree, { api: 'apps/backend', web: 'apps/web' });
+  const web = '      - ./apps/web:/workspace/apps/web # mine\n';
+  const before = generatedFile(tree, 'compose.yml').replace(
+    '      - ./apps/web:/workspace/apps/web\n',
+    web,
+  );
+  tree.write('compose.yml', before);
+
+  await uiPackageGenerator(tree, options);
+  await uiPackageGenerator(tree, options);
+
+  assert.equal(
+    generatedFile(tree, 'compose.yml'),
+    before.replace(
+      web,
+      `${web}      - ./packages/ui/src:/workspace/packages/ui/src\n`,
+    ),
+  );
 });

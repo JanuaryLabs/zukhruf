@@ -191,6 +191,30 @@ export function addToComposeServices(
   return true;
 }
 
+/** Adds a line to the volumes of a service. Returns false, and writes nothing, when the service has no list of its own. */
+export function addServiceVolume(
+  tree: Tree,
+  name: string,
+  volume: string,
+): boolean {
+  const text = tree.read(composePath, 'utf-8') ?? '';
+  const document = parseDocument(text, asWritten);
+  if (whyNotEditable(document, text) !== undefined) return false;
+  const service = document.getIn(['services', name], true);
+  const volumes = document.getIn(['services', name, 'volumes'], true);
+  if (
+    !isMap(service) ||
+    !isSeq(volumes) ||
+    // Its aliases would get the line too.
+    service.anchor !== undefined ||
+    volumes.anchor !== undefined
+  )
+    return false;
+  volumes.add(document.createNode(volume));
+  writeDocument(tree, document);
+  return true;
+}
+
 /** Adds the networks that the root of the file does not have. Returns false, and writes nothing, when the file has no place for them. */
 export function addComposeNetworks(
   tree: Tree,

@@ -23,6 +23,7 @@ import {
 import { lintBlackBoxTests } from '../../testing/lint-black-box-tests.ts';
 import { lintManifests } from '../../testing/lint-manifests.ts';
 import { lintNodeEnv } from '../../testing/lint-node-env.ts';
+import { captureLogs } from '../../testing/logger.ts';
 import { tofuOnPath } from '../../testing/tofu.ts';
 import { stackModuleSource } from '../dokploy/files.ts';
 import dokployGenerator from '../dokploy/generator.ts';
@@ -487,13 +488,105 @@ test('the backend trusts the origins of the Vite dev server and portless, and ke
 
   assert.match(
     tree.read('apps/backend/.env.example', 'utf-8') ?? '',
-    /^ALLOWED_ORIGINS=http:\/\/localhost:5173,https:\/\/web\.acme\.localhost$/m,
+    /^ALLOWED_ORIGINS=http:\/\/localhost:5173,https:\/\/web\.\$\{COMPOSE_PROJECT_NAME\}\.localhost$/m,
   );
   assert.match(
     tree.read('apps/backend/.env', 'utf-8') ?? '',
-    /^ALLOWED_ORIGINS=https:\/\/admin\.example\.com,http:\/\/localhost:5173,https:\/\/web\.acme\.localhost$/m,
+    /^ALLOWED_ORIGINS=https:\/\/admin\.example\.com,http:\/\/localhost:5173,https:\/\/web\.\$\{COMPOSE_PROJECT_NAME\}\.localhost$/m,
   );
 });
+
+/** A workspace with a backend, its web app and a db package, ready for auth. */
+async function pairedWorkspace(): Promise<Tree> {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  await reactAppGenerator(tree, { directory: 'apps/web' });
+  await pairGenerator(tree, { api: 'apps/backend', web: 'apps/web' });
+  await prismaGenerator(tree, {
+    directory: 'packages/db',
+    backend: 'apps/backend',
+  });
+  return tree;
+}
+
+void test.each(
+  [
+    ["'https://a.example.com' # mine", '"https://a.example.com,', '" # mine'],
+    ['"https://a.example.com"', '"https://a.example.com,', '"'],
+  ] as const,
+  ([value, start, end]) =>
+    test(`the origins go into ALLOWED_ORIGINS=${value} where Compose fills in the variable`, async () => {
+      const tree = await pairedWorkspace();
+      const path = 'apps/backend/.env';
+      tree.write(
+        path,
+        generatedFile(tree, path).replace(
+          /^ALLOWED_ORIGINS=.*$/m,
+          () => `ALLOWED_ORIGINS=${value}`,
+        ),
+      );
+
+      await authGenerator(tree, { ...options, web: 'apps/web' });
+
+      assert.equal(
+        /^ALLOWED_ORIGINS=.*$/m.exec(generatedFile(tree, path))?.[0],
+        `ALLOWED_ORIGINS=${start}http://localhost:5173,https://web.\${COMPOSE_PROJECT_NAME}.localhost${end}`,
+      );
+    }),
+);
+
+test('a backend whose serve runs on the host gets no variable, and the person gets the origin to add', async () => {
+  const tree = await pairedWorkspace();
+  tree.write(
+    'compose.yml',
+    `name: shop\n${generatedFile(tree, 'compose.yml')}`,
+  );
+  updateJson(
+    tree,
+    'apps/backend/package.json',
+    (manifest: GeneratedManifest) => {
+      manifest.nx.targets.serve.command = 'node src/server.ts';
+      return manifest;
+    },
+  );
+
+  const { warn } = await captureLogs(() =>
+    authGenerator(tree, { ...options, web: 'apps/web' }),
+  );
+
+  assert.deepEqual(warn, [
+    [
+      'serve of apps/backend runs on this machine, where nothing fills in ${COMPOSE_PROJECT_NAME}, so ALLOWED_ORIGINS gets no origin of portless. Add https://web.shop.localhost to it in apps/backend/.env.',
+    ],
+  ]);
+  for (const path of ['apps/backend/.env', 'apps/backend/.env.example'])
+    assert.match(
+      generatedFile(tree, path),
+      /^ALLOWED_ORIGINS=http:\/\/localhost:5173$/m,
+    );
+});
+
+void test.each(
+  [
+    ['my_shop', 'my_shop', 'my-shop'],
+    ['Shop-', 'shop-', 'shop'],
+  ] as const,
+  ([folder, project, host]) =>
+    test(`in the folder ${folder}, which gives no host name, the person gets the name to write`, async () => {
+      const tree = await pairedWorkspace();
+      Object.assign(tree, { root: `/virtual/${folder}` });
+
+      const { warn } = await captureLogs(() =>
+        authGenerator(tree, { ...options, web: 'apps/web' }),
+      );
+
+      assert.deepEqual(warn, [
+        [
+          `The stack has the name ${project}, which is no host name: portless serves apps/web at https://web.${host}.localhost, and sign-in answers 403 there. Write "name: ${host}" in compose.yml.`,
+        ],
+      ]);
+    }),
+);
 
 test('a second run with a web adds nothing twice', async () => {
   const tree = generatorTree();
@@ -951,4 +1044,89 @@ test('the code that auth writes reads no NODE_ENV', async () => {
   await authGenerator(tree, { ...options, web: 'apps/web' });
 
   assert.deepEqual(await lintNodeEnv(tree), []);
+});
+
+const webOrigins =
+  /^ALLOWED_ORIGINS=http:\/\/localhost:5173,https:\/\/web\.\$\{COMPOSE_PROJECT_NAME\}\.localhost$/m;
+
+test('auth before pair names pair, and pair then adds the origin that auth could not write', async () => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  await reactAppGenerator(tree, { directory: 'apps/web' });
+  await prismaGenerator(tree, {
+    directory: 'packages/db',
+    backend: 'apps/backend',
+  });
+
+  const { warn } = await captureLogs(() =>
+    authGenerator(tree, { ...options, web: 'apps/web' }),
+  );
+  await pairGenerator(tree, { api: 'apps/backend', web: 'apps/web' });
+
+  assert.deepEqual(warn, [
+    [
+      'apps/web has no portless target, so ALLOWED_ORIGINS of apps/backend gets no origin of portless. Run npx nx g @zukhruf/nx:pair --api apps/backend --web apps/web, which writes the target and adds the origin.',
+    ],
+  ]);
+  for (const file of ['.env', '.env.example'])
+    assert.match(generatedFile(tree, `apps/backend/${file}`), webOrigins);
+});
+
+test('pair run again keeps an origin of portless that a person gave the port of the proxy', async () => {
+  const tree = await pairedWorkspace();
+  await authGenerator(tree, { ...options, web: 'apps/web' });
+  const path = 'apps/backend/.env';
+  const env = generatedFile(tree, path).replace(
+    '}.localhost\n',
+    '}.localhost:8443\n',
+  );
+  tree.write(path, env);
+
+  await pairGenerator(tree, { api: 'apps/backend', web: 'apps/web' });
+
+  assert.ok(env.includes(':8443'));
+  assert.equal(generatedFile(tree, path), env);
+});
+
+/** Gives the web app a portless target with another command. */
+function webCommand(tree: Tree, command: string): void {
+  updateJson(tree, 'apps/web/package.json', (manifest: GeneratedManifest) => {
+    manifest.nx.targets.portless.command = command;
+    return manifest;
+  });
+}
+
+test('the origin names the service that mounts the web app, whatever the command ends with', async () => {
+  const tree = await pairedWorkspace();
+  tree.write(
+    'compose.yml',
+    generatedFile(tree, 'compose.yml').replace('\n  web:\n', '\n  site:\n'),
+  );
+  webCommand(tree, 'portless compose up --build site --watch');
+
+  await authGenerator(tree, { ...options, web: 'apps/web' });
+
+  assert.match(
+    generatedFile(tree, 'apps/backend/.env'),
+    /^ALLOWED_ORIGINS=http:\/\/localhost:5173,https:\/\/site\.\$\{COMPOSE_PROJECT_NAME\}\.localhost$/m,
+  );
+});
+
+test('a portless target of a person that starts no service gets one step, and no origin', async () => {
+  const tree = await pairedWorkspace();
+  webCommand(tree, 'portless run npm start');
+
+  const { warn } = await captureLogs(() =>
+    authGenerator(tree, { ...options, web: 'apps/web' }),
+  );
+
+  assert.deepEqual(warn, [
+    [
+      'The portless target of apps/web starts no service of compose.yml that mounts apps/web, so ALLOWED_ORIGINS of apps/backend gets no origin of portless. Add the address that the target serves to it by hand.',
+    ],
+  ]);
+  assert.match(
+    generatedFile(tree, 'apps/backend/.env'),
+    /^ALLOWED_ORIGINS=http:\/\/localhost:5173$/m,
+  );
 });

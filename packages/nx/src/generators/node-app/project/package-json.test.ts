@@ -9,7 +9,7 @@ import prismaGenerator from '../../prisma/generator.ts';
 import { appPackageVersions, zukhrufVersion } from '../../versions.ts';
 import nodeAppGenerator from '../generator.ts';
 
-test('the manifest and the portless domain come from the app and the workspace scope', async () => {
+test('the manifest comes from the app and the workspace scope, and portless names the app by the stack', async () => {
   const tree = generatorTree('@meddit/source');
 
   await nodeAppGenerator(tree, { directory: 'apps/backend', port: 8080 });
@@ -42,10 +42,9 @@ test('the manifest and the portless domain come from the app and the workspace s
     '@zukhruf/docker-reaper': zukhrufVersion,
     '@zukhruf/fs': zukhrufVersion,
   });
-  assert.equal(
-    packageJson.nx.targets.portless.command,
-    'portless --name backend.meddit --app-port 8080 -- nx run @meddit/backend:serve --output-style=stream-without-prefixes',
-  );
+  assert.deepEqual(packageJson.nx.targets.portless, {
+    command: 'portless compose up --build --watch backend',
+  });
   assert.match(
     tree.read('apps/backend/.env.example', 'utf-8') ?? '',
     /^PORT=3000$/m,
@@ -60,7 +59,7 @@ test('the manifest and the portless domain come from the app and the workspace s
   );
 });
 
-test('node-app run again on a backend that prisma wired keeps the ^up of its serve', async () => {
+test('node-app run again on a backend that prisma wired keeps the ^up of its serve and its portless target', async () => {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
   await prismaGenerator(tree, {
@@ -70,28 +69,34 @@ test('node-app run again on a backend that prisma wired keeps the ^up of its ser
 
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
 
-  assert.deepEqual(
-    readManifest(tree, 'apps/backend/package.json').nx.targets.serve,
-    {
-      command: 'docker compose up --build --watch backend',
-      dependsOn: ['^up'],
-    },
-  );
+  const { serve, portless } = readManifest(tree, 'apps/backend/package.json').nx
+    .targets;
+  assert.deepEqual(serve, {
+    command: 'docker compose up --build --watch backend',
+    dependsOn: ['^up'],
+  });
+  assert.deepEqual(portless, {
+    command: 'portless compose up --build --watch backend',
+    dependsOn: ['^up'],
+  });
 });
 
-test('node-app run again keeps the serve that a person changed', async () => {
+test('node-app run again keeps a serve that a person moved to this machine, and gives it no portless target', async () => {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
   const path = 'apps/backend/package.json';
   const serve = { command: 'node src/server.ts' };
   updateJson(tree, path, (manifest: { nx: { targets: object } }) => {
     Object.assign(manifest.nx.targets, { serve });
+    Reflect.deleteProperty(manifest.nx.targets, 'portless');
     return manifest;
   });
 
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
 
-  assert.deepEqual(readManifest(tree, path).nx.targets.serve, serve);
+  const { targets } = readManifest(tree, path).nx;
+  assert.deepEqual(targets.serve, serve);
+  assert.equal(targets.portless, undefined);
 });
 
 test('a new app has no target that builds or starts its image with docker', async () => {

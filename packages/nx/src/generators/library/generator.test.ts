@@ -9,7 +9,11 @@ import {
   readManifest,
   readTsconfig,
 } from '../../testing/generated-json.ts';
-import { generatorTree } from '../../testing/generator-tree.ts';
+import { generatedFile, generatorTree } from '../../testing/generator-tree.ts';
+import { captureLogs } from '../../testing/logger.ts';
+import nodeAppGenerator from '../node-app/generator.ts';
+import pairGenerator from '../pair/generator.ts';
+import reactAppGenerator from '../react-app/generator.ts';
 import libraryGenerator from './generator.ts';
 
 const options = {
@@ -296,4 +300,54 @@ test('a private library needs no repository', async () => {
     readManifest(tree, 'packages/signals/package.json').repository,
     undefined,
   );
+});
+
+test('the service of a paired web app gets the src of the new package, and keeps what a person wrote', async () => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  await reactAppGenerator(tree, { directory: 'apps/web' });
+  await pairGenerator(tree, { api: 'apps/backend', web: 'apps/web' });
+  const web = '      - ./apps/web:/workspace/apps/web # mine\n';
+  const before = generatedFile(tree, 'compose.yml').replace(
+    '      - ./apps/web:/workspace/apps/web\n',
+    web,
+  );
+  tree.write('compose.yml', before);
+
+  await libraryGenerator(tree, { ...options, visibility: 'private' });
+  await libraryGenerator(tree, { ...options, visibility: 'private' });
+
+  assert.equal(
+    generatedFile(tree, 'compose.yml'),
+    before.replace(
+      web,
+      `${web}      - ./packages/signals/src:/workspace/packages/signals/src\n`,
+    ),
+  );
+});
+
+test('a service of the web whose volumes another service shares stays, and the person gets the line to add', async () => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  await reactAppGenerator(tree, { directory: 'apps/web' });
+  await pairGenerator(tree, { api: 'apps/backend', web: 'apps/web' });
+  tree.write(
+    'compose.yml',
+    generatedFile(tree, 'compose.yml').replace(
+      '    volumes:\n      - ./apps/web',
+      '    volumes: &mounts\n      - ./apps/web',
+    ),
+  );
+  const before = generatedFile(tree, 'compose.yml');
+
+  const { warn } = await captureLogs(() =>
+    libraryGenerator(tree, { ...options, visibility: 'private' }),
+  );
+
+  assert.deepEqual(warn, [
+    [
+      'compose.yml has no list of volumes of its own in the service web, so a save in packages/signals does not reach it. By hand: add ./packages/signals/src:/workspace/packages/signals/src to its volumes.',
+    ],
+  ]);
+  assert.equal(generatedFile(tree, 'compose.yml'), before);
 });

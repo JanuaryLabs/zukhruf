@@ -17,8 +17,6 @@ export interface App {
   scope: string;
   /** The port that the server listens on in its container. */
   port: number;
-  /** The port of this machine that reaches it. */
-  hostPort: number;
 }
 
 /**

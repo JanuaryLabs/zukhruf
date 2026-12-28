@@ -104,7 +104,21 @@ export const unpairedPort = 3000;
 export const apiProxyTarget = (port: number) =>
   `process.env.API_PROXY_TARGET ?? 'http://127.0.0.1:${port}'`;
 
-/** The lines of vite.config.ts that take the port from portless. An empty PORT means not set. */
+/** The port of this machine in the target that `apiProxyTarget` wrote. */
+export function apiProxyPort(viteConfig: string): number | undefined {
+  const port = /API_PROXY_TARGET \?\? 'http:\/\/127\.0\.0\.1:(\d+)'/.exec(
+    viteConfig,
+  )?.[1];
+  return port === undefined ? undefined : Number(port);
+}
+
+export const tailwindSyncGenerator =
+  '@juristr/nx-tailwind-sync:source-directives';
+
+/** The port of the dev server, on this machine and in its container. */
+export const webPort = 5173;
+
+/** Only the released migration compare-dev-port-with-empty writes these lines: react-app does not. */
 export function devPortTs(port: number): string {
   return `      port:
         underPortless && (process.env.PORT ?? '') !== ''
@@ -113,43 +127,54 @@ export function devPortTs(port: number): string {
 `;
 }
 
-export function viteConfig(
-  name: string,
-  projectRoot: string,
-  rootOffset: string,
-): string {
+/** The import of vite.config.ts that `sourceConditionTs` needs. */
+export const viteImport =
+  "import { defaultClientConditions, defineConfig } from 'vite';\n";
+
+/** The line of vite.config.ts that `sourceConditionTs` follows. */
+export const cacheDirTs = (app: { projectRoot: string; rootOffset: string }) =>
+  `    cacheDir: '${app.rootOffset}node_modules/.vite/${app.projectRoot}',\n`;
+
+/** The lines of vite.config.ts that import a library from its source. */
+export const sourceConditionTs = (scope: string) => `    resolve: {
+      // A library has its source under this condition, and a container has no dist of it.
+      conditions: ['@${scope}/source', ...defaultClientConditions],
+    },
+`;
+
+/** The comment above `forwardConsole` in vite.config.ts. */
+export const consoleCommentTs = `      // Forward browser console output and uncaught errors over the HMR socket
+      // into this process's stdout, so a transcript of the dev server is enough
+      // to read what the page logged. Vite's default only turns this on when it
+      // detects an agent in the environment.
+`;
+
+export function viteConfig(app: {
+  name: string;
+  projectRoot: string;
+  rootOffset: string;
+  scope: string;
+}): string {
+  const { name, projectRoot, rootOffset, scope } = app;
   return `/// <reference types='vitest' />
 import { constants as zlibConstants } from 'node:zlib';
 
 import babel from '@rolldown/plugin-babel';
 import tailwindcss from '@tailwindcss/vite';
 import react, { reactCompilerPreset } from '@vitejs/plugin-react';
-import { defineConfig } from 'vite';
-import { compression, defineAlgorithm } from 'vite-plugin-compression2';
+${viteImport}import { compression, defineAlgorithm } from 'vite-plugin-compression2';
 
 export default defineConfig(({ mode }) => {
   const enableSourceMaps =
     process.env.VITE_SOURCEMAP === 'true' || process.env.SOURCEMAP === 'true';
   const isVitest = mode === 'test' || process.env.VITEST === 'true';
-  // Set by portless only when it launches the dev server; unlike PORT it
-  // cannot be set by a stray shell env.
-  const underPortless = Boolean(process.env.PORTLESS_URL);
 
   return {
     root: import.meta.dirname,
-    cacheDir: '${rootOffset}node_modules/.vite/${projectRoot}',
-    server: {
-${devPortTs(5173)}      // portless dials 127.0.0.1; 'localhost' binds ::1-only on macOS (IPv6
-      // first) so the proxy can't reach it. Bind IPv4 explicitly under
-      // portless.
-      host: underPortless ? '127.0.0.1' : 'localhost',
+${cacheDirTs(app)}${sourceConditionTs(scope)}    server: {
+      port: ${webPort},
       allowedHosts: ['.localhost', '.trycloudflare.com'],
-      ws: underPortless ? { clientPort: 443, protocol: 'wss' } : undefined,
-      // Forward browser console output and uncaught errors over the HMR socket
-      // into this process's stdout, so a transcript of the dev server (see the
-      // portless target) is enough to read what the page logged. Vite's default
-      // only turns this on when it detects an agent in the environment.
-      forwardConsole: {
+${consoleCommentTs}      forwardConsole: {
         logLevels: ['error', 'warn', 'info', 'log'],
       },
       // Development reaches the API through the dev server, so cookies and

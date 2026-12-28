@@ -4,6 +4,7 @@ import type { Tree } from '@nx/devkit';
 
 import { test } from '@zukhruf/parameterized-test';
 
+import { devPortTs } from '../../generators/react-app/files.ts';
 import reactAppGenerator from '../../generators/react-app/generator.ts';
 import {
   changes,
@@ -20,6 +21,17 @@ const formerPort = (port: number) =>
 const nextStep = (line: number) =>
   `compare-dev-port-with-empty: ${path}:${line} uses process.env.PORT as a condition, which strict-boolean-expressions refuses, in a form that this migration does not rewrite, so it stays; compare it with the empty string by hand (#10725).`;
 
+/** The vite.config.ts of react-app with the port lines that this migration writes, which react-app wrote up to 0.8.857. */
+async function reactAppTree(): Promise<{ tree: Tree; written: string }> {
+  const tree = generatorTree();
+  await reactAppGenerator(tree, { directory: 'apps/web' });
+  const written = generatedFile(tree, path).replace(
+    '      port: 5173,\n',
+    devPortTs(5173),
+  );
+  return { tree, written };
+}
+
 /** A workspace with one web app, whose vite.config.ts is `config`. */
 function webApp(config: string): Tree {
   const tree = generatorTree();
@@ -29,17 +41,15 @@ function webApp(config: string): Tree {
   return tree;
 }
 
-test('a web app gets the port lines that react-app writes now, and a second run changes nothing', async () => {
-  const tree = generatorTree();
-  await reactAppGenerator(tree, { directory: 'apps/web' });
-  const today = generatedFile(tree, path);
-  assert.match(today, todaysPort);
-  tree.write(path, today.replace(todaysPort, formerPort(5173)));
-  assert.notEqual(generatedFile(tree, path), today);
+test('a web app gets the port lines that react-app wrote after it, and a second run changes nothing', async () => {
+  const { tree, written } = await reactAppTree();
+  assert.match(written, todaysPort);
+  tree.write(path, written.replace(todaysPort, formerPort(5173)));
+  assert.notEqual(generatedFile(tree, path), written);
 
   const { nextSteps } = await compareDevPortWithEmpty(tree);
 
-  assert.equal(generatedFile(tree, path), today);
+  assert.equal(generatedFile(tree, path), written);
   assert.deepEqual(nextSteps, []);
   const migrated = changes(tree);
   await compareDevPortWithEmpty(tree);
@@ -165,15 +175,13 @@ test('a file with 3000 nested parentheses stays, with a next step to check it by
 });
 
 test('the port that a person chose stays', async () => {
-  const tree = generatorTree();
-  await reactAppGenerator(tree, { directory: 'apps/web' });
-  const today = generatedFile(tree, path);
-  tree.write(path, today.replace(todaysPort, formerPort(5180)));
+  const { tree, written } = await reactAppTree();
+  tree.write(path, written.replace(todaysPort, formerPort(5180)));
 
   await compareDevPortWithEmpty(tree);
 
   assert.equal(
     generatedFile(tree, path),
-    today.replace(todaysPort, (lines) => lines.replace('5173', '5180')),
+    written.replace(todaysPort, (lines) => lines.replace('5173', '5180')),
   );
 });

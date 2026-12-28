@@ -60,7 +60,7 @@ RUN npm ci --ignore-scripts
 `;
 }
 
-/** The stages that end with every build of the image in `/workspace`: `manifests`, `dependencies` and `build`. With `watch`, the stage of that name comes before `build`, and `base` is the first. */
+/** The stages that end with every build of the image in `/workspace`: `manifests`, `dependencies`, `source` and `build`. With `watch`, the stage of that name comes before `build`, and `base` is the first. */
 export function buildStages(
   { projectName, packageName, workspaces, spa }: Image,
   { watch }: { watch: boolean },
@@ -80,10 +80,10 @@ WORKDIR /workspace
 # the generator ran: a new workspace needs its manifest here.
 COPY package-lock.json package.json .npmrc ./
 COPY --parents ${manifests} ./
-${installStages(packageName, watch ? 'source' : 'build')}# .dockerignore keeps node_modules, dist, .nx, .git, .env* and generated
+${installStages(packageName, 'source')}# .dockerignore keeps node_modules, dist, .nx, .git, .env* and generated
 # sdk-it output out of the context.
 COPY . .
-${watch ? watchStages(projectName) : ''}RUN NODE_ENV=production npx nx run-many --targets build --configuration production --projects ${buildProjects}
+${watch ? watchStages(projectName) : '\nFROM source AS build\n'}RUN NODE_ENV=production npx nx run-many --targets build --configuration production --projects ${buildProjects}
 `;
 }
 

@@ -17,7 +17,8 @@ test('RUNTIME names the image of the last stage only, and the installs and the b
     'ARG RUNTIME=node:lts-alpine',
     'FROM node:lts-alpine AS manifests',
     'FROM manifests AS dependencies',
-    'FROM manifests AS build',
+    'FROM manifests AS source',
+    'FROM source AS build',
     'FROM ${RUNTIME} AS runtime',
   ]);
 });

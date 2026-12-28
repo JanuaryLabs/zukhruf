@@ -48,7 +48,7 @@ const nonReaders = new Map([
   ],
   [
     'portless',
-    'it runs nx run <project>:dev or :serve, whose graph runs the generator',
+    'docker compose runs nx in the image, whose graph runs the generator',
   ],
   ['build-deps', 'a no-op that runs the builds of the dependencies'],
   ['watch-deps', 'it watches the builds of the dependencies'],

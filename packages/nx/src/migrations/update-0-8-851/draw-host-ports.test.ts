@@ -16,6 +16,7 @@ import {
 } from '../../testing/generator-tree.ts';
 import { replaceIn, replaceText } from '../../testing/replace-in.ts';
 import { restoreDefaultPorts } from '../../testing/restore-default-ports.ts';
+import { restorePortlessByScope } from '../../testing/restore-portless-by-scope.ts';
 import drawHostPorts from './draw-host-ports.ts';
 
 const name = 'draw-host-ports';
@@ -34,6 +35,11 @@ async function before(): Promise<Tree> {
   await prismaGenerator(tree, { directory: db, backend });
   await authGenerator(tree, { backend, db });
   restoreDefaultPorts(tree);
+  restorePortlessByScope(tree, {
+    root: backend,
+    scope: 'workspace',
+    port: 3000,
+  });
   return tree;
 }
 
@@ -116,6 +122,8 @@ test('a second app gets a port of its own in place of the next one after 3000', 
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: backend, port: 3000 });
   await nodeAppGenerator(tree, { directory: 'apps/worker', port: 3001 });
+  restorePortlessByScope(tree, { root: backend, port: 3000 });
+  restorePortlessByScope(tree, { root: 'apps/worker', port: 3001 });
 
   await drawHostPorts(tree);
 

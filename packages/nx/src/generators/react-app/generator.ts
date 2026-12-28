@@ -22,7 +22,6 @@ import {
   updateTargetDefault,
 } from '../init/nx-json.ts';
 import { nxPlugin } from '../nx-plugin.ts';
-import { addPortlessProxyEnv } from '../portless-env.ts';
 import {
   reactEslintConfig,
   reactResidue,
@@ -42,6 +41,7 @@ import {
   indexHtml,
   mainTsx,
   stylesCss,
+  tailwindSyncGenerator,
   viteConfig,
 } from './files.ts';
 import { typeCheckRootVitestConfig } from './root-vitest-config.ts';
@@ -98,8 +98,6 @@ function placeWebPlugins(tree: Tree, earlier: PluginConfiguration[]): void {
   });
 }
 
-const tailwindSyncGenerator = '@juristr/nx-tailwind-sync:source-directives';
-
 /**
  * A React Router 8 SPA in data mode on Vite: React Compiler, Tailwind 4,
  * precompressed assets, a dev proxy to `/api`, and Vitest component tests.
@@ -146,7 +144,7 @@ export default async function reactAppGenerator(
   tree.write(`${projectRoot}/src/app/app.test.tsx`, appTestTsx);
   tree.write(
     `${projectRoot}/vite.config.ts`,
-    viteConfig(name, projectRoot, rootOffset),
+    viteConfig({ name, projectRoot, rootOffset, scope }),
   );
   tree.write(
     `${projectRoot}/eslint.config.mjs`,
@@ -161,7 +159,7 @@ export default async function reactAppGenerator(
     };
     return config;
   });
-  writeProjectPackageJson(tree, { projectRoot, name, projectName, scope });
+  writeProjectPackageJson(tree, projectRoot);
 
   const testTask = await addComponentTests(tree, projectRoot, projectName);
   placeWebPlugins(tree, plugins);
@@ -194,17 +192,10 @@ export default async function reactAppGenerator(
   );
 }
 
-interface ProjectIdentity {
-  projectRoot: string;
-  name: string;
-  projectName: string;
-  scope: string;
-}
-
-function writeProjectPackageJson(tree: Tree, app: ProjectIdentity): void {
+function writeProjectPackageJson(tree: Tree, projectRoot: string): void {
   updateJson(
     tree,
-    `${app.projectRoot}/package.json`,
+    `${projectRoot}/package.json`,
     (packageJson: ProjectPackageJson) => {
       packageJson.type = 'module';
       packageJson.sideEffects = false;
@@ -223,9 +214,6 @@ function writeProjectPackageJson(tree: Tree, app: ProjectIdentity): void {
         ...packageJson.nx,
         targets: {
           ...packageJson.nx?.targets,
-          portless: {
-            command: `portless --name ${app.name}.${app.scope} -- nx run ${app.projectName}:dev --output-style=stream-without-prefixes`,
-          },
           // Vite under NODE_ENV=production turns React Fast Refresh off in the
           // dev server, so the two dev servers of the web get development, on
           // this project only (ADR 0016).
@@ -349,7 +337,6 @@ function mergeReactNxJson(tree: Tree): void {
         ]),
       }));
     }
-    addPortlessProxyEnv(nxJson);
     nxJson.generators = mergeGeneratorDefaults(nxJson.generators, '@nx/react', {
       application: {
         style: 'css',

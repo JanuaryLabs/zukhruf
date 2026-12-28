@@ -6,6 +6,7 @@ import {
   type Tree,
   formatFiles,
   installPackagesTask,
+  logger,
   readJson,
   runTasksInSerial,
   updateJson,
@@ -24,13 +25,13 @@ import { notFoundMarker } from '../node-app/source/app.ts';
 import { envSchemaMarker } from '../node-app/source/env.ts';
 import { addTestSettings } from '../node-app/source/stack.ts';
 import { uiMountComment, uiRouteImport } from '../pair/files.ts';
+import { webPort } from '../react-app/files.ts';
 import {
   rootDependencyNames,
   settleRootDependencies,
 } from '../root-dependencies.ts';
 import { appPackageVersions as versions, zukhrufVersion } from '../versions.ts';
 import {
-  allowedOriginsComment,
   authCliTs,
   authClientTs,
   authEnvTs,
@@ -45,6 +46,11 @@ import {
   testSettingsTs,
   webSessionTs,
 } from './files.ts';
+import {
+  addAllowedOrigin,
+  authClientPath,
+  trustPortless,
+} from './web-origin.ts';
 
 export interface AuthOptions {
   /** The project root of a node-app that a db package is wired into, for example `apps/backend`. */
@@ -62,7 +68,7 @@ interface PackageJson {
 }
 
 /** The origin of the Vite dev server of a react-app (its vite.config.ts). */
-const viteOrigin = 'http://localhost:5173';
+const viteOrigin = `http://localhost:${webPort}`;
 
 /** The module that the better-auth CLI loads, relative to the backend root. */
 const cliConfig = 'src/auth.cli.ts';
@@ -270,7 +276,7 @@ function wireInfra(tree: Tree): void {
  * BETTER_AUTH_URL.
  */
 function wireWeb(tree: Tree, backendRoot: string, webRoot: string): void {
-  writeIfMissing(tree, `${webRoot}/src/auth-client.ts`, authClientTs);
+  writeIfMissing(tree, `${webRoot}/${authClientPath}`, authClientTs);
   writeIfMissing(tree, `${webRoot}/src/session.ts`, webSessionTs);
   updateJson(tree, `${webRoot}/package.json`, (packageJson: PackageJson) => {
     const reactRouter = packageJson.dependencies?.['react-router'];
@@ -289,13 +295,10 @@ function wireWeb(tree: Tree, backendRoot: string, webRoot: string): void {
     };
     return packageJson;
   });
-  const origins = [viteOrigin];
-  const portless = portlessOrigin(tree, webRoot);
-  if (portless !== undefined) origins.push(portless);
-  for (const file of ['.env.example', '.env']) {
-    const path = `${backendRoot}/${file}`;
-    if (tree.exists(path)) addAllowedOrigins(tree, path, origins);
-  }
+  const backend = appDirectory(backendRoot);
+  addAllowedOrigin(tree, backend, viteOrigin);
+  const step = trustPortless(tree, webRoot, backend);
+  if (step !== undefined) logger.warn(step);
 }
 
 /**
@@ -309,50 +312,6 @@ function isBelow(range: string, version: string): boolean {
   if (from === undefined || to === undefined) return true;
   const index = from.findIndex((part, i) => part !== to[i]);
   return index !== -1 && (from[index] ?? 0) < (to[index] ?? 0);
-}
-
-/**
- * The origin of the portless target of the web app: portless serves
- * `--name <name>` at https://<name>.localhost by default.
- */
-function portlessOrigin(tree: Tree, webRoot: string): string | undefined {
-  const { nx } = readJson<{
-    nx?: { targets?: { portless?: { command?: string } } };
-  }>(tree, `${webRoot}/package.json`);
-  const command = nx?.targets?.portless?.command ?? '';
-  const name = /--name (\S+)/.exec(command)?.[1];
-  return name === undefined ? undefined : `https://${name}.localhost`;
-}
-
-/** Adds each missing origin to the ALLOWED_ORIGINS list of an env file. */
-function addAllowedOrigins(tree: Tree, path: string, origins: string[]): void {
-  const content = tree.read(path, 'utf-8') ?? '';
-  const line = /^ALLOWED_ORIGINS=(.*)$/m.exec(content);
-  if (line === null) {
-    const separator = content === '' || content.endsWith('\n') ? '' : '\n';
-    tree.write(
-      path,
-      `${content}${separator}${allowedOriginsComment}ALLOWED_ORIGINS=${origins.join(',')}\n`,
-    );
-    return;
-  }
-  const [whole, list = ''] = line;
-  const listed = list
-    .split(',')
-    .map((origin) => origin.trim())
-    .filter((origin) => origin !== '');
-  const missing = origins.filter((origin) => !listed.includes(origin));
-  if (missing.length === 0) return;
-  const comment = content.includes(allowedOriginsComment)
-    ? ''
-    : allowedOriginsComment;
-  tree.write(
-    path,
-    content.replace(
-      whole,
-      `${comment}ALLOWED_ORIGINS=${[...listed, ...missing].join(',')}`,
-    ),
-  );
 }
 
 interface TargetOptions {

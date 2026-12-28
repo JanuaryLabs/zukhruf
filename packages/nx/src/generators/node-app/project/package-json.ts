@@ -1,4 +1,4 @@
-import { type Tree, readJson, updateJson } from '@nx/devkit';
+import { type Tree, updateJson } from '@nx/devkit';
 
 import { addMissingKeys } from '../../add-keys.ts';
 import {
@@ -7,6 +7,7 @@ import {
 } from '../../versions.ts';
 import { buildDepsTarget } from '../client/sdk-it.ts';
 import type { App } from '../node-app.ts';
+import { portlessOfServe } from '../served-in-stack.ts';
 
 /** The package.json of a project whose targets are in its `nx` key. */
 export interface ProjectPackageJson {
@@ -25,7 +26,7 @@ type ProjectTargets = Record<string, unknown> & {
     dependsOn?: string[];
     options?: { env?: Record<string, string> };
   };
-  portless?: { command?: string };
+  portless?: { command?: string; dependsOn?: string[] };
 };
 
 /** The image tag of a project name, as @nx/node sanitizes it: `@acme/backend` gives `acme-backend`. */
@@ -58,6 +59,10 @@ export const testDependencies = {
 export function serveCommand(service: string): string {
   return `docker compose up --build --watch ${service}`;
 }
+
+/** The command of the portless target of a service that Compose serves. */
+export const portlessCommand = (service: string) =>
+  `portless compose up --build --watch ${service}`;
 
 /**
  * The app manifest is its deploy manifest: the image installs its
@@ -108,28 +113,11 @@ export function writeProjectPackageJson(tree: Tree, app: App): void {
           ...targets,
           'build-deps': buildDepsTarget,
           serve: { command: serveCommand(app.name) },
-          portless: {
-            command: `portless --name ${app.name}.${app.scope} --app-port ${app.hostPort} -- nx run ${app.projectName}:serve --output-style=stream-without-prefixes`,
-          },
         },
       };
       return packageJson;
     },
   );
-}
-
-/** The port of this machine that the portless target of an app names, or undefined when it has none. */
-export function portlessPort(
-  tree: Tree,
-  projectRoot: string,
-): number | undefined {
-  const path = `${projectRoot}/package.json`;
-  if (!tree.exists(path)) return undefined;
-  const { nx } = readJson<ProjectPackageJson>(tree, path);
-  const port = / --app-port[= ](\d+) /.exec(
-    nx?.targets?.portless?.command ?? '',
-  );
-  return port ? Number(port[1]) : undefined;
 }
 
 /** Writes the `build` target of an app, as a whole. */
@@ -146,6 +134,23 @@ export function writeBuildTarget(
       nx: {
         ...packageJson.nx,
         targets: { ...packageJson.nx?.targets, build },
+      },
+    }),
+  );
+}
+
+/** Gives a backend that Compose serves its portless target. One that is there stays. */
+export function completePortless(tree: Tree, app: App): void {
+  const portless = portlessOfServe(tree, app);
+  if (portless === undefined) return;
+  updateJson(
+    tree,
+    `${app.projectRoot}/package.json`,
+    (own: ProjectPackageJson) => ({
+      ...own,
+      nx: {
+        ...own.nx,
+        targets: addMissingKeys<unknown>(own.nx?.targets, { portless }),
       },
     }),
   );

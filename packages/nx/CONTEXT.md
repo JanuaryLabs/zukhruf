@@ -141,7 +141,7 @@ One of `node-app`, `react-app`, `pair` and `ui-package`. It runs `init`, calls t
 _Avoid_: Project generator, scaffold, template
 
 **Pair**:
-The generator `pair`, and what it makes: a web app that imports the generated client of a backend, and a backend that serves the build of the web app and puts it in its image. The two projects have no edge in the project graph other than the client.
+The generator `pair`, and what it makes: a web app that imports the generated client of a backend, and a backend that serves the build of the web app and puts it in its image. On a laptop the dev server of the web app is a service of the stack, which its `portless` target starts and names by the stack (ADR 0044). The two projects have no edge in the project graph other than the client.
 _Avoid_: Link, connect, full-stack app
 
 **Generated client**:

@@ -2,6 +2,7 @@ import {
   type GeneratorCallback,
   type Tree,
   formatFiles,
+  logger,
   readJson,
   runTasksInSerial,
   updateJson,
@@ -11,6 +12,7 @@ import {
 import { appDirectory } from '../app-directory.ts';
 import initGenerator from '../init/generator.ts';
 import { nxPlugin } from '../nx-plugin.ts';
+import { mountPackage } from '../pair/web-service.ts';
 import {
   reactEslintConfig,
   reactResidue,
@@ -204,6 +206,8 @@ export default async function uiPackageGenerator(
     ],
     allowScripts: fseventsScript,
   });
+
+  for (const step of mountPackage(tree, projectRoot)) logger.warn(step);
 
   await formatFiles(tree);
   return runTasksInSerial(initTask, libraryTask);

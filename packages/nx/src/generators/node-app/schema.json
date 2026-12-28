@@ -13,7 +13,7 @@
     },
     "port": {
       "type": "number",
-      "description": "The port of this machine that reaches the app: <NAME>_PORT in the root .env.example and .env, and --app-port of the portless target. A new app gets a free one from 20000 to 29999 when it is unset, and an app that is there keeps its port. The container listens on 3000. The generator stops when another *_PORT of the root env files has the port."
+      "description": "The port of this machine that reaches the app: <NAME>_PORT in the root .env.example and .env. A new app gets a free one from 20000 to 29999 when it is unset, and an app that is there keeps its port. The container listens on 3000. The generator stops when another *_PORT of the root env files has the port."
     },
     "bundler": {
       "type": "string",

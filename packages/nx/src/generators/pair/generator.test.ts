@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 
-import { updateJson, writeJson } from '@nx/devkit';
+import { readJson, updateJson, writeJson } from '@nx/devkit';
+
+import { test } from '@zukhruf/parameterized-test';
 
 import {
   type GeneratedManifest,
@@ -14,7 +15,10 @@ import {
 } from '../../testing/generator-tree.ts';
 import { lintManifests } from '../../testing/lint-manifests.ts';
 import { lintNodeEnv } from '../../testing/lint-node-env.ts';
+import { captureLogs } from '../../testing/logger.ts';
+import libraryGenerator from '../library/generator.ts';
 import nodeAppGenerator from '../node-app/generator.ts';
+import prismaGenerator from '../prisma/generator.ts';
 import reactAppGenerator from '../react-app/generator.ts';
 import { appPackageVersions } from '../versions.ts';
 import { legacyUiMount } from './files.ts';
@@ -342,4 +346,283 @@ test('the code that pair writes reads no NODE_ENV', async () => {
   await pairGenerator(tree, { api: 'apps/backend', web: 'apps/web' });
 
   assert.deepEqual(await lintNodeEnv(tree), []);
+});
+
+test('the portless target of the web starts its dev server as a service, live on its folder and on the src of each package but the db', async () => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  await reactAppGenerator(tree, { directory: 'apps/web' });
+  await prismaGenerator(tree, {
+    directory: 'packages/db',
+    backend: 'apps/backend',
+  });
+  await libraryGenerator(tree, {
+    importPath: '@acme/signals',
+    visibility: 'private',
+    description: 'Signals of a session.',
+  });
+
+  await pairGenerator(tree, { api: 'apps/backend', web: 'apps/web' });
+
+  assert.deepEqual(
+    readManifest(tree, 'apps/web/package.json').nx.targets.portless,
+    {
+      command: 'portless compose up --build --watch web',
+      syncGenerators: ['@juristr/nx-tailwind-sync:source-directives'],
+    },
+  );
+  assert.match(
+    generatedFile(tree, 'compose.yml'),
+    new RegExp(
+      RegExp.escape(`
+  # @zukhruf/nx:pair adds this service when it is missing, and keeps the one that is here.
+  # A save in a package arrives only through its line in volumes: without one it is lost, with no message.
+  web:
+    profiles:
+      - web
+    build:
+      context: .
+      dockerfile: apps/backend/Dockerfile
+      target: source
+    environment:
+      NODE_ENV: development
+      API_PROXY_TARGET: http://backend:3000
+    command: npx nx run @acme/web:dev --host 0.0.0.0 --port 5173 --output-style=stream-without-prefixes
+    ports:
+      - 127.0.0.1::5173
+    volumes:
+      - ./apps/web:/workspace/apps/web
+      - ./packages/signals/src:/workspace/packages/signals/src
+    healthcheck:
+      disable: true
+    develop:
+      watch:
+        - action: rebuild
+          path: package-lock.json
+`),
+    ),
+  );
+});
+
+void test.each(['esbuild', 'none'] as const, (bundler) =>
+  test(`the image of --bundler=${bundler} has the stage that the service of the web runs`, async () => {
+    const tree = generatorTree();
+    await nodeAppGenerator(tree, { directory: 'apps/backend', bundler });
+    await reactAppGenerator(tree, { directory: 'apps/web' });
+
+    await pairGenerator(tree, { api: 'apps/backend', web: 'apps/web' });
+
+    assert.match(
+      generatedFile(tree, 'apps/backend/Dockerfile'),
+      /^FROM manifests AS source$/m,
+    );
+  }),
+);
+
+test('a service of the web and a portless target that a person changed stay', async () => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  await reactAppGenerator(tree, { directory: 'apps/web' });
+  await pairGenerator(tree, { api: 'apps/backend', web: 'apps/web' });
+  const compose = generatedFile(tree, 'compose.yml')
+    .replace('127.0.0.1::5173', '127.0.0.1:5173:5173 # mine')
+    .replace('services:\n', 'services:\n  cache:\n    image: valkey\n');
+  tree.write('compose.yml', compose);
+  const path = 'apps/web/package.json';
+  const portless = { command: 'portless run npm start' };
+  updateJson(tree, path, (manifest: { nx: { targets: object } }) => {
+    Object.assign(manifest.nx.targets, { portless });
+    return manifest;
+  });
+
+  await pairGenerator(tree, { api: 'apps/backend', web: 'apps/web' });
+
+  assert.equal(generatedFile(tree, 'compose.yml'), compose);
+  assert.deepEqual(readManifest(tree, path).nx.targets.portless, portless);
+});
+
+test('a service of another thing with the name of the web stays, and the person hears why', async () => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  await reactAppGenerator(tree, { directory: 'apps/web' });
+  tree.write(
+    'compose.yml',
+    generatedFile(tree, 'compose.yml').replace(
+      'services:\n',
+      'services:\n  web:\n    image: nginx\n',
+    ),
+  );
+  const before = generatedFile(tree, 'compose.yml');
+
+  const { warn } = await captureLogs(() =>
+    pairGenerator(tree, { api: 'apps/backend', web: 'apps/web' }),
+  );
+
+  assert.deepEqual(warn, [
+    [
+      'apps/web gets no service in compose.yml, and so no portless target: the service web is there and does not mount apps/web. Give one of the two another name.',
+    ],
+  ]);
+  assert.equal(generatedFile(tree, 'compose.yml'), before);
+  assert.equal(
+    readManifest(tree, 'apps/web/package.json').nx.targets.portless,
+    undefined,
+  );
+  assert.equal(
+    readManifest(tree, 'apps/backend/package.json').nx.targets.portless,
+    undefined,
+  );
+});
+
+test('the portless target of the web names the backend too, so the backend loses its own, and node-app run again does not bring it back', async () => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  await reactAppGenerator(tree, { directory: 'apps/web' });
+  await prismaGenerator(tree, {
+    directory: 'packages/db',
+    backend: 'apps/backend',
+  });
+
+  await pairGenerator(tree, { api: 'apps/backend', web: 'apps/web' });
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+
+  const { targets } = readManifest(tree, 'apps/backend/package.json').nx;
+  assert.equal(targets.portless, undefined);
+  assert.equal(
+    targets.serve.command,
+    'docker compose up --build --watch backend',
+  );
+});
+
+test('a portless target of the backend that a person changed stays', async () => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  await reactAppGenerator(tree, { directory: 'apps/web' });
+  const path = 'apps/backend/package.json';
+  const portless = { command: 'portless compose up backend worker' };
+  updateJson(tree, path, (manifest: { nx: { targets: object } }) => {
+    Object.assign(manifest.nx.targets, { portless });
+    return manifest;
+  });
+
+  await pairGenerator(tree, { api: 'apps/backend', web: 'apps/web' });
+
+  assert.deepEqual(readManifest(tree, path).nx.targets.portless, portless);
+});
+
+test('the portless target that node-app built from a serve of a person goes too', async () => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  await reactAppGenerator(tree, { directory: 'apps/web' });
+  const path = 'apps/backend/package.json';
+  updateJson(tree, path, (manifest: { nx: { targets: object } }) => {
+    Reflect.deleteProperty(manifest.nx.targets, 'portless');
+    Object.assign(manifest.nx.targets, {
+      serve: { command: 'docker compose up --build backend mail' },
+    });
+    return manifest;
+  });
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  assert.deepEqual(readManifest(tree, path).nx.targets.portless, {
+    command: 'portless compose up --build backend mail',
+  });
+
+  await pairGenerator(tree, { api: 'apps/backend', web: 'apps/web' });
+
+  assert.equal(readManifest(tree, path).nx.targets.portless, undefined);
+});
+
+void test.each(['library first', 'pair first'] as const, (order) =>
+  test(`a library outside packages/ gets its mount, ${order}`, async () => {
+    const tree = generatorTree();
+    await nodeAppGenerator(tree, { directory: 'apps/backend' });
+    await reactAppGenerator(tree, { directory: 'apps/web' });
+    const steps = [
+      async () => {
+        await libraryGenerator(tree, {
+          importPath: '@acme/signals',
+          directory: 'libs/signals',
+          visibility: 'private',
+          description: 'Signals.',
+        });
+      },
+      async () => {
+        await pairGenerator(tree, { api: 'apps/backend', web: 'apps/web' });
+      },
+    ];
+
+    for (const step of order === 'pair first' ? steps.toReversed() : steps)
+      await step();
+
+    assert.match(
+      generatedFile(tree, 'compose.yml'),
+      /volumes:\n {6}- \.\/apps\/web:\/workspace\/apps\/web\n {6}- \.\/libs\/signals\/src:\/workspace\/libs\/signals\/src\n {4}healthcheck:/,
+    );
+  }),
+);
+
+void test.each(
+  [
+    { form: 'options', mount: './apps/web:/workspace/apps/web:cached' },
+    {
+      form: 'the long form',
+      mount: '{ type: bind, source: ./apps/web/, target: /workspace/apps/web }',
+    },
+  ],
+  ({ form, mount }) =>
+    test(`a mount of the web app with ${form} is still the one of the web app, for pair and for library`, async () => {
+      const tree = generatorTree();
+      await nodeAppGenerator(tree, { directory: 'apps/backend' });
+      await reactAppGenerator(tree, { directory: 'apps/web' });
+      await pairGenerator(tree, { api: 'apps/backend', web: 'apps/web' });
+      tree.write(
+        'compose.yml',
+        generatedFile(tree, 'compose.yml').replace(
+          './apps/web:/workspace/apps/web',
+          mount,
+        ),
+      );
+
+      const { warn } = await captureLogs(async () => {
+        await pairGenerator(tree, { api: 'apps/backend', web: 'apps/web' });
+        await libraryGenerator(tree, {
+          importPath: '@acme/signals',
+          visibility: 'private',
+          description: 'Signals.',
+        });
+      });
+
+      assert.deepEqual(warn, []);
+      assert.match(
+        generatedFile(tree, 'compose.yml'),
+        /- \.\/packages\/signals\/src:\/workspace\/packages\/signals\/src\n/,
+      );
+    }),
+);
+
+test('pair gives nx.json the settings of the portless proxy that it lacks, and keeps a key of a person', async () => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  await reactAppGenerator(tree, { directory: 'apps/web' });
+  updateJson(tree, 'nx.json', (nxJson: { targetDefaults: object }) => {
+    Object.assign(nxJson.targetDefaults, {
+      portless: { options: { env: { PORTLESS_PORT: '8443' } } },
+    });
+    return nxJson;
+  });
+
+  await pairGenerator(tree, { api: 'apps/backend', web: 'apps/web' });
+
+  const { targetDefaults } = readJson<{
+    targetDefaults: { portless: unknown };
+  }>(tree, 'nx.json');
+  assert.deepEqual(targetDefaults.portless, {
+    options: {
+      env: {
+        PORTLESS_PORT: '8443',
+        PORTLESS_UNPRIVILEGED: '1',
+        PORTLESS_HTTPS: '1',
+      },
+    },
+  });
 });

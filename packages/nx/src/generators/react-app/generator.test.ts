@@ -59,7 +59,6 @@ test('the Vite config, index.html and styles carry no brand', async () => {
   assert.match(viteConfig, /reactCompilerPreset\(\)/);
   assert.match(viteConfig, /tailwindcss\(\)/);
   assert.match(viteConfig, /compression\(/);
-  assert.match(viteConfig, /PORTLESS_URL/);
   assert.match(
     viteConfig,
     /API_PROXY_TARGET \?\? 'http:\/\/127\.0\.0\.1:3000'/,
@@ -90,15 +89,18 @@ test('the Vite config, index.html and styles carry no brand', async () => {
   assert.doesNotMatch(viteConfig + indexHtml, /[Ff]actory|text2sql/);
 });
 
-test('the portless domain comes from the workspace scope', async () => {
-  const tree = generatorTree('@meddit/source');
+test('a web app with no backend has no portless target, and no setting of its proxy', async () => {
+  const tree = generatorTree();
 
   await reactAppGenerator(tree, { directory: 'apps/web' });
 
-  assert.equal(
-    readManifest(tree, 'apps/web/package.json').nx.targets.portless.command,
-    'portless --name web.meddit -- nx run @meddit/web:dev --output-style=stream-without-prefixes',
+  assert.deepEqual(
+    Object.keys(
+      readManifest(tree, 'apps/web/package.json').nx.targets,
+    ).toSorted(),
+    ['dev', 'serve', 'test'],
   );
+  assert.equal(readNxJson(tree).targetDefaults.portless, undefined);
 });
 
 test('the project config loads the React, React Router and Tailwind lint configs', async () => {
@@ -204,16 +206,6 @@ test('after node-app, the test default has the files of the stack, and no ^build
   });
 });
 
-test('a web app alone starts the portless proxy unprivileged on HTTPS, with no TLD', async () => {
-  const tree = generatorTree();
-
-  await reactAppGenerator(tree, { directory: 'apps/web' });
-
-  assert.deepEqual(readNxJson(tree).targetDefaults.portless, {
-    options: { env: { PORTLESS_UNPRIVILEGED: '1', PORTLESS_HTTPS: '1' } },
-  });
-});
-
 test('a web app alone gets only the test target default of init', async () => {
   const tree = generatorTree();
 
@@ -287,7 +279,7 @@ test('the Vitest config gives each test the 300 s test limit of zukhruf', async 
   assert.match(viteConfig, /testTimeout: 300000,/);
 });
 
-test('under portless the browser dials the dev server socket on 443 over wss, set in server.ws and not in the deprecated server.hmr', async () => {
+test('Vite reads the condition under which a library exports its source, before its own', async () => {
   const tree = generatorTree();
 
   await reactAppGenerator(tree, { directory: 'apps/web' });
@@ -295,9 +287,22 @@ test('under portless the browser dials the dev server socket on 443 over wss, se
   const viteConfig = tree.read('apps/web/vite.config.ts', 'utf-8') ?? '';
   assert.match(
     viteConfig,
-    /ws: underPortless \? \{ clientPort: 443, protocol: 'wss' \} : undefined,/,
+    /^import \{ defaultClientConditions, defineConfig \} from 'vite';$/m,
   );
-  assert.doesNotMatch(viteConfig, /hmr:/);
+  assert.match(
+    viteConfig,
+    /^ {4}resolve: \{\n.*\n {6}conditions: \['@acme\/source', \.\.\.defaultClientConditions\],$/m,
+  );
+});
+
+test('the dev server is the same with portless and without: it listens on 5173, and sets no socket of its own', async () => {
+  const tree = generatorTree();
+
+  await reactAppGenerator(tree, { directory: 'apps/web' });
+
+  const viteConfig = tree.read('apps/web/vite.config.ts', 'utf-8') ?? '';
+  assert.match(viteConfig, /server: \{\n {6}port: 5173,\n {6}allowedHosts:/);
+  assert.doesNotMatch(viteConfig, /PORTLESS_URL|process\.env\.PORT\b|hmr:|443/);
 });
 
 test('what react-app writes lints clean under @zukhruf/eslint', async () => {
