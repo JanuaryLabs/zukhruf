@@ -467,7 +467,7 @@ An HTTP server for a test is `HttpServer` of [`@zukhruf/net/http`](../net/README
 
 ## Waiting
 
-`waitFor(check, { signal, interval })` calls `check` until it returns without an error, and resolves with its value. `check` can be async. The signal is the limit of the wait: pass `t.signal`, so the test's own timeout ends it, and the test has no number of its own. When the signal aborts, also during a check, the wait stops its timer and rejects with `signal.reason`, with the last error of `check` as its `cause`. The interval is 50 ms by default. The waits run on real time, so a test that moves a fake clock does not move them, and the check can read that clock's timers.
+`waitFor(check, { signal, interval })` calls `check` until it returns without an error, and resolves with its value. `check` can be async. The signal is the limit of the wait: pass `t.signal`, so the test's own timeout ends it, and the test has no number of its own. When the signal aborts, also during a check, the wait stops its timer and rejects with `signal.reason`, with the last error of `check` as its `cause`. When the limit of a test cuts its wait, the report of the test also shows that last error, with its diff and its stack. The interval is 50 ms by default. The waits run on real time, so a test that moves a fake clock does not move them, and the check can read that clock's timers.
 
 ```ts
 await waitFor(() => assert.equal(clock.countTimers(), 1), { signal: t.signal });

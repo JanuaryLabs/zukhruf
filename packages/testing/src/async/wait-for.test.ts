@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHook } from 'node:async_hooks';
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import {
   type SuiteContext,
   type TestContext,
@@ -9,7 +11,10 @@ import {
 import { setImmediate as nextTurn } from 'node:timers/promises';
 
 import { Latch } from '@zukhruf/async';
+import { TemporaryFiles } from '@zukhruf/fs';
+import { Command } from '@zukhruf/process';
 
+import { childEnvironment } from '../testing/child-process.ts';
 import { waitFor } from './index.ts';
 
 const timeoutsOfTest = new WeakMap<SuiteContext | TestContext, Set<number>>();
@@ -117,4 +122,57 @@ test('waitFor rejects when the signal aborts during a check that never settles',
 
   // Assert
   await assert.rejects(waited, (error) => error === limit.signal.reason);
+});
+
+test('the report of a test that its limit cancels shows the last failure of its wait, and a wait that passed or that its caller cancelled adds nothing', async () => {
+  // Arrange: each wait fails at first, and only the last one is still waiting when its test ends.
+  await using directory = await new TemporaryFiles().directory('wait-for-');
+  const file = join(directory.path, 'waits.test.ts');
+  await writeFile(
+    file,
+    `
+    import assert from 'node:assert/strict';
+    import { test } from 'node:test';
+    import { waitFor } from ${JSON.stringify(import.meta.resolve('./index.ts'))};
+
+    test('a wait that passes', async (t) => {
+      let calls = 0;
+      await waitFor(() => assert.equal(++calls, 2), { signal: t.signal });
+    });
+
+    test('a wait that its caller cancels', async (t) => {
+      const cancel = new AbortController();
+      const waited = waitFor(() => { cancel.abort(); assert.fail('not yet'); }, { signal: cancel.signal });
+      await assert.rejects(waited);
+    });
+
+    test('a wait that never passes', async (t) => {
+      await waitFor(() => assert.equal('still loading', 'ready'), { signal: t.signal });
+    });
+    `,
+  );
+
+  // Act
+  const run = await new Command(
+    process.execPath,
+    ['--test', '--test-timeout=2000', '--test-reporter=spec', file],
+    {
+      env: { ...childEnvironment(), FORCE_COLOR: undefined, NO_COLOR: '1' },
+      clock: globalThis,
+    },
+  ).run();
+
+  // Assert
+  const report = run.stdout + run.stderr;
+  assert.match(run.stdout, /^✔ a wait that passes /m, report);
+  assert.match(run.stdout, /^✔ a wait that its caller cancels /m, report);
+  assert.match(run.stdout, /test timed out after 2000ms/, report);
+  assert.equal(run.stdout.match(/waitFor never passed/g)?.length, 1, report);
+  assert.match(
+    run.stdout,
+    /^✖ a wait that never passes .*\nℹ waitFor never passed\. The last failure of its check: AssertionError/m,
+    report,
+  );
+  assert.match(run.stdout, /^\+ 'still loading'\n- 'ready'$/m, report);
+  assert.match(run.stdout, /waits\.test\.ts:18:/, report);
 });
