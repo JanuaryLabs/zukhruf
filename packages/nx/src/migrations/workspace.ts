@@ -1,5 +1,5 @@
 import { posix } from 'node:path';
-import { isDeepStrictEqual } from 'node:util';
+import { isDeepStrictEqual, parseArgs } from 'node:util';
 
 import {
   type NxJsonConfiguration,
@@ -17,7 +17,6 @@ import { type SemVer, coerce, lt } from 'semver';
 import type { AppDirectory } from '../generators/app-directory.ts';
 import { type TargetOptions, pluginName } from '../generators/init/nx-json.ts';
 import { isNodeApp } from '../generators/node-app/node-app.ts';
-import { serveCommand } from '../generators/node-app/project/package-json.ts';
 
 /** The package.json of a generated project: its targets are in its `nx` key. */
 export interface ProjectManifest {
@@ -117,7 +116,26 @@ export function nodeAppRoots(tree: Tree): string[] {
   return manifestRoots(tree).filter((root) => isNodeApp(tree, root));
 }
 
-/** Whether the serve of a backend is the one of node-app, which runs the server in a container. */
+/** The flags of `docker compose` and of its `up` that take a value (Compose 5), so that the value is not read as a service. */
+const composeValueFlags = {
+  ansi: { type: 'string' },
+  'env-file': { type: 'string' },
+  file: { type: 'string', short: 'f' },
+  parallel: { type: 'string' },
+  profile: { type: 'string' },
+  progress: { type: 'string' },
+  'project-directory': { type: 'string' },
+  'project-name': { type: 'string', short: 'p' },
+  attach: { type: 'string' },
+  'exit-code-from': { type: 'string' },
+  'no-attach': { type: 'string' },
+  pull: { type: 'string' },
+  scale: { type: 'string' },
+  timeout: { type: 'string', short: 't' },
+  'wait-timeout': { type: 'string' },
+} as const;
+
+/** Whether the serve of a backend is a `docker compose up` that names its service, alone or with others. */
 export function isServedInStack(
   tree: Tree,
   { projectRoot, name }: Pick<AppDirectory, 'projectRoot' | 'name'>,
@@ -126,7 +144,18 @@ export function isServedInStack(
     tree,
     joinPathFragments(projectRoot, 'package.json'),
   );
-  return nx?.targets?.['serve']?.command === serveCommand(name);
+  const { positionals } = parseArgs({
+    args: nx?.targets?.['serve']?.command?.split(/\s+/) ?? [],
+    options: composeValueFlags,
+    strict: false,
+  });
+  const [docker, compose, subcommand, ...services] = positionals;
+  return (
+    docker === 'docker' &&
+    compose === 'compose' &&
+    subcommand === 'up' &&
+    services.includes(name)
+  );
 }
 
 /** Runs `move` on each backend that node-app wrote, formats the files, and gives the next steps of `move` with the name of the migration before each. */

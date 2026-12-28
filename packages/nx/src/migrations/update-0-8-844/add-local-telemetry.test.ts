@@ -99,6 +99,53 @@ test('a backend whose serve runs on the host stays as it is, with a next step', 
   ]);
 });
 
+void test.each(
+  [
+    { command: 'docker compose up --build --watch backend', served: true },
+    {
+      command: 'docker compose up --build --watch backend issuer-loopback',
+      served: true,
+    },
+    {
+      command: 'docker compose up --build --watch issuer-loopback backend',
+      served: true,
+    },
+    {
+      command: 'docker compose --profile issuer up --build --watch backend',
+      served: true,
+    },
+    { command: 'docker compose up --build --watch issuer', served: false },
+    {
+      command: 'docker compose --profile backend up --watch issuer',
+      served: false,
+    },
+    { command: 'docker compose up --attach backend issuer', served: false },
+    { command: 'docker compose logs backend', served: false },
+  ],
+  ({ command, served }) =>
+    test(`a backend with the serve "${command}" ${served ? 'sends its telemetry to the collector' : 'gets a next step'}`, async () => {
+      const tree = await before();
+      updateJson(
+        tree,
+        `${root}/package.json`,
+        (manifest: { nx: { targets: Record<string, unknown> } }) => {
+          manifest.nx.targets['serve'] = { command };
+          return manifest;
+        },
+      );
+
+      const { nextSteps } = await addLocalTelemetry(tree);
+
+      assert.equal(nextSteps.length, served ? 0 : 1);
+      assert.equal(
+        generatedFile(tree, `${root}/.env`).includes(
+          `\n${endpoint}=http://telemetry-collector:4318\n`,
+        ),
+        served,
+      );
+    }),
+);
+
 test('a compose.yml that cannot be edited keeps the workspace as it is, with a next step', async () => {
   const tree = await before();
   tree.write(
