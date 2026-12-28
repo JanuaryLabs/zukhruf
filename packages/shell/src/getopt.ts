@@ -70,7 +70,7 @@ export interface Option {
 
 // What the options leave: the options in order, the words that are no option (only
 // those before `at` when the grammar permutes), and the index after the options and a
-// `--` that ends them; or an option the grammar does not have.
+// `--` that ends them; or an option the grammar does not have, with the options before it.
 export type Read =
   | {
       readonly kind: 'options';
@@ -78,7 +78,11 @@ export type Read =
       readonly operands: readonly number[];
       readonly at: number;
     }
-  | { readonly kind: 'unknown-option'; readonly option: string };
+  | {
+      readonly kind: 'unknown-option';
+      readonly option: string;
+      readonly options: readonly Option[];
+    };
 
 // A word with the quotes around all of it taken off.
 export const unquote = (word: string): string =>
@@ -156,7 +160,7 @@ export function readOptions(
       const option = grammar.long.find((long) => long.name === name);
       const attached = word.includes('=');
       if (option === undefined || (option.arg === 'none' && attached))
-        return { kind: 'unknown-option', option: `--${name}` };
+        return { kind: 'unknown-option', option: `--${name}`, options };
       const given = attached
         ? (token.value?.slice(name.length + 3) ?? null)
         : value(word.length, option.arg === 'required');
@@ -179,7 +183,7 @@ export function readOptions(
       const letter = word.charAt(k);
       const arg = arguments_(grammar.short, letter);
       if (arg === undefined)
-        return { kind: 'unknown-option', option: `-${letter}` };
+        return { kind: 'unknown-option', option: `-${letter}`, options };
       const option: Pick<Option, 'name' | 'sign' | 'at' | 'cluster'> = {
         name: `-${letter}`,
         sign: word.startsWith('+') ? '+' : '-',
@@ -196,7 +200,7 @@ export function readOptions(
         token.value === null &&
         mayBeEmpty(token.masked.slice(k + 1))
       )
-        return { kind: 'unknown-option', option: `-${letter}` };
+        return { kind: 'unknown-option', option: `-${letter}`, options };
       const given =
         arg === 'unless-option' &&
         k + 1 === word.length &&

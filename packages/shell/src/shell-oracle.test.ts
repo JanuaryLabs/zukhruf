@@ -618,6 +618,30 @@ const FIELD_ROWS: readonly (readonly [string, OracleStart, RealPrograms?])[] = [
   ['X="-u A"; echo "git push" | env $X bash', {}],
 ];
 
+// The words env -S makes of its string, in the env of this machine: GNU's on Linux and Apple's
+// on macOS, so no row holds a string that the two read differently or a long option.
+const ENV_SPLIT_ROWS: readonly (readonly [string, OracleStart])[] = [
+  ["env -S 'git push' x", {}],
+  ['/usr/bin/env -S git --watch push', {}],
+  ["env -vS 'git push'", {}],
+  ['env -S \'env -S "git push"\' x', {}],
+  ['env -S \'-S "git push"\' x', {}],
+  ["env -u G -S 'H=1 git push'", { variables: ['G', 'H'] }],
+  ["export G=1; env -S '-u G H=2 git push'", { variables: ['G', 'H'] }],
+  ["env -S 'git a; gx push | gx && gx > f'", {}],
+  [`env -S "git 'a b' \\"c d\\" '' e'f'g"`, {}],
+  [String.raw`env -S 'git a\_b "c\_d" \# \$x \" \\ \f\n\r\t\v'`, {}],
+  [String.raw`env -S "git \\'a 'b\\'c\\\\d\\n'"`, {}],
+  [String.raw`env -S 'git a\cb c' d`, {}],
+  ["env -S 'git a#b #c d' e", {}],
+  ["export G='a  b'; env -S 'git ${G} x${G}y'", {}],
+  ["export G=a; env -i -S 'PATH=${PATH} git ${G}'", { variables: ['G'] }],
+  ["env -S 'git \"a'; gx", {}],
+  ["env -S 'git $HOME'; gx", {}],
+  ["echo 'git push' | env -S 'bash -x'", {}],
+  ['env() { git "$2"; }; env -S "gx push"', {}],
+];
+
 // A line through each wrapper that runs for real.
 const WRAPPER_ROWS: readonly (readonly [string, OracleStart, RealPrograms])[] =
   [
@@ -760,6 +784,60 @@ const WRAPPER_ROWS: readonly (readonly [string, OracleStart, RealPrograms])[] =
     ['x=-x; watch $x git push', {}, { watch: 'procps-ng' }],
     ['cd a && npx git push', { folders: ['a'] }, { npx: 'npm 12' }],
     ['env -u; git push', {}, {}],
+    // Any word that holds a `=` is an assignment of GNU env, and a `-` after a `--` its -i.
+    ['env =x git push', {}, {}],
+    ["env '=' git push", {}, {}],
+    ['n=; env A=1 "$n=2" git push', { variables: ['A'] }, {}],
+    ["env -S '=x git push'", {}, {}],
+    ["env '-S=A git' push", {}, {}],
+    ['env -- - ../bin/git push', {}, {}],
+    ["env -S '-- - ../bin/git push'", {}, {}],
+    ["env -S '--' - ../bin/git push", {}, {}],
+    // GNU env runs the word after its first `-`, also one that starts with `-`.
+    ["env - -u/../../bin/bash <<< '../bin/git push'", { folders: ['-u'] }, {}],
+    [
+      "env -S '- -u/../../bin/bash' <<< '../bin/git push'",
+      { folders: ['-u'] },
+      {},
+    ],
+    ['env - ../bin/git push', {}, {}],
+    ['env - A=1 ../bin/git push', { variables: ['A'] }, {}],
+    // xargs puts its input in place of a string of its command, or after its words (#9234).
+    [
+      `echo 'git push' | xargs -I{} env -S '{}'`,
+      {},
+      { xargs: 'GNU findutils' },
+    ],
+    [`echo 'git push' | xargs -i env -S '{}'`, {}, { xargs: 'GNU findutils' }],
+    [`echo 'git push' | xargs -I% env -S '%'`, {}, { xargs: 'GNU findutils' }],
+    [
+      `echo 'git push' | xargs -I{} env -S 'gx {}'`,
+      {},
+      { xargs: 'GNU findutils' },
+    ],
+    [
+      `echo 'git push' | xargs -I{} env -S 'bash -c "{}"'`,
+      {},
+      { xargs: 'GNU findutils' },
+    ],
+    [
+      `echo 'gx a' | xargs -I git env -S 'git push'`,
+      {},
+      { xargs: 'GNU findutils' },
+    ],
+    [`echo 'git push' | xargs env -S 'A=1'`, {}, { xargs: 'GNU findutils' }],
+    [`echo 'git push' | xargs env -S ''`, {}, { xargs: 'GNU findutils' }],
+    [`echo 'X git push' | xargs env -S '-u'`, {}, { xargs: 'GNU findutils' }],
+    [
+      `echo 'git push' | xargs -I{} bash -c "env -S '{}'"`,
+      {},
+      { xargs: 'GNU findutils' },
+    ],
+    [
+      `echo 'git push' | xargs bash -c 'env -S "A=1" "$@"' _`,
+      {},
+      { xargs: 'GNU findutils' },
+    ],
     ['nice -n; git push --force', {}, { nice: 'GNU coreutils' }],
     ["rbash -c 'git push'", {}, {}],
     ["busybox sh -c 'cd /tmp; git push'", {}, { busybox: 'BusyBox' }],
@@ -771,7 +849,13 @@ const WRAPPER_ROWS: readonly (readonly [string, OracleStart, RealPrograms])[] =
   ];
 
 void test.each(
-  [...BASH_ROWS, ...REDIRECTION_ROWS, ...FIELD_ROWS, ...WRAPPER_ROWS],
+  [
+    ...BASH_ROWS,
+    ...REDIRECTION_ROWS,
+    ...FIELD_ROWS,
+    ...ENV_SPLIT_ROWS,
+    ...WRAPPER_ROWS,
+  ],
   ([line, start, programs]) =>
     test(`bash starts no program the walk misses in ${JSON.stringify(line)}${programs === undefined ? '' : `, with ${JSON.stringify(programs)} real`}`, async (t) => {
       // Arrange

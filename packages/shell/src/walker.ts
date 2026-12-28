@@ -151,6 +151,11 @@ export interface Walker {
   // whose known body this is.
   readonly unseenLayer: boolean;
   readonly repeated: boolean;
+  // Whether the program that started the process of this script may have changed the words of
+  // its command, which the walk still gives as written (xargs, #9234; sudo -s and -i, #11883).
+  // An env -S may take its program from any of them, so there it is a script the walk does
+  // not read (see pastSplits). Reading the words of both makes this field needless.
+  readonly rewritten: boolean;
   readonly script: Script;
   // The statements a `time` keyword holds, whose words begin with time's options.
   readonly timed: Set<Stmt>;

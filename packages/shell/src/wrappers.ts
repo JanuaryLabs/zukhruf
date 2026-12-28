@@ -73,7 +73,8 @@ export const baseName = (path: string): string =>
 // other options say (sudo -i and su -l in the user's home, sudo -R in another root, pnpm
 // -r in each package); it keeps the caller's folder where an operand would move it
 // (chroot --skip-chdir); or it sets the variables it names to values the walk does not
-// know (stdbuf -o, which preloads a library).
+// know (stdbuf -o, which preloads a library). env's `-` empties the environment and ends the
+// options to one of its owners only.
 type Meaning =
   | 'folder'
   | 'split'
@@ -82,6 +83,7 @@ type Meaning =
   | 'alone'
   | 'alone-without-value'
   | 'clear-environment'
+  | 'clear-environment-and-may-end'
   | 'unset'
   | 'read-environment'
   | 'preserve-environment'
@@ -818,7 +820,7 @@ export const WRAPPERS: ReadonlyMap<string, Wrapper> = new Map<string, Wrapper>([
         '-C': 'folder',
         '-S': 'split',
         '-i': 'clear-environment',
-        '-': 'clear-environment',
+        '-': 'clear-environment-and-may-end',
         '-u': 'unset',
         '--env0-from': 'read-environment',
         '-a': 'inert',
@@ -840,7 +842,9 @@ export const WRAPPERS: ReadonlyMap<string, Wrapper> = new Map<string, Wrapper>([
         '-\f': 'alone',
         '-\r': 'alone',
       },
-      { kind: 'assignments', pattern: /^[^=]+=/ },
+      // GNU env takes any word that holds a `=` (env.c main). Apple's env stops with an error
+      // at one with an empty name, which setenv refuses, so it starts no program there.
+      { kind: 'assignments', pattern: /=/ },
     ),
   ],
   [
@@ -1106,12 +1110,14 @@ export type EnvironmentEdit =
 // options name (null for one the walk does not know), each option with its value and what
 // it does to the environment; for npm, the index of its command in the words as npm
 // orders them (its options after the command move in front of it, and the `--` it drops
-// too); env's -S string, which the walk does not read; the script of a runner's -c option; for a runner in shell mode, the index of
-// the words it joins into a script; the shell npm starts with no command, which reads its
-// script from stdin; or an option its synopsis does not have, after which the walk cannot
-// tell an option's value from the command. An option's script and npm's shell have no
-// changes of the environment: no option of script, su or flock makes one, and npm's
-// --node-gyp is refused with either (npm-exec.ts).
+// too); the string of env's first -S, in the word before `next`, with the index of the word
+// that holds the -S, the letters before it in that word, and the variables that a -u before it
+// unsets, or a string that the walk does not know; the script of a runner's -c option; for a
+// runner in shell mode, the index of the words it joins into a script; the shell npm starts
+// with no command, which reads its script from stdin; or an option its synopsis does not have,
+// after which the walk cannot tell an option's value from the command. An option's script
+// and npm's shell have no changes of the environment: no option of script, su or flock
+// makes one, and npm's --node-gyp is refused with either (npm-exec.ts).
 export type Unwrapped =
   | {
       readonly kind: 'next';
@@ -1131,7 +1137,15 @@ export type Unwrapped =
       readonly kind: 'stdin';
       readonly folders: readonly (string | null)[];
     }
-  | { readonly kind: 'split' }
+  | {
+      readonly kind: 'split';
+      readonly string: string;
+      readonly at: number;
+      readonly cluster: string;
+      readonly next: number;
+      readonly edits: readonly EnvironmentEdit[];
+    }
+  | { readonly kind: 'unknown-text' }
   | {
       readonly kind: 'call';
       readonly script: string | null;
@@ -1265,7 +1279,7 @@ type Meant =
       readonly stay: boolean;
     }
   | { readonly kind: 'alone' }
-  | Extract<Unwrapped, { kind: 'split' | 'unknown-option' }>;
+  | Extract<Unwrapped, { kind: 'split' | 'unknown-text' | 'unknown-option' }>;
 
 // The word before `at` is the `--` that ended the options, as getopt's callers test it
 // (ssh's opt_terminated, sudo's got_end_of_args). A last option whose value is not there
@@ -1333,6 +1347,41 @@ function preservedBy(option: Option, words: readonly Token[]): Preserved {
   return { kind: 'all' };
 }
 
+// env at its first -S, null where `options` hold none. env reads the words it makes of the
+// string before those after it, so the options after the string are not read yet (see
+// pastSplits in walk.ts). Apple's env unsets a -u as it reads it, so before it reads the
+// ${NAME} of a later -S (env.c main), and GNU env once it has read every option
+// (unset_envvars). After a `-` Apple's env reads an -S, and GNU env a program of that name.
+function atSplit(
+  wrapper: CommandWrapper | SubcommandWrapper,
+  words: readonly Lexeme[],
+  from: number,
+  options: readonly Option[],
+  reading: Reading,
+): Extract<
+  Unwrapped,
+  { kind: 'split' | 'unknown-text' | 'unknown-option' }
+> | null {
+  const split = options.find(({ name }) => wrapper.meanings[name] === 'split');
+  if (split === undefined) return null;
+  const { value, at, cluster, next } = split;
+  const shifted = shifting(words.slice(from, next), reading);
+  if (shifted !== null) return shifted;
+  const before = options.slice(0, options.indexOf(split));
+  if (value === null || before.some(({ name }) => name === '-'))
+    return { kind: 'unknown-text' };
+  return {
+    kind: 'split',
+    string: value,
+    at,
+    cluster,
+    next,
+    edits: before
+      .filter(({ name }) => wrapper.meanings[name] === 'unset')
+      .map(({ value: name }) => ({ kind: 'unset', name })),
+  };
+}
+
 function meant(
   wrapper: CommandWrapper | SubcommandWrapper,
   words: readonly Lexeme[],
@@ -1351,6 +1400,8 @@ function meant(
   const assigned: EnvironmentEdit[] = [];
   for (;;) {
     const read = readOptions(wrapper.grammar, words, at);
+    const split = atSplit(wrapper, words, from, read.options, reading);
+    if (split !== null) return split;
     if (read.kind === 'unknown-option') return read;
     options.push(...read.options);
     at = read.at;
@@ -1392,8 +1443,6 @@ function meant(
       case 'folder':
         folders.push(option.value);
         break;
-      case 'split':
-        return { kind: 'split' };
       case 'call':
         call = { script: option.value };
         break;
@@ -1405,6 +1454,13 @@ function meant(
         break;
       case 'alone-without-value':
         if (option.value === null) alone = true;
+        break;
+      case 'clear-environment-and-may-end':
+        // GNU env runs the word after its first `-`, also one that starts with `-` (env.c
+        // main), and Apple's env goes on reading options there.
+        if (!alone && option.next !== at)
+          return { kind: 'unknown-option', option: option.name };
+        edits.push({ kind: 'clear' });
         break;
       case 'clear-environment':
         edits.push({ kind: 'clear' });
@@ -1424,6 +1480,8 @@ function meant(
       case 'stay':
         stay = true;
         break;
+      // atSplit returned at the first one.
+      case 'split':
       case 'inert':
       case 'walked':
         break;
@@ -1497,12 +1555,7 @@ function unwrapSubcommand(
   const name = unquote(word.written);
   if (wrapper.builtins.has(name)) return ends(null);
   const joined = (after: GrammarUnwrapped | null): GrammarUnwrapped | null => {
-    if (
-      after === null ||
-      after.kind === 'split' ||
-      after.kind === 'unknown-option'
-    )
-      return after;
+    if (after === null || !('folders' in after)) return after;
     const folders = [...before.folders, ...after.folders];
     if (after.kind === 'call') return { ...after, folders };
     const edits = [...before.edits, ...after.edits];
@@ -1542,12 +1595,7 @@ function unwrapSubcommand(
     if (shifted !== null) return ends(shifted);
     const again = unwrapSubcommand(wrapper, words, before.at + 1, reading);
     const after = again.next;
-    if (
-      after === null ||
-      after.kind === 'split' ||
-      after.kind === 'unknown-option'
-    )
-      return again;
+    if (after === null || !('folders' in after)) return again;
     return {
       ...again,
       next: joined({ ...after, folders: [word.value, ...after.folders] }),
@@ -1605,6 +1653,9 @@ function commandOptions(
     case 'rest':
       break;
     case 'assignments': {
+      // A `-` is an option of env's grammar, so one here stands after a `--`. GNU env still
+      // reads it as -i and goes on (env.c main), and Apple's env runs a program of that name.
+      if (written(j) === '-') return { kind: 'unknown-option', option: '-' };
       while (j < words.length && operands.pattern.test(nth(words, j).masked)) {
         edits.push({ kind: 'set', at: j });
         j += 1;
@@ -1670,12 +1721,7 @@ function commandOptions(
           at,
           reading,
         );
-      if (
-        after === null ||
-        after.kind === 'split' ||
-        after.kind === 'unknown-option'
-      )
-        return after;
+      if (after === null || !('folders' in after)) return after;
       folders.push(...after.folders);
       if (after.kind === 'next' && options.call !== null)
         return { kind: 'call', script: options.call.script, folders };

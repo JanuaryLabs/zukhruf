@@ -323,7 +323,8 @@ interface SimpleCommand {
    * positional parameter, so several Words may share one `node` and `text` (`$P`, `"$@"`), and an
    * unquoted expansion that is empty leaves no Word. A word whose fields the walk does not know is
    * one UnknownWord, and so is a field of an expanded value that holds a pattern where the shell
-   * matches it against the files (bash and sh; zsh under glob_subst or with `${~P}`).
+   * matches it against the files (bash and sh; zsh under glob_subst or with `${~P}`). Each word that
+   * env makes of its -S string is one Word too, with the `node` and `text` of the string's word.
    */
   readonly args: readonly Word[];
   /** The redirections of the statement. */
@@ -379,14 +380,19 @@ export interface UnwalkedScript {
   /** Tells an unwalked script from the other items. */
   readonly kind: 'unwalked';
   /**
-   * `depth`: past the nesting limit of 4, or a function call past the limit of 8 calls one
-   * in another. `unknown-text`: the text holds an expansion the walk cannot resolve, or it
-   * comes from a file or a program's output (`curl … | bash`), or it is the body of a
-   * function the walk cannot read (one a shell exported to this one with `export -f`, or
-   * one that two paths declare with two bodies).
+   * `depth`: past the nesting limit of 4, a fifth `-S` that env reads in turn, or a function
+   * call past the limit of 8 calls one in another. `unknown-text`: the text holds an
+   * expansion the walk cannot resolve, or it comes from a file or a program's output
+   * (`curl … | bash`), or it is the body of a function the walk cannot read (one a shell
+   * exported to this one with `export -f`, or one that two paths declare with two bodies),
+   * or it is an `-S` string of env whose words the walk cannot name: a `${VAR}` in it is not
+   * given as set, GNU's env and Apple's make different words of it, or it stands in a
+   * command whose words are not as written (the command of xargs, of `sudo -s` or of
+   * `sudo -i`, and each script inside it).
    * `unknown-option`: a wrapper, xargs, ssh, watch, su or docker has an option its
    * synopsis does not have, or a word of unknown value where an option may still stand,
    * before its command or script is fixed (`watch "$x" git push`, `pnpm exec -c "$x"`),
+   * or operands that its owners read differently (`env -- - git push`, `env - -u X git push`),
    * so the walk cannot tell the command after it.
    * `npm-environment`: npx or npm exec, whose environment on this machine (or the line on
    * another) may set a key of npm's config

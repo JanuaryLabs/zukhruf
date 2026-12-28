@@ -103,6 +103,7 @@ import {
 import type { ShellParser } from './shell-parser.ts';
 import { ShellSyntaxError } from './shell-syntax-error.ts';
 import type { ShellVariant } from './shell-variant.ts';
+import { splitString } from './split-string.ts';
 import { unread, unreadEnds, unreadFrom } from './unread.ts';
 import {
   type KeptPrefix,
@@ -203,8 +204,8 @@ function* atExit(walker: Walker, scope: Scope | undefined): Steps<void> {
 }
 
 // A nested shell runs a script that may start a shell again; past this depth the walk
-// yields an UnwalkedScript, as it does past as many scripts that eval, an alias or env -S
-// make, one in another.
+// yields an UnwalkedScript, as it does past as many scripts that eval or an alias makes, one
+// in another, and past as many -S that env reads in turn.
 const NESTED_DEPTH = 4;
 // fish is read as bash: a fish script that mvdan/sh cannot parse throws ShellSyntaxError.
 const SHELL_LANGUAGES = new Map<string, ShellVariant>([
@@ -265,6 +266,7 @@ interface ScriptStart {
   readonly remote: RemotePlace | null;
   readonly unseenLayer: boolean;
   readonly repeated: boolean;
+  readonly rewritten: boolean;
   readonly rereads: number;
   readonly outer: Walker | null;
   readonly oneRead: boolean;
@@ -299,6 +301,7 @@ export function* walkLine(
       remote: null,
       unseenLayer: false,
       repeated: false,
+      rewritten: false,
       rereads: 0,
       outer: null,
       oneRead: false,
@@ -324,6 +327,7 @@ function* walkScript(
     remote,
     unseenLayer,
     repeated,
+    rewritten,
     rereads,
     outer,
     oneRead,
@@ -365,6 +369,7 @@ function* walkScript(
     remote,
     unseenLayer,
     repeated,
+    rewritten,
     script,
     timed: new Set(),
     piped: new Map(),
@@ -378,8 +383,8 @@ function* walkScript(
     ignoresErrexit: outer?.ignoresErrexit ?? false,
   };
   const ends = yield* statements(walker, file.stmts, scope, filtered);
-  // A shell's own script ends where it exits, on any path; eval's text, an alias or env -S
-  // end in it.
+  // A shell's own script ends where it exits, on any path; eval's text and an alias end
+  // in it.
   if (outer !== null) return ends;
   walker.top = null;
   yield* atExit(walker, joined(ends));
@@ -1782,8 +1787,9 @@ type Change =
 
 // The variable of an operand that env or sudo reads as NAME=value: GNU env (env.c) and
 // sudo (parse_args.c) split it at its first `=` and set any name, `npm_config_script-shell`
-// too. Where the walk does not know the word, the name is the text before its first `=`
-// when that text has no quote, expansion or pattern; else the walk does not know it.
+// too, and GNU env an empty one. Where the walk does not know the word, the name is the text
+// before its first `=` when that text has no quote, expansion or pattern; else the walk does
+// not know it.
 function operandSetting(value: string | null, written: string): Setting {
   if (value !== null) {
     const eq = value.indexOf('=');
@@ -1898,19 +1904,23 @@ interface Taken {
   readonly to: number;
 }
 
-// What a script runs besides the program: env -S's string, which the walk does not read;
-// the script that a runner's -c gives sh (null when the
-// walk does not know it); the shell npm starts with no command, which reads its script
-// from stdin; the words after an option that the wrapper's synopsis does not have, or after a
-// word that may be an option or an assignment or that the shell may make none or several
-// words of, which the walk cannot read; or npm under an environment that may set a key of its
-// config that changes what it runs.
+// What a script runs besides the program: the words of an env -S whose string the walk does
+// not know (`unknown-text`), or past as many -S as NESTED_DEPTH (`depth`); the script that a
+// runner's -c gives sh (null when the walk does not know it); the shell npm starts with no
+// command, which reads its script from stdin; the words after an option that the wrapper's
+// synopsis does not have, or after a word that may be an option or an assignment or that the
+// shell may make none or several words of, which the walk cannot read; or npm under an
+// environment that may set a key of its config that changes what it runs.
 type Runs =
-  | { readonly kind: 'split' }
+  | { readonly kind: 'unknown-text' }
+  | { readonly kind: 'depth' }
   | { readonly kind: 'sh'; readonly script: string | null }
   | { readonly kind: 'stdin' }
   | { readonly kind: 'unknown-option' }
   | { readonly kind: 'npm-environment' };
+
+// An env at a -S whose string the walk knows (see pastSplits).
+type AtSplit = Extract<Unwrapped, { kind: 'split' }>;
 
 // npm exec (npx), and pnpm exec.
 type PackageRunner = 'npm' | 'pnpm exec';
@@ -1926,15 +1936,17 @@ type PackageRunner = 'npm' | 'pnpm exec';
 // runners that run the program, or the script of `runs`, whose config the environment may
 // set (see configuredRuns). `script` says a package manager may run a package.json script
 // of the program's name in its place (`pnpm nx`, `yarn nx`), a layer the walk does not read
-// in front of the program word (see mayBeShadowed).
-interface Found {
+// in front of the program word (see mayBeShadowed). `rewritten` says a wrapper may have changed
+// the words after it (see Walker.rewritten).
+interface Found<R = Runs | null> {
   readonly at: number;
   readonly script: boolean;
+  readonly rewritten: boolean;
   readonly wrappers: readonly Taken[];
   readonly runners: readonly PackageRunner[];
   readonly edits: readonly EnvironmentEdit[];
   readonly cwd: string | null;
-  readonly runs: Runs | null;
+  readonly runs: R;
   readonly words: readonly Lexeme[];
   readonly reads: number;
 }
@@ -1952,6 +1964,7 @@ const foundAt = (
   runners: [],
   edits: [],
   script: false,
+  rewritten: false,
   cwd: scope.cwd,
   runs: null,
   words,
@@ -1978,24 +1991,42 @@ function* npmParser(walker: Walker): Generator<NpmLoad, NpmParser, NpmParser> {
   return walker.npm.parser;
 }
 
+// The program of `given`, or the env -S that stands in front of it.
 function* program(
   walker: Walker,
   given: readonly Lexeme[],
   scope: Known,
   table: typeof WRAPPERS = WRAPPERS,
   timed = false,
-): Generator<NpmLoad, Found, NpmParser> {
-  let words = given;
-  const wrappers: Taken[] = [];
-  const runners: PackageRunner[] = [];
-  const edits: EnvironmentEdit[] = [];
-  let at = 0;
-  let cwd = scope.cwd;
-  let npm = false;
-  let script = false;
-  const found = (runs: Runs | null): Found => ({
+): Generator<NpmLoad, Found<Runs | AtSplit | null>, NpmParser> {
+  let start = foundAt(given, 0, [], scope);
+  if (timed) {
+    const options = unwrap(TIME_KEYWORD, given, 0).next;
+    if (options?.kind === 'unknown-option')
+      return { ...start, runs: { kind: 'unknown-option' } };
+    if (options?.kind === 'next' && options.at < given.length) {
+      const time = { name: 'time', from: 0, to: options.at };
+      start = foundAt(given, options.at, [time], scope);
+    }
+  }
+  return yield* pastWrappers(walker, start, table);
+}
+
+// The program past the wrappers from the word `start` stands at on.
+function* pastWrappers(
+  walker: Walker,
+  start: Found<unknown>,
+  table: typeof WRAPPERS,
+): Generator<NpmLoad, Found<Runs | AtSplit | null>, NpmParser> {
+  let { words, at, cwd, script, rewritten } = start;
+  const wrappers = [...start.wrappers];
+  const runners = [...start.runners];
+  const edits = [...start.edits];
+  let npm = runners.includes('npm');
+  const found = <R extends Runs | AtSplit | null>(runs: R): Found<R> => ({
     at,
     script,
+    rewritten,
     wrappers,
     runners,
     edits,
@@ -2004,15 +2035,6 @@ function* program(
     words,
     reads: npm ? words.length : at + 1,
   });
-  if (timed) {
-    const options = unwrap(TIME_KEYWORD, words, 0).next;
-    if (options?.kind === 'unknown-option')
-      return found({ kind: 'unknown-option' });
-    if (options?.kind === 'next' && options.at < words.length) {
-      wrappers.push({ name: 'time', from: 0, to: options.at });
-      at = options.at;
-    }
-  }
   for (;;) {
     const { written } = nth(words, at);
     const name = baseName(written);
@@ -2046,7 +2068,8 @@ function* program(
     if (runner !== null) runners.push(runner);
     if (next.kind === 'unknown-option')
       return found({ kind: 'unknown-option' });
-    if (next.kind === 'split') return found({ kind: 'split' });
+    if (next.kind === 'split' || next.kind === 'unknown-text')
+      return found(next);
     cwd = moved(cwd, next.folders);
     if (next.kind === 'call') return found({ kind: 'sh', script: next.script });
     if (next.kind === 'stdin') return found({ kind: 'stdin' });
@@ -2058,11 +2081,88 @@ function* program(
           next.at < words.length ? joinedScript(words.slice(next.at)) : null,
       });
     script ||= layered;
+    // sudo -s and -i join the words into a script for the user's shell and escape each special
+    // character but `$` (parse_args.c), so that shell expands a `$` in any of them (#11883).
+    rewritten ||=
+      name === 'sudo' &&
+      next.kind === 'next' &&
+      next.options.some(
+        (option) => option.name === '-s' || option.name === '-i',
+      );
     if (next.kind === 'reordered') words = next.words;
     wrappers.push({ name, from: at + 1, to: next.at });
     at = next.at;
   }
   return found(null);
+}
+
+// The walker of what the command of `found` starts.
+const startedBy = (walker: Walker, found: Found<unknown>): Walker =>
+  found.rewritten ? { ...walker, rewritten: true } : walker;
+
+// A word that a program makes of a part of `node`: one field, whatever it holds.
+const madeWord = (node: SyntaxWord, value: string): Lexeme => ({
+  node,
+  value,
+  written: value,
+  masked: value,
+  fields: [value],
+});
+
+// The program past each env -S in front of it. env puts the words of the string in place of
+// the option and the string, keeps the options before it and the words after it, and reads its
+// options again from there (coreutils src/env.c parse_split_string; Apple shell_cmds
+// env/envopts.c split_spaces). A string that env refuses leaves env as the program, as any
+// usage error does. The variables of the string are those env starts with, which `assigns`
+// and `scope` give. This is no text for the shell to read again (see splitCommand): that text
+// would lose the statement's redirections and pipe, and a function named env would get the
+// words of the string. The words after the string are read as their fields, since env may read
+// any of them now.
+function* pastSplits(
+  walker: Walker,
+  start: Found<Runs | AtSplit | null>,
+  assigns: readonly Assign[],
+  scope: Scope,
+): Generator<NpmLoad, Found, NpmParser> {
+  let found = start;
+  for (let splits = 0; ; splits += 1) {
+    const { words, runs } = found;
+    if (runs?.kind !== 'split') return { ...found, runs };
+    if (walker.rewritten || found.rewritten)
+      return { ...found, runs: { kind: 'unknown-text' } };
+    // A variable may hold the -S that names it, which env reads without end.
+    if (splits >= NESTED_DEPTH) return { ...found, runs: { kind: 'depth' } };
+    const { variables } = commandEnvironment(
+      walker,
+      words,
+      { ...found, edits: [...found.edits, ...runs.edits] },
+      assigns,
+      scope,
+    );
+    const split = splitString(runs.string, (name) => {
+      const value = variables.get(name);
+      return value?.kind === 'set' ? value.value : null;
+    });
+    if (split.kind === 'refused') return { ...found, runs: null };
+    if (split.kind === 'unknown')
+      return { ...found, runs: { kind: 'unknown-text' } };
+    const { node } = nth(words, runs.next - 1);
+    found = yield* pastWrappers(
+      walker,
+      {
+        ...found,
+        words: [
+          ...words.slice(0, runs.at),
+          ...(runs.cluster === ''
+            ? []
+            : [madeWord(nth(words, runs.at).node, `-${runs.cluster}`)]),
+          ...split.words.map((word) => madeWord(node, word)),
+          ...words.slice(runs.next).flatMap(eachField),
+        ],
+      },
+      WRAPPERS,
+    );
+  }
 }
 
 function redirection(
@@ -2091,7 +2191,7 @@ function simpleCommand(
   walker: Walker,
   stmt: Stmt,
   words: readonly Lexeme[],
-  found: Found,
+  found: Found<unknown>,
   assigns: readonly Assign[],
   scope: Scope,
   filtered: boolean,
@@ -2163,7 +2263,7 @@ function simpleCommand(
 function commandEnvironment(
   walker: Walker,
   words: readonly Lexeme[],
-  found: Found,
+  found: Found<unknown>,
   assigns: readonly Assign[],
   scope: Scope,
 ): Environment {
@@ -2219,7 +2319,7 @@ function joinedScript(words: readonly Lexeme[]): string | null {
 function splitCommand(
   walker: Walker,
   words: readonly Lexeme[],
-  found: Found,
+  found: Found<unknown>,
   assigns: readonly Assign[],
   refused: boolean,
 ): string | null {
@@ -2288,7 +2388,12 @@ function* fedShell(
   const timed = walker.timed.has(stmt);
   const fields = words.flatMap(eachField);
   if (fields.length === 0) return null;
-  const found = yield* program(walker, fields, scope, WRAPPERS, timed);
+  const found = yield* pastSplits(
+    walker,
+    yield* program(walker, fields, scope, WRAPPERS, timed),
+    assigns,
+    scope,
+  );
   const command = simpleCommand(
     walker,
     stmt,
@@ -2460,13 +2565,15 @@ function* programCall(
     if (by !== null) yield { kind: 'unwalked', reason: 'unknown-text', by };
     return ends;
   }
+  const started = yield* pastSplits(walker, found, assigns, scope);
+  // A function gets the words as the shell makes them, not those of env -S.
   const lookup = functionAt(words, timed, scope);
   if (lookup === undefined)
     return yield* programRuns(
       walker,
       stmt,
-      words,
-      found,
+      started.words,
+      started,
       assigns,
       scope,
       filtered,
@@ -2485,8 +2592,8 @@ function* programCall(
     const ran = yield* programRuns(
       walker,
       stmt,
-      words,
-      found,
+      started.words,
+      started,
       assigns,
       scope,
       filtered,
@@ -2529,12 +2636,12 @@ function* programCall(
   // Where the function may not be declared, the builtin or program of the name runs.
   const ends = merge(
     ran,
-    lookup.found.at === found.at && found.runs === null
+    lookup.found.at === started.at && started.runs === null
       ? yield* builtinCall(
           walker,
           stmt,
-          words,
-          found,
+          started.words,
+          started,
           command,
           assigns,
           other,
@@ -2543,8 +2650,8 @@ function* programCall(
       : yield* programRuns(
           walker,
           stmt,
-          words,
-          found,
+          started.words,
+          started,
           assigns,
           other,
           filtered,
@@ -2593,11 +2700,12 @@ function* programRuns(
     scope,
   );
   const runs = configuredRuns(found, command, environment);
+  const inside = startedBy(walker, found);
   if (runs !== null) {
     yield* npmShimmed(
       found,
       environment,
-      runner(walker, stmt, runs, command, scope, filtered),
+      runner(inside, stmt, runs, command, scope, filtered),
     );
     // The word that may be an option of `command` or of another precommand may name a
     // builtin instead, which may change anything of this shell.
@@ -2610,7 +2718,7 @@ function* programRuns(
   return yield* npmShimmed(
     found,
     environment,
-    builtinCall(walker, stmt, words, found, command, assigns, scope, filtered),
+    builtinCall(inside, stmt, words, found, command, assigns, scope, filtered),
   );
 }
 
@@ -2983,6 +3091,7 @@ function* functionBody(
     remote: walker.remote,
     unseenLayer: walker.unseenLayer,
     repeated: walker.repeated,
+    rewritten: walker.rewritten,
     script: declaration.script,
     timed: new Set(),
     piped: new Map(
@@ -3635,10 +3744,6 @@ function* runner(
   scope: Scope,
   filtered: boolean,
 ): Steps<void> {
-  if (runs.kind === 'unknown-option' || runs.kind === 'npm-environment') {
-    yield { kind: 'unwalked', reason: runs.kind, by };
-    return;
-  }
   if (runs.kind === 'stdin') {
     // The shell of npm exec with no command: with no tty, sh reads its script from stdin.
     const script = stdinScript(walker, stmt, scope);
@@ -3655,7 +3760,11 @@ function* runner(
       );
     return;
   }
-  if (runs.kind === 'split' || runs.script === null) {
+  if (runs.kind !== 'sh') {
+    yield { kind: 'unwalked', reason: runs.kind, by };
+    return;
+  }
+  if (runs.script === null) {
     yield { kind: 'unwalked', reason: 'unknown-text', by };
     return;
   }
@@ -4015,7 +4124,7 @@ function arrayCommand(
   return [...elements.map(quote), ...words].join(' ');
 }
 
-// Walks the text that eval, an alias, an array or env -S makes into a command, in `scope`:
+// Walks the text that eval, an alias or an array makes into a command, in `scope`:
 // the same shell, at the same depth. `by` is the command that makes it.
 function* reread(
   walker: Walker,
@@ -4053,6 +4162,7 @@ function* reread(
       remote: walker.remote,
       unseenLayer: walker.unseenLayer,
       repeated: walker.repeated,
+      rewritten: walker.rewritten,
       rereads: walker.rereads + 1,
       outer: walker,
       oneRead: false,
@@ -4628,6 +4738,7 @@ function* nested(
       remote: start.remote,
       unseenLayer: start.unseenLayer,
       repeated: walker.repeated || start.repeated,
+      rewritten: walker.rewritten,
       rereads: 0,
       outer: null,
       oneRead: start.oneRead,
@@ -4803,6 +4914,7 @@ function* startupFile(
           remote: start.remote,
           unseenLayer: start.unseenLayer,
           repeated: walker.repeated || start.repeated,
+          rewritten: walker.rewritten,
           rereads: 0,
           outer: walker,
           oneRead: false,
@@ -4880,7 +4992,16 @@ function* runs(
     if (after?.kind === 'unknown-option')
       yield { kind: 'unwalked', reason: 'unknown-option', by };
     else if (after?.kind === 'next')
-      yield* started(walker, stmt, words.slice(after.at), cwd, scope, filtered);
+      // xargs puts words of its input in place of a string of its command (-I, -i, -J) or
+      // after it, which the walk does not read (#9234).
+      yield* started(
+        { ...walker, rewritten: true },
+        stmt,
+        words.slice(after.at),
+        cwd,
+        scope,
+        filtered,
+      );
   } else if (name === 'ssh') {
     const after = programOptions(SSH, words);
     if (after?.kind === 'unknown-option') {
@@ -5029,7 +5150,7 @@ function* runs(
     } as const;
     if (variant !== undefined)
       yield* nestedShell(
-        walker,
+        startedBy(walker, found),
         stmt,
         command,
         variant,
@@ -5139,14 +5260,27 @@ function* started(
 }
 
 // The simple command that `found` names, started in a child process from `child`. Its words
-// are fields (see eachField), so the shell splits none of them again.
+// are fields (see eachField), so the shell splits none of them again. The walk does not know
+// what `by` or a container adds to the environment of the command, so a `${NAME}` of an env -S
+// there is known only where a wrapper of the command sets it.
 function* startedFrom(
   walker: Walker,
   stmt: Stmt,
-  found: Found,
+  start: Found<Runs | AtSplit | null>,
   child: Scope,
   filtered: boolean,
 ): Steps<void> {
+  const found = yield* pastSplits(
+    walker,
+    start,
+    [],
+    startScope(
+      ELSEWHERE.cwd,
+      ELSEWHERE.environment,
+      child.options.variant,
+      null,
+    ),
+  );
   const { words } = found;
   const command = simpleCommand(
     walker,
@@ -5169,12 +5303,13 @@ function* startedFrom(
     child,
   );
   const configured = configuredRuns(found, command, environment);
+  const inside = startedBy(walker, found);
   yield* npmShimmed(
     found,
     environment,
     configured === null
-      ? runs(walker, stmt, words.slice(found.at), command, child, filtered)
-      : runner(walker, stmt, configured, command, child, filtered),
+      ? runs(inside, stmt, words.slice(found.at), command, child, filtered)
+      : runner(inside, stmt, configured, command, child, filtered),
   );
 }
 

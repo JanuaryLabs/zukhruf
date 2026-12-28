@@ -465,7 +465,6 @@ suite('walk', () => {
     [
       ['eval of a word it does not know', 'eval "$x"', 'eval'],
       ['env -S of a string it does not know', 'env -S "$x"', 'env'],
-      ['env -S of a string it knows', "env -S 'git push'", 'env'],
       ['npx -c of a script it does not know', 'npx -c "$x"', 'npx'],
       [
         'npm exec --call of a script it does not know',
@@ -486,6 +485,390 @@ suite('walk', () => {
         assert.deepEqual([last.reason, last.by.name], ['unknown-text', by]);
       }),
   );
+
+  // env -S puts the words of its string in place of the option and the string, and goes on
+  // reading its options from them (coreutils src/env.c parse_split_string; Apple shell_cmds
+  // env/envopts.c split_spaces).
+  void test.each(
+    [
+      ['a string', "env -S 'git push'", ['git', 'push']],
+      [
+        'a shebang with options of the program after the string',
+        '/usr/bin/env -S node --import ./a.ts --import ./b.ts x.js',
+        ['node', '--import', './a.ts', '--import', './b.ts', 'x.js'],
+      ],
+      [
+        'a string that holds options of the program',
+        "env -S 'node --watch' x.js",
+        ['node', '--watch', 'x.js'],
+      ],
+      ['a string in the word of -S', "env -S'node x'", ['node', 'x']],
+      ['a string in a cluster', "env -iS 'node x'", ['node', 'x']],
+      ['--split-string=', "env --split-string='node x' y", ['node', 'x', 'y']],
+      ['--split-string', "env --split-string 'node x' y", ['node', 'x', 'y']],
+      ['an empty string', "env -S '' -i node x", ['node', 'x']],
+      ['-S in the string of -S', `env -S '-S "node a"' b`, ['node', 'a', 'b']],
+      ['-S after -S', "env -S -i -S 'node x'", ['node', 'x']],
+      [
+        'the blanks between words',
+        "env -S ' node\ta\nb\vc\fd\re  f '",
+        ['node', 'a', 'b', 'c', 'd', 'e', 'f'],
+      ],
+      [
+        'quotes',
+        `env -S "node 'a b' \\"c d\\" '' \\"e'f\\" 'g\\"h' i'j'k"`,
+        ['node', 'a b', 'c d', '', "e'f", 'g"h', 'ijk'],
+      ],
+      [
+        'each escape outside quotes',
+        String.raw`env -S 'node a\_b\_ c \# \$x \" \\ d\fe\nf\rg\th\vi'`,
+        ['node', 'a', 'b', 'c', '#', '$x', '"', '\\', 'd\fe\nf\rg\th\vi'],
+      ],
+      [
+        'an escaped single quote outside quotes',
+        String.raw`env -S "node \\'a"`,
+        ['node', "'a"],
+      ],
+      [
+        'each escape in double quotes',
+        String.raw`env -S 'node "a\_b\#\$x\"\\\fc\nd\re\tf\vg"'`,
+        ['node', 'a b#$x"\\\fc\nd\re\tf\vg'],
+      ],
+      [
+        'the two escapes in single quotes, and no other',
+        String.raw`env -S "node 'a\\'b\\\\c\\_d\\ne\${HOME}'"`,
+        ['node', String.raw`a'b\c\_d\ne${'$'}{HOME}`],
+      ],
+      [
+        String.raw`a \c, which ends the string`,
+        String.raw`env -S 'node a\cb c' d`,
+        ['node', 'a', 'd'],
+      ],
+      [
+        'a comment, which ends the string',
+        "env -S 'node a#b #c d' e",
+        ['node', 'a#b', 'e'],
+      ],
+      [
+        'the operators of a shell, which are plain characters to env',
+        "env -S 'node a; git push | b && c > d `f` *' g",
+        [
+          ...['node', 'a;', 'git', 'push', '|', 'b', '&&', 'c', '>', 'd'],
+          ...['`f`', '*', 'g'],
+        ],
+      ],
+      [
+        'a variable the environment sets',
+        "export P='a  b'; env -S 'node ${P} x${P}y'",
+        ['node', 'a  b', 'xa  by'],
+      ],
+      [
+        'a variable that the command sets',
+        "P=a env -S 'node ${P}'",
+        ['node', 'a'],
+      ],
+      [
+        'a variable that an env before it sets',
+        "env P=a env -S 'node ${P}'",
+        ['node', 'a'],
+      ],
+      // Both owners empty the environment after they read every option.
+      [
+        'a variable that an env -i before -S does not unset yet',
+        "export P=a; env -i -S 'node ${P}'",
+        ['node', 'a'],
+      ],
+      [
+        'an empty variable inside a word',
+        `export P=; env -S 'node a\${P} "\${P}"'`,
+        ['node', 'a', ''],
+      ],
+      [
+        'a word after the string that makes two fields',
+        "x='A=1 git'; env -S '-u B' $x push",
+        ['git', 'push'],
+      ],
+      ['a wrapper in the string', "env -S 'nice -n 5' node x", ['node', 'x']],
+      ['npx before env', "npx env -S 'node --yes' x", ['node', '--yes', 'x']],
+      // GNU env takes any word that holds a `=` for an assignment (env.c main).
+      ['a word that starts with =', "env -S '=x node a'", ['node', 'a']],
+      [
+        'a word that starts with = after -S',
+        "env '-S=A node' a",
+        ['node', 'a'],
+      ],
+      ['a string that env refuses', `env -S 'node "a'`, null],
+      ['an unknown escape', String.raw`env -S 'node \q'`, null],
+      ['a backslash at the end', String.raw`env -S 'node a\'`, null],
+      [
+        String.raw`a \c in double quotes`,
+        String.raw`env -S 'node "a\cb"'`,
+        null,
+      ],
+      ['a $ without braces', "env -S 'node $HOME'", null],
+      ['a ${ with no name', "env -S 'node ${1}'", null],
+    ] as const,
+    ([shape, text, command]) =>
+      test(`reads env -S of ${shape} as env does`, async () => {
+        // Act
+        const items = await Array.fromAsync(
+          new ShellParser(SH_SYNTAX).parse(text, 'bash').walk(START),
+        );
+
+        // Assert
+        const ran = items.flatMap((item) => {
+          if (item.kind === 'script') return [];
+          if (item.kind !== 'program') return [item.kind];
+          if (item.name === 'export') return [];
+          return [[item.program, ...item.args].map(wordText)];
+        });
+        // env stops with a usage error on a string it refuses, so it is the program that
+        // runs, with its words as written.
+        const refused = [
+          'env',
+          '-S',
+          text.slice("env -S '".length, -"'".length),
+        ];
+        assert.deepEqual(ran, [command ?? refused]);
+      }),
+  );
+
+  test('gives the command of env -S the environment and folder of the options in its string', async () => {
+    // Act
+    const [command] = await programs(
+      "env -u HOME -S '-i -C /a A=1 node' > log",
+      START,
+    );
+
+    // Assert
+    assert.equal(command?.name, 'node');
+    assert.equal(command.place.kind, 'local');
+    assert.deepEqual(command.place.environment, {
+      variables: new Map([['A', setTo('1')]]),
+      rest: 'unset',
+    });
+    assert.equal(command.place.cwd, '/a');
+    assert.deepEqual(
+      command.wrappers.map(({ name, words }) => [name, ...words.map(wordText)]),
+      [['env', '-u', 'HOME', '-i', '-C', '/a', 'A=1']],
+    );
+    assert.deepEqual(
+      command.redirects.map(({ op }) => op),
+      ['>'],
+    );
+  });
+
+  void test.each(
+    [
+      [
+        'a shell that a pipe feeds',
+        "echo 'git push' | env -S 'bash -x'",
+        ['echo git push', 'bash -x', 'git push'],
+      ],
+      [
+        'a command that find starts',
+        "find . -exec env -S 'git push' ';'",
+        ['find . -exec env -S git push ;', 'git push'],
+      ],
+      [
+        'a program that docker starts',
+        "docker run img env -S 'git push'",
+        ['docker run img env -S git push', 'git push'],
+      ],
+      ['sudo in front of it', "sudo env -S 'git push'", ['git push']],
+      [
+        'a sudo -s that ended before it',
+        "sudo -s gx; env -S 'git push'",
+        ['gx', 'git push'],
+      ],
+      [
+        'a function named env, which gets the words as the shell makes them',
+        `env() { git "$2"; }; env -S 'a b'`,
+        ['env -S a b', 'git a b'],
+      ],
+    ] as const,
+    ([shape, text, expected]) =>
+      test(`reads env -S with ${shape}`, async () => {
+        // Act
+        const items = await Array.fromAsync(
+          new ShellParser(SH_SYNTAX).parse(text, 'bash').walk(START),
+        );
+
+        // Assert
+        const seen = items.flatMap((item) => {
+          if (item.kind === 'script') return [];
+          return item.kind === 'program'
+            ? [[item.program, ...item.args].map(wordText).join(' ')]
+            : [item.kind];
+        });
+        assert.deepEqual(seen, expected);
+      }),
+  );
+
+  void test.each(
+    [
+      ['a variable that is not set', "env -S 'node ${P}'"],
+      ['a variable that is not set in a word', "env -S 'node a${P}'"],
+      [
+        'a variable whose value the walk does not know',
+        "export P=$(a); env -S 'node ${P}'",
+      ],
+      // Apple's env unsets as it reads -u, before -S (env.c main); GNU env after every
+      // option (unset_envvars).
+      [
+        'a variable that a -u before it unsets',
+        "export P=a; env -u P -S 'node ${P}'",
+      ],
+      // A blank after a backslash is itself to Apple's env, and an error to GNU env.
+      ['an escaped blank', String.raw`env -S 'node a\ b'`],
+      // GNU env makes an empty word of an empty variable, and Apple's env none.
+      ['an empty variable alone in a word', "export P=; env -S 'node ${P}'"],
+      // Apple's env reads options after a `-`, and GNU env the program.
+      ['a string after a -', "env - -S 'node x'"],
+      // The environment of what xargs, find and docker start is not the line's.
+      [
+        'a variable in what xargs starts',
+        "export P=a; xargs env -S 'node ${P}'",
+      ],
+      [
+        'a variable in a container',
+        "export P=a; docker run img env -S 'node ${P}'",
+      ],
+    ] as const,
+    ([shape, text]) =>
+      test(`yields an unwalked script for env -S with ${shape}`, async () => {
+        // Act
+        const items = await Array.fromAsync(
+          new ShellParser(SH_SYNTAX).parse(text, 'bash').walk(START),
+        );
+
+        // Assert
+        const last = items.at(-1);
+        assert.equal(last?.kind, 'unwalked');
+        assert.deepEqual([last.reason, last.by.name], ['unknown-text', 'env']);
+        assert.ok(
+          !items.some(
+            (item) => item.kind === 'program' && item.name === 'node',
+          ),
+        );
+      }),
+  );
+
+  // xargs puts words of its input in the command it starts (-I, -i, -J) or after it, which
+  // the walk does not read (#9234), and sudo -s and -i give the words to the user's shell,
+  // which expands each `$` in them (#11883), so the walk names no program behind an env -S
+  // there.
+  void test.each(
+    [
+      ["xargs -I{} env -S '{}'", ['xargs -I{} env -S {}', 'env -S {}']],
+      ["sudo -s env -S '$SHELL push'", ['env -S $SHELL push']],
+      ["sudo -i env -S '$SHELL push'", ['env -S $SHELL push']],
+      ["sudo --shell env -S 'git push'", ['env -S git push']],
+      ["sudo -u me --login env -S 'git push'", ['env -S git push']],
+      ["sudo -s nice env -S 'git push'", ['env -S git push']],
+      ["env -S 'sudo -s env -S git' push", ['env -S git push']],
+      [
+        `sudo -s bash -c 'env -S "git push"'`,
+        ['bash -c env -S "git push"', 'env -S git push'],
+      ],
+      [
+        `sudo -s flock f -c 'env -S "git push"'`,
+        ['flock f -c env -S "git push"', 'env -S git push'],
+      ],
+      [
+        "find . -exec sudo -s env -S 'git push' ';'",
+        ['find . -exec sudo -s env -S git push ;', 'env -S git push'],
+      ],
+      [
+        `docker exec c sudo -s bash -c 'env -S "git push"'`,
+        ['docker exec c sudo -s bash -c env -S "git push"', 'env -S git push'],
+      ],
+      ["xargs -i env -S '{}'", ['xargs -i env -S {}', 'env -S {}']],
+      ["xargs -I% env -S '%'", ['xargs -I% env -S %', 'env -S %']],
+      ["xargs -J X env -S 'X'", ['xargs -J X env -S X', 'env -S X']],
+      [
+        "xargs -I{} env -S 'gx {}'",
+        ['xargs -I{} env -S gx {}', 'env -S gx {}'],
+      ],
+      [
+        `xargs -I{} env -S 'bash -c "{}"'`,
+        ['xargs -I{} env -S bash -c "{}"', 'env -S bash -c "{}"'],
+      ],
+      [
+        "xargs -I git env -S 'git push'",
+        ['xargs -I git env -S git push', 'env -S git push'],
+      ],
+      ["xargs env -S 'A=1'", ['xargs env -S A=1', 'env -S A=1']],
+      ["xargs env -S ''", ['xargs env -S ', 'env -S ']],
+      ["xargs env -S '-u'", ['xargs env -S -u', 'env -S -u']],
+      ["xargs env -S 'git push'", ['xargs env -S git push', 'env -S git push']],
+      [
+        "xargs nice env -S 'git push'",
+        ['xargs nice env -S git push', 'env -S git push'],
+      ],
+      ["env -S 'xargs env -S {}'", ['xargs env -S {}', 'env -S {}']],
+      [
+        "xargs find . -exec env -S 'git push' ';'",
+        [
+          'xargs find . -exec env -S git push ;',
+          'find . -exec env -S git push ;',
+          'env -S git push',
+        ],
+      ],
+      [
+        `xargs -I{} bash -c "env -S '{}'"`,
+        ["xargs -I{} bash -c env -S '{}'", "bash -c env -S '{}'", 'env -S {}'],
+      ],
+      [
+        `xargs bash -c 'env -S "A=1" "$@"' _`,
+        [
+          'xargs bash -c env -S "A=1" "$@" _',
+          'bash -c env -S "A=1" "$@" _',
+          'env -S A=1',
+        ],
+      ],
+      [
+        `xargs -I{} bash -c 'f() { eval "env -S {}"; }; f'`,
+        [
+          'xargs -I{} bash -c f() { eval "env -S {}"; }; f',
+          'bash -c f() { eval "env -S {}"; }; f',
+          'f',
+          'eval env -S {}',
+          'env -S {}',
+        ],
+      ],
+    ] as const,
+    ([text, expected]) =>
+      test(`yields an unwalked script for an env -S whose words are not as written in ${JSON.stringify(text)}`, async () => {
+        // Act
+        const items = await Array.fromAsync(
+          new ShellParser(SH_SYNTAX).parse(text, 'bash').walk(START),
+        );
+
+        // Assert
+        const seen = items.flatMap((item) => {
+          if (item.kind === 'script') return [];
+          return item.kind === 'unwalked'
+            ? [`${item.reason} by ${item.by.name}`]
+            : [[item.program, ...item.args].map(wordText).join(' ')];
+        });
+        assert.deepEqual(seen, [...expected, 'unknown-text by env']);
+      }),
+  );
+
+  test('yields an unwalked script for an env -S that makes itself again without end', async () => {
+    // Act
+    const items = await Array.fromAsync(
+      new ShellParser(SH_SYNTAX)
+        .parse("export P='-S${P}'; env -S '${P}'", 'bash')
+        .walk(START),
+    );
+
+    // Assert
+    const last = items.at(-1);
+    assert.equal(last?.kind, 'unwalked');
+    assert.deepEqual([last.reason, last.by.name], ['depth', 'env']);
+  });
 
   void test.each(
     [
@@ -831,6 +1214,55 @@ suite('walk', () => {
         'timeout bogus git push',
         'unknown-option',
         'timeout',
+      ],
+      // GNU env reads a `-` after a `--` as -i and goes on (env.c main), and Apple's env runs
+      // a program of that name.
+      ['env with a - after --', 'env -- - git push', 'unknown-option', 'env'],
+      [
+        'env -S with a - after -- in its string',
+        "env -S '-- - git push'",
+        'unknown-option',
+        'env',
+      ],
+      [
+        'env -S with a -- in its string and a - after it',
+        "env -S '--' - git push",
+        'unknown-option',
+        'env',
+      ],
+      // After a `-`, GNU env runs the next word, also one that starts with `-` (env.c main), and
+      // Apple's env reads that word as an option.
+      ['env with a - after -', 'env - - git push', 'unknown-option', 'env'],
+      [
+        'env with an option after -',
+        'env - -u X git push',
+        'unknown-option',
+        'env',
+      ],
+      ['env with a -- after -', 'env - -- git push', 'unknown-option', 'env'],
+      [
+        'env with --help after -',
+        'env - --help git push',
+        'unknown-option',
+        'env',
+      ],
+      [
+        'env -S with a - after - in its string',
+        "env -S '- - git push'",
+        'unknown-option',
+        'env',
+      ],
+      [
+        'env -S with an option after - in its string',
+        "env -S '- -u git push'",
+        'unknown-option',
+        'env',
+      ],
+      [
+        'env -S with a - in its string and an option after it',
+        "env -S '-' -u X git push",
+        'unknown-option',
+        'env',
       ],
       [
         'ssh -F, whose config file may name a ProxyCommand',
@@ -1658,6 +2090,33 @@ suite('walk', () => {
     [
       ['a quoted value of an option', 'env -u "$x" git push', ['git push']],
       ['a quoted env operand', 'env A="$x" git push', ['git push']],
+      // GNU env takes any word that holds a = for an assignment (env.c main), and Apple's env
+      // stops where the name is empty, and starts nothing.
+      // Both owners read these alike: a `-` with no option after it is -i.
+      ['a program after the - of env', 'env - git push', ['git push']],
+      [
+        'an operand and a program after the - of env',
+        'env - A=1 git push',
+        ['git push'],
+      ],
+      [
+        'a program after -i and the - of env',
+        'env -i - git push',
+        ['git push'],
+      ],
+      ['a program after the - of env -S', "env -S '-' git push", ['git push']],
+      ['an env operand that starts with =', 'env =x git push', ['git push']],
+      ['an env operand that is a =', "env '=' git push", ['git push']],
+      [
+        'an env operand that starts with an empty value and a =',
+        'n=; env A=1 "$n=2" git push',
+        ['git push'],
+      ],
+      [
+        'an env operand that starts with = and holds an unknown value',
+        'env "=$x" git push',
+        ['git push'],
+      ],
       ['a known duration', 'T=5; timeout $T git push', ['git push']],
       // bash 5.3.9 with GNU env runs git push for both.
       [
