@@ -24,8 +24,10 @@ import { apiProxyTarget, unpairedPort } from '../react-app/files.ts';
 import { appPackageVersions as versions } from '../versions.ts';
 import {
   apiTs,
+  constantUiMountCode,
   legacyUiMount,
   uiMount,
+  uiMountCode,
   uiRootEnvTs,
   uiRouteImport,
   uiRouteTs,
@@ -45,7 +47,7 @@ export interface PairOptions {
 
 /**
  * app.ts mounts the UI route only when UI_ROOT is set, and env.ts declares it.
- * The mount that pair wrote before UI_ROOT is replaced.
+ * An older mount of pair is replaced.
  */
 function mountUi(tree: Tree, apiRoot: string): void {
   const appPath = `${apiRoot}/src/app.ts`;
@@ -53,9 +55,13 @@ function mountUi(tree: Tree, apiRoot: string): void {
   if (app === null) {
     throw new Error(`${appPath} does not exist.`);
   }
-  if (app.includes(legacyUiMount)) {
-    tree.write(appPath, app.replace(legacyUiMount, uiMount));
-  } else if (!app.includes(uiRouteImport)) {
+  if (app.includes(uiRouteImport)) {
+    const moved = app
+      .replace(legacyUiMount, uiMount)
+      .replace(constantUiMountCode, uiMountCode);
+    // Without its constant, another line that reads uiRoot does not compile.
+    if (moved !== app && !/\buiRoot\b/.test(moved)) tree.write(appPath, moved);
+  } else {
     insertAt(
       tree,
       appPath,

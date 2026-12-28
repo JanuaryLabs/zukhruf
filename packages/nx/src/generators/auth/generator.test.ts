@@ -28,7 +28,12 @@ import { tofuOnPath } from '../../testing/tofu.ts';
 import { stackModuleSource } from '../dokploy/files.ts';
 import dokployGenerator from '../dokploy/generator.ts';
 import nodeAppGenerator from '../node-app/generator.ts';
-import { legacyUiMount, uiMount } from '../pair/files.ts';
+import {
+  constantUiMountCode,
+  legacyUiMount,
+  uiComment,
+  uiMount,
+} from '../pair/files.ts';
 import pairGenerator from '../pair/generator.ts';
 import prismaGenerator from '../prisma/generator.ts';
 import reactAppGenerator from '../react-app/generator.ts';
@@ -206,6 +211,10 @@ test('the factory and the CLI config load no env.ts and no startup.ts', async ()
 void test.each(
   [
     [uiMount, 'the UI_ROOT mount'],
+    [
+      `${uiComment}${constantUiMountCode}`,
+      'the mount with a constant for UI_ROOT',
+    ],
     [legacyUiMount, 'the mount before UI_ROOT'],
   ] as const,
   ([mount, version]) =>

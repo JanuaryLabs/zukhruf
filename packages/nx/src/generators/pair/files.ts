@@ -31,8 +31,18 @@ export const uiComment = `${uiMountComment} Unset, there
 // is no UI route.
 `;
 
+/** The code of the UI mount, below its comment. */
+export const uiMountCode = `if (process.env.UI_ROOT !== undefined) {
+  await (
+    await ${uiRouteImport}
+  ).default(app, process.env.UI_ROOT);
+}`;
+
 /** The lines of app.ts that mount the UI route of pair. */
-export const uiMount = `${uiComment}const uiRoot = process.env.UI_ROOT;
+export const uiMount = `${uiComment}${uiMountCode}`;
+
+/** The code of the UI mount as pair wrote it before #11894, below the same comment; a second run replaces it. */
+export const constantUiMountCode = `const uiRoot = process.env.UI_ROOT;
 if (uiRoot !== undefined) {
   await (await ${uiRouteImport}).default(app, uiRoot);
 }`;

@@ -435,6 +435,10 @@
     "inline-address-and-default-shutdown": {
       "description": "src/server.ts of a backend gives serve() port: Number(process.env.PORT) and hostname: process.env.HOST, with no constant for either, because src/env.ts validates both (#11893). shutdownTelemetry becomes the default export of src/instrumentation.ts, and src/server.ts imports it so; the two files move together or not at all. A server.ts that lost the lines of node-app, or that reads port or hostname elsewhere too, keeps its constants, with a next step. When server.ts or instrumentation.ts has shutdownTelemetry in another line, or a third file imports it by name, the export stays, with a next step. A backend that has both new forms stays with no step.",
       "implementation": "./dist/migrations/inline-address-and-default-shutdown/inline-address-and-default-shutdown.js"
+    },
+    "inline-ui-root": {
+      "description": "src/app.ts of a paired backend mounts the UI route with process.env.UI_ROOT and no constant between, because zukhruf/no-process-env-alias refuses a constant that only renames a variable (#11894). An app.ts with a constant for UI_ROOT that pair did not write, or that another line reads too, stays, with a next step. One with the new lines, or with no UI route, stays with no step.",
+      "implementation": "./dist/migrations/inline-ui-root/inline-ui-root.js"
     }
   },
   "packageJsonUpdates": {

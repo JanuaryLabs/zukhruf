@@ -16,12 +16,18 @@ import {
 import { lintManifests } from '../../testing/lint-manifests.ts';
 import { lintNodeEnv } from '../../testing/lint-node-env.ts';
 import { captureLogs } from '../../testing/logger.ts';
+import { replaceText } from '../../testing/replace-in.ts';
 import libraryGenerator from '../library/generator.ts';
 import nodeAppGenerator from '../node-app/generator.ts';
 import prismaGenerator from '../prisma/generator.ts';
 import reactAppGenerator from '../react-app/generator.ts';
 import { appPackageVersions } from '../versions.ts';
-import { legacyUiMount } from './files.ts';
+import {
+  constantUiMountCode,
+  legacyUiMount,
+  uiComment,
+  uiMount,
+} from './files.ts';
 import pairGenerator from './generator.ts';
 
 test('the web gets the client of the api, and the api serves the web build', async () => {
@@ -288,7 +294,7 @@ test('app.ts mounts the UI route only when UI_ROOT is set, and env.ts declares i
   const app = tree.read('apps/backend/src/app.ts', 'utf-8') ?? '';
   assert.match(
     app,
-    /^const uiRoot = process\.env\.UI_ROOT;\nif \(uiRoot !== undefined\) \{\n {2}await \(await import\('\.\/routes\/ui\.route\.ts'\)\)\.default\(app, uiRoot\);\n\}\n\napp\.notFound/m,
+    /^if \(process\.env\.UI_ROOT !== undefined\) \{\n {2}await \(\n {4}await import\('\.\/routes\/ui\.route\.ts'\)\n {2}\)\.default\(app, process\.env\.UI_ROOT\);\n\}\n\napp\.notFound/m,
   );
   assert.equal(app.split("import('./routes/ui.route.ts')").length, 2);
   assert.match(
@@ -318,24 +324,45 @@ test('the UI route reads index.html of UI_ROOT at startup, and the process exits
   assert.doesNotMatch(uiRoute, /process\.env/);
 });
 
-test('a mount that pair wrote before UI_ROOT is replaced, not doubled', async () => {
+/** Pairs an api whose app.ts has `mount` already, and gives its app.ts. */
+async function pairOver(mount: string): Promise<string> {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
   await reactAppGenerator(tree, { directory: 'apps/web' });
-  tree.write(
+  replaceText(
+    tree,
     'apps/backend/src/app.ts',
-    (tree.read('apps/backend/src/app.ts', 'utf-8') ?? '').replace(
-      '\napp.notFound((c) =>',
-      `\n${legacyUiMount}\n\napp.notFound((c) =>`,
-    ),
+    '\napp.notFound((c) =>',
+    `\n${mount}\n\napp.notFound((c) =>`,
   );
 
   await pairGenerator(tree, { api: 'apps/backend', web: 'apps/web' });
 
-  const app = tree.read('apps/backend/src/app.ts', 'utf-8') ?? '';
-  assert.doesNotMatch(app, /pair fixed the path/);
+  return generatedFile(tree, 'apps/backend/src/app.ts');
+}
+
+void test.each(
+  [
+    ['before UI_ROOT', legacyUiMount],
+    ['with a constant for UI_ROOT', `${uiComment}${constantUiMountCode}`],
+  ] as const,
+  ([label, mount]) =>
+    test(`a mount that pair wrote ${label} is replaced, not doubled`, async () => {
+      const app = await pairOver(mount);
+
+      assert.ok(app.includes(`\n${uiMount}\n\napp.notFound((c) =>`), app);
+      assert.doesNotMatch(app, /pair fixed the path|uiRoot/);
+      assert.equal(app.split("import('./routes/ui.route.ts')").length, 2);
+    }),
+);
+
+test('a mount whose constant another line reads too stays, and is not doubled', async () => {
+  const mount = `${uiComment}${constantUiMountCode}\nconsole.log(uiRoot);`;
+
+  const app = await pairOver(mount);
+
+  assert.ok(app.includes(mount), app);
   assert.equal(app.split("import('./routes/ui.route.ts')").length, 2);
-  assert.match(app, /\.default\(app, uiRoot\);/);
 });
 
 test('the code that pair writes reads no NODE_ENV', async () => {
