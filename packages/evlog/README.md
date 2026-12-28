@@ -206,7 +206,7 @@ An `AllowedFields` list decides two more things that are easy to miss:
 
 - **`traceId`, `spanId`, `version` and `commitHash` leave only when the list has them.** evlog's OTLP adapter reads them from the event to link the log to its trace and to name the release.
 
-In a server, the sinks live as long as the process. Call their flushes from the shutdown hook (the `onSignal` of terminus in the preset), and before `process.exit()` after a fatal boot error:
+In a server, the sinks live as long as the process. Call their flushes from the cleanup stack of the program, as the `src/server.ts` of `@zukhruf/nx:node-app` does (`cleanup.defer(flushLogs)`), and before `process.exit()` after a fatal boot error:
 
 ```ts
 await Promise.all([otlp.flush(), betterStack.flush(), sentry.flush()]);
