@@ -2,6 +2,8 @@
 
 Superseded in part on 2026-12-28 (#11766) for a second crash as PID 1. As PID 1, a second crash does not get the default of Node.js: the package writes the error and ends the process at once, with exit code 1 ([ADR 0005](./0005-as-pid-1-the-package-ends-the-process-with-execve-so-that-the-exit-does-not-wait-for-the-thread-pool.md)).
 
+Corrected on 2026-12-28 (#11692) for a second termination signal as PID 1. The decision gives a second termination signal the default action. As PID 1 of a container the kernel applies no default action of a signal, so there a second termination signal does nothing, also after a crash, and the deadline of the supervisor ends a cleanup that does not end. A probe in `node:lts-alpine` sent SIGTERM twice, 0.5 s apart, to a program whose cleanup takes 3 s: as PID 1 the cleanup ended and the exit code was 143; behind an init process the second signal ended the program at once.
+
 A shutdown can fail to end. For example, a source can wait in a read from a pipe that no program writes. The read waits in the thread pool of Node.js, and no signal stops it (context-compiler #2234). Then the user, or the supervisor, must be able to end the process.
 
 The supervisors already set a deadline: Docker sends SIGKILL after 10 s, Kubernetes after 30 s, systemd after 90 s and Nx after 5 s. In a terminal, the user presses Ctrl-C again.

@@ -110,7 +110,7 @@ if (aborted && !(reason instanceof TerminationSignalReceived)) {
 
 Do not compare the name or the message of the reason. A rejection that no code handles can have an `AbortError` as its reason too, and it is a crash ([ADR 0004](./docs/adr/0004-the-reason-of-a-termination-signal-is-a-public-class.md)).
 
-A second crash gets the default of Node.js: it writes the error and ends the process at once. As PID 1, the package does the same itself, with exit code 1. A termination signal after the crash also ends the process at once.
+A second crash gets the default of Node.js: it writes the error and ends the process at once. As PID 1, the package does the same itself, with exit code 1. A termination signal after the crash also ends the process at once, but not as PID 1, where it does nothing ([Handle a second stop request](#handle-a-second-stop-request)).
 
 The exit status always follows the cause. A crash during the cleanup of a SIGINT shutdown ends the process at once, and the process dies by SIGINT. For this case the package keeps its crash listeners after a termination signal: it writes the error, and then it sends SIGINT to its own process. The default of Node.js cannot do it, because Node.js emits `'exit'` before it writes the error of a crash.
 
