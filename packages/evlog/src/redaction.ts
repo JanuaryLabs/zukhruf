@@ -8,7 +8,7 @@ const QUOTED = String.raw`"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|(?<escap
 const ENV_LINE = String.raw`\b[A-Z][A-Z0-9_]*(?:SECRET|TOKEN|PASSWORD|API_KEY)=(?:${QUOTED}|\S+)`;
 // No boundary is asked before the key, so db_password and accessToken match. A
 // [\w-]* prefix would match them too, but in quadratic time on a long word.
-const KEY_AND_VALUE = String.raw`(?:password|passwd|pwd|secret|token|api[_-]?key)(?:\\*["'])?\s*[:=]\s*(?:${QUOTED}|[^\s,;]+)`;
+const KEY_AND_VALUE = String.raw`(?:password|passwd|pwd|passphrase|secret|token|(?:api|access|account|private)[_-]?key)(?:\\*["'])?\s*[:=]\s*(?:${QUOTED}|[^\s,;]+)`;
 const PASSWORD_FLAG = String.raw`--password\s+(?:${QUOTED}|\S+)`;
 
 // evlog 2.41.0 writes an event with JSON.stringify, which throws on a bigint:
@@ -64,10 +64,26 @@ export function serverRedaction(): RedactConfig {
       '*_api_key',
       '*_API_KEY',
       '*ApiKey',
+      'privateKey',
+      'private_key',
+      'accessKey',
+      '*AccessKey',
+      '*_ACCESS_KEY',
+      'secretKey',
+      'accountKey',
+      'credentials',
+      'passphrase',
+      'sessionId',
+      'session_id',
+      'otp',
+      'dsn',
+      'database_url',
+      'connection_string',
+      'proxy-authorization',
     ],
     patterns: [
       // Before KEY_AND_VALUE, which masks the parameters after the secret too.
-      /[?&](?:access_token|api_key|key|password|secret|token)=[^&\s]+/gi,
+      /[?&](?:access_token|api_key|key|password|secret|token|sig|(?:x-(?:amz|goog)-)?signature)=[^&\s]+/gi,
       new RegExp(ENV_LINE, 'g'),
       new RegExp(KEY_AND_VALUE, 'gi'),
       new RegExp(PASSWORD_FLAG, 'gi'),

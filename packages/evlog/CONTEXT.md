@@ -20,7 +20,7 @@ _Avoid_: Plain log
 
 **Route template**:
 The route that answered a request, such as `/patients/:id`, set as the `route` field. OpenTelemetry's `http.route`. A request that no route answered (Hono's `notFound`) has none.
-_Avoid_: Path (the path holds the ids), log path
+_Avoid_: Address, URL (they hold the ids; the event's `path` shows the route template), log path
 
 **Client closed request**:
 A request whose client left before the response. Its status is 499, as nginx names it.

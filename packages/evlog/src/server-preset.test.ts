@@ -674,6 +674,28 @@ describe('serverPreset', () => {
         '[REDACTED] ok',
       ],
       [
+        'an Azure storage connection string, without its account name',
+        'AccountName=files;AccountKey=hunter2==;EndpointSuffix=core',
+        'AccountName=files;[REDACTED];EndpointSuffix=core',
+      ],
+      [
+        'an Azure Service Bus connection string',
+        'SharedAccessKeyName=root;SharedAccessKey=hunter2=',
+        'SharedAccessKeyName=root;Shared[REDACTED]',
+      ],
+      [
+        'the signature of an Azure SAS address',
+        'https://files/a.pdf?sv=2024&sig=hunter2%3D&se=2027',
+        'https://files/a.pdf?sv=2024[REDACTED]&se=2027',
+      ],
+      [
+        'the signature of a signed AWS address',
+        'https://files/a.pdf?X-Amz-Signature=hunter2&a=1',
+        'https://files/a.pdf[REDACTED]&a=1',
+      ],
+      ['a private key by name', 'private_key: hunter2 ok', '[REDACTED] ok'],
+      ['a passphrase', 'passphrase=hunter2 ok', '[REDACTED] ok'],
+      [
         'a query parameter, without the next one',
         '/callback?access_token=hunter2&state=1',
         '/callback[REDACTED]&state=1',
@@ -699,6 +721,9 @@ describe('serverPreset', () => {
       'inputTokens=5',
       '{"inputTokens":5}',
       'tokensPerSecond: 3',
+      'primaryKey: 42',
+      '/designs?design=blue',
+      'the access key was rotated',
       'the password was changed',
     ],
     (text) =>
@@ -748,9 +773,25 @@ describe('serverPreset', () => {
       'openai_api_key',
       'OPENAI_API_KEY',
       'openaiApiKey',
+      'privateKey',
+      'private_key',
+      'accessKey',
+      'AWS_SECRET_ACCESS_KEY',
+      'awsSecretAccessKey',
+      'secretKey',
+      'accountKey',
+      'credentials',
+      'passphrase',
+      'sessionId',
+      'session_id',
+      'otp',
+      'dsn',
+      'DATABASE_URL',
+      'CONNECTION_STRING',
+      'proxy-authorization',
     ],
     (key) =>
-      test(`an API key field is masked: ${key}`, () => {
+      test(`a field whose name says that it holds a secret is masked: ${key}`, () => {
         try {
           const { events } = serve(() => {});
 
