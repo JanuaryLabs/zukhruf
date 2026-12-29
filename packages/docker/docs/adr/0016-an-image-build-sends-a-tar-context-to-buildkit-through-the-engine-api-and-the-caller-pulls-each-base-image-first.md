@@ -1,5 +1,7 @@
 # An image build sends a tar context to BuildKit through the Engine API, and the caller pulls each base image first
 
+Tests changed on 2026-12-29 (#11961, #9631): `src/images-build.test.ts` is now `packages/docker-tests/src/images-build.test.ts`, and of its tests only the one of a `RUN` that fails stays. The table of `src/dockerignore.test.ts` has 9 of the 137 cases of `patternmatcher_test.go`.
+
 Amended on 2026-12-25 (#10138): the entry exports each type of the Engine API by its own name, and the type namespace `EngineApi` is gone. `EngineApi.ImageID` below is `ImageID`.
 
 Status: accepted by Ezz on 2026-11-23 ("Accept") for the API and the builder. After a measurement of the npm packages, Ezz ruled on 2026-11-23 for the three parts: "modern-tar; write the other two (Recommended)". Thus `modern-tar` writes the tar, and the package writes the `.dockerignore` matcher and the BuildKit trace reader. The owner ruled on 2026-11-23 that the build goes into this package first: "Fix in docker first". After the engine probes, Ezz ruled on 2026-11-23 for two more parts. For the base images: "Keep pull-first, session next (Recommended)". Thus decision 1 stays, and the BuildKit session is the next step (backlog #5455). For the body: "Gzip them, as dockerode does (Recommended)". Thus the package gzips the bodies that it makes (decision 4). The code is in `src/images.ts`, `src/build-context.ts` and `src/build-progress.ts`, and `src/images-build.test.ts` proves it on `desktop-linux`. The probes of the engine ran, and their results are under Consequences.

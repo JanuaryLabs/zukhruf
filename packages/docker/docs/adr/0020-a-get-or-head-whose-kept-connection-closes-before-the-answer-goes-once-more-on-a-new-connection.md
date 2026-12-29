@@ -1,5 +1,7 @@
 # A GET or HEAD whose kept connection closes before the answer goes once more on a new connection
 
+Tests changed on 2026-12-29 (#11961): "a GET on a new connection does not go again" and "a connection that the engine closes before its answer" are deleted. The other three tests that the Confirmation names stay.
+
 Status: Accepted 2026-12-17 (backlog #9127).
 
 Decision-makers: the zukhruf session of #9127 (2026-12-17), from Node's documentation of `request.reusedSocket`, the retry rule of Go's `net/http` (the transport of the Docker CLI and of the Go client of Moby), and the tests in Confirmation.

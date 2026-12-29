@@ -1,5 +1,7 @@
 # ref: false holds for a whole call, and an attach or a spawn keeps the process until it resolves
 
+Tests changed on 2026-12-29 (#11961, #9631): two tests of `src/ref.test.ts` stay: `container.remove({ ref: false })`, and a call without `ref` on the kept connection of a call with `ref: false`. The tests of `attach({ ref: false })` and `spawn({ ref: false })` are now in `packages/docker-tests/src/attach.test.ts`.
+
 Status: Accepted 2026-12-22 (backlog #9633, #9158).
 
 Decision-makers: Ezz (2026-12-22) for `ref: false` on every call. The rule for the time before an `attach()` or a `spawn()` resolves is what these calls did before, and comes from the tests in Confirmation.

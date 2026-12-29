@@ -1,5 +1,7 @@
 # A lease that ends with its process is a package on top of the Docker client
 
+Tests changed on 2026-12-29 (#11961, #9631): the tests of `@zukhruf/docker` that use a real engine have a project of their own, `packages/docker-tests`, which uses `@zukhruf/docker-reaper`. Their copy of the lease is deleted.
+
 Status: Accepted 2026-12-22 (backlog #8564).
 
 Decision-makers: Ezz decided on 2026-12-22 that the code gets a package of its own and does not go into `@zukhruf/docker` ("So I don't want to mix."). He approved the name, the API and the public release on the same day.

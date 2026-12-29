@@ -1,5 +1,7 @@
 # An SSH engine is reached through @zukhruf/ssh in the Node process
 
+Tests changed on 2026-12-29 (#11961, #9631): the owner-death test is deleted, so no test shows any more that a killed owner leaves no process. The tests of `src/ssh-transport.test.ts` that stay are now in `packages/docker-tests/src/ssh-transport.test.ts`.
+
 For an `ssh://` host, the connection helper of [ADR 0002](./0002-the-engine-is-the-one-that-the-docker-cli-selects.md) and [ADR 0010](./0010-ssh-gets-the-options-of-the-docker-cli-and-the-flags-of-the-caller.md) was one `ssh … docker system dial-stdio` process for each connection. When the process that owned a client died, also by `SIGKILL`, that `ssh` child reached the remote side only as the end of its input. An exec or an attach of a silent command then left the `ssh` child on this machine and `docker system dial-stdio` on the engine host. One laptop held 203 such `ssh` processes, and one engine host held 242 `dial-stdio` processes, the oldest 25 days old (zukhruf backlog #4503).
 
 Ezz decided on 2026-11-17 (#4503): "We need to do the proper one". It is Podman's design: the package speaks SSH in its own process, and each connection to the engine is a channel of that SSH connection, not a remote process. `@zukhruf/ssh` was built for it ([its ADR 0002](../../../ssh/docs/adr/0002-the-connection-runs-in-the-node-process-and-no-helper-process-carries-it.md)).
