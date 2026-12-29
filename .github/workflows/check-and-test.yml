@@ -208,8 +208,8 @@ jobs:
     # A test process that never exits held a machine to GitHub's 6-hour default
     # and kept every later run of main pending behind it (#6972). The limit is 90
     # because a suite that grew and that no run measured yet can run whole on one
-    # machine: systemd needs an estimated 27 to 60 minutes there, and a machine
-    # that the limit cuts reports no times (#10186). Once a run measured the
+    # machine: systemd took 31 to 65 minutes there until 2026-12-29 (#11699), and
+    # a machine that the limit cuts reports no times. Once a run measured the
     # suite, the plan deals it over several machines.
     timeout-minutes: 90
     environment: *nx-cache-environment
