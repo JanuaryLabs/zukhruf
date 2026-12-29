@@ -66,9 +66,9 @@ _Avoid_: Allow-list, keep keys (the collector's word for the same list)
 An `error` or `fatal` wide event without a 4xx status, sent to a Sentry-protocol error tracker as one Sentry error event, which the tracker groups with the same errors. evlog's `sendBatchToSentry` sends it, with its log. Sentry's term. ADR 0012.
 _Avoid_: Error log (the event is not a log line), exception (Sentry's word for the error inside the event)
 
-**Dropped batch**:
-A batch of events that a sink's pipeline did not deliver: the store refused it, or the buffer was full. Each sink reports its own with `LogsDroppedWarning`.
-_Avoid_: Lost logs, undelivered
+**Dropped events**:
+The events that a sink's pipeline did not deliver: the store refused them, all or a part of a batch, or the buffer was full. Each sink reports the number of its own with `LogsDroppedWarning`.
+_Avoid_: Dropped batch, lost logs, undelivered
 
 ### The places
 

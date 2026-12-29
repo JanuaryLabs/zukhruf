@@ -176,7 +176,7 @@ Each sink:
 
 1. Wraps its adapter in evlog's `createDrainPipeline`, and gives it as `drainPlugin(<name>)` from `plugin()`. It keeps evlog's batching.
 2. Gives its adapter the event projected to its `allowedFields`, when it has them: an error and any other object leave only through their listed keys whose values are scalars or arrays of scalars, and `timestamp`, `level`, `service` and `environment` always leave.
-3. Reports the events that its pipeline drops as a `LogsDroppedWarning` through `process.emitWarning`. Its `count` is the number of lost events, also when the store refuses a part of a batch. A full buffer loses one event for each new one: the first is reported at once, and the others together, with the next batch that fails or when the buffer is empty again. A listener that logs warnings writes this one elsewhere, as [Use it](#use-it) does.
+3. Reports the events that its pipeline drops as a `LogsDroppedWarning` through `process.emitWarning`. Its `count` is the number of dropped events, also when the store refuses a part of a batch. A full buffer loses one event for each new one: the first is reported at once, and the others together, with the next batch that fails or when the buffer is empty again. A listener that logs warnings writes this one elsewhere, as [Use it](#use-it) does.
 4. Flushes on `flush()` and on `[Symbol.asyncDispose]()`.
 
 The name of a sink is the name of its plugin, and evlog keeps the last plugin of a name, so two sinks of one app need two names.
@@ -208,7 +208,7 @@ An `AllowedFields` list decides two more things that are easy to miss:
   );
   ```
 
-  `defineDrain` over the adapter's `raw()` keeps the report of a dropped batch. A plain function around the adapter loses it: the adapter swallows its own failure, and `raw()` is the call that rejects.
+  `defineDrain` over the adapter's `raw()` keeps the report of dropped events. A plain function around the adapter loses it: the adapter swallows its own failure, and `raw()` is the call that rejects.
 
 - **`traceId`, `spanId`, `version` and `commitHash` leave only when the list has them.** evlog's OTLP adapter reads them from the event to link the log to its trace and to name the release.
 
@@ -279,7 +279,7 @@ better-auth answers every auth call under one catch-all route (`/api/auth/*`). C
 
 ## Log from a CLI or a daemon
 
-The root export imports neither Hono nor a Hono part. A process with no Hono server, such as the claude-pool daemon of agent-plugin, uses `serverPreset()`, `eventFields()`, `RemoteSink` and `withWideEvent()` only.
+The root export imports neither Hono nor a Hono part. A process with no Hono server, such as a CLI or a daemon, needs only the root export: `serverPreset()`, `eventFields()`, `RemoteSink` and `withWideEvent()`.
 
 In a scope that ends, such as a CLI run, a job or a test, declare each sink with `await using`, which flushes it when the scope ends:
 
@@ -308,9 +308,9 @@ The package uses evlog as it is designed. It works around a gap only where evlog
 
 ## Errors
 
-| Error                | When                                                                                                                                                                                                                                                                                                          |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `LogsDroppedWarning` | A sink's pipeline lost events: the store refused them, or the buffer was full. `count` is their number. Its `code` is `ZUKHRUF_EVLOG_LOGS_DROPPED`; the pipeline's error is its `cause`. It is emitted with `process.emitWarning`, not thrown. Listen to the process `'warning'` event to route it elsewhere. |
+| Error                | When                                                                                                                                                                                                                                                                                                             |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `LogsDroppedWarning` | A sink's pipeline dropped events: the store refused them, or the buffer was full. `count` is their number. Its `code` is `ZUKHRUF_EVLOG_LOGS_DROPPED`; the pipeline's error is its `cause`. It is emitted with `process.emitWarning`, not thrown. Listen to the process `'warning'` event to route it elsewhere. |
 
 ## What the package does not do
 
