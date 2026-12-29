@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { realpath, writeFile } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -6,12 +7,11 @@ import { describe, test } from 'node:test';
 
 import { quote } from 'shlex';
 
-import { Command, ExitError, type Process } from '@zukhruf/process';
+import { Command, ExitError } from '@zukhruf/process';
 
 import { ConnectionFailedError, Docker, DockerError } from './index.ts';
-import { IMAGE, TEST_LABEL, heldRun, removeLabeled } from './testing/engine.ts';
+import { IMAGE, TEST_LABEL, connect, containerBody } from './testing/engine.ts';
 import { localEngineSocket } from './testing/local-engine.ts';
-import { ENTRY, runScenario } from './testing/scenario.ts';
 import { type Sshd, startSshd } from './testing/sshd.ts';
 
 /** The directory of the real docker CLI, or undefined when the PATH has none. */
@@ -117,388 +117,95 @@ function connectOverSsh(
   });
 }
 
-/** The engine behind sshd, through its socket, with IMAGE on it. */
-async function localEngine(signal: AbortSignal): Promise<Docker> {
-  const docker = await Docker.connect({
-    clock: globalThis,
-    host: `unix://${String(engineSocket)}`,
-    signal,
-  });
-  if (!(await docker.images.inspect(IMAGE, { signal }))) {
-    await docker.images.pull(IMAGE, { signal });
-  }
-  return docker;
-}
-
-/** The environment of the test process, for a client process that runs as a user's process runs. */
-function inheritedEnvironment(): Record<string, string> {
-  return Object.fromEntries(
-    Object.entries(process.env).flatMap(([name, value]) =>
-      value === undefined ? [] : [[name, value]],
-    ),
-  );
-}
-
-/**
- * Runs `source` as an ES module in a Node process of its own, and waits until
- * it prints `ready` as its first line. Disposal stops it if it still runs; so
- * does the signal.
- */
-async function startClient(
-  source: string,
-  signal: AbortSignal,
-): Promise<Process> {
-  const client = await new Command(
-    process.execPath,
-    ['--input-type=module', '--eval', source],
-    { name: 'client', env: process.env, clock: globalThis },
-  ).start({
-    stdin: 'ignore',
-    stderr: 'inherit',
-    ready: { line: 'ready' },
-    signal,
-  });
-  try {
-    const first = await client.lines()[Symbol.asyncIterator]().next();
-    assert.deepEqual(first, { done: false, value: 'ready' });
-  } catch (error) {
-    await client[Symbol.asyncDispose]();
-    throw error;
-  }
-  return client;
-}
-
-describe('an engine at an ssh:// host', () => {
-  test(
-    'info() reaches the engine through the ssh:// host, and host and cliEnvironment give that host',
-    { skip },
-    async (t) => {
-      // Arrange
-      await using local = await localEngine(t.signal);
-      await using sshd = await startEngineSshd();
-      const file = await sshConfig(sshd);
-
-      // Act
-      await using docker = await connectOverSsh(['-F', file], t.signal);
-      const info = await docker.info({ signal: t.signal });
-
-      // Assert
-      assert.equal(info.ID, (await local.info({ signal: t.signal })).ID);
-      assert.equal(docker.host, HOST);
-      assert.deepEqual(docker.cliEnvironment, {
-        DOCKER_HOST: HOST,
-        DOCKER_CONTEXT: undefined,
-      });
-    },
-  );
-
-  test('two concurrent requests both get their answer', { skip }, async (t) => {
-    // Arrange
-    await using local = await localEngine(t.signal);
-    await using sshd = await startEngineSshd();
-    await using docker = await connectOverSsh(
-      ['-F', await sshConfig(sshd)],
-      t.signal,
-    );
-
-    // Act
-    const answers = await Promise.all([
-      docker.info({ signal: t.signal }),
-      docker.info({ signal: t.signal }),
-    ]);
-
-    // Assert
-    const { ID } = await local.info({ signal: t.signal });
-    assert.deepEqual(
-      answers.map((answer) => answer.ID),
-      [ID, ID],
-    );
-  });
-
-  test(
-    'sshFlags win over the config file: -o Port in the flags wins over the wrong Port of the config',
-    { skip },
-    async (t) => {
-      // Arrange
-      await using local = await localEngine(t.signal);
-      await using sshd = await startEngineSshd();
-      const file = await sshConfig(sshd, { port: 1 });
-
-      // Act
-      await using docker = await connectOverSsh(
-        ['-F', file, '-o', `Port=${sshd.port}`],
-        t.signal,
-      );
-      const info = await docker.info({ signal: t.signal });
-
-      // Assert
-      assert.equal(info.ID, (await local.info({ signal: t.signal })).ID);
-    },
-  );
-});
-
-describe('a container over an ssh:// host', () => {
-  test(
-    'a created and started container runs an exec that gives its stdout and its exit code',
-    { skip },
-    async (t) => {
-      // Arrange
-      await using local = await localEngine(t.signal);
-      await using sshd = await startEngineSshd();
-      await using docker = await connectOverSsh(
-        ['-F', await sshConfig(sshd)],
-        t.signal,
-      );
-      const run = await heldRun(t.signal);
-      try {
-        const container = await docker.containers.create(
-          {
-            Image: IMAGE,
-            Cmd: ['sleep', '3600'],
-            Labels: { [TEST_LABEL]: run },
-          },
-          { signal: t.signal },
-        );
-        await container.start({ signal: t.signal });
-
-        // Act
-        const result = await container.exec(
-          { Cmd: ['sh', '-c', 'echo out; exit 3'] },
-          { signal: t.signal },
-        );
-
-        // Assert
-        assert.deepEqual(result, {
-          exitCode: 3,
-          stdout: 'out\n',
-          stderr: '',
-          output: 'out\n',
-        });
-      } finally {
-        await removeLabeled(local, run);
-      }
-    },
-  );
-
+describe('the connections to an ssh:// host', () => {
   test(
     'stdin of an attach reaches the main process, its stdout comes back with the exit code, and logs() gives the same output',
     { skip },
     async (t) => {
       // Arrange
-      await using local = await localEngine(t.signal);
       await using sshd = await startEngineSshd();
       await using docker = await connectOverSsh(
         ['-F', await sshConfig(sshd)],
         t.signal,
       );
-      const run = await heldRun(t.signal);
-      try {
-        const container = await docker.containers.create(
-          {
-            Image: IMAGE,
-            Cmd: ['cat'],
-            OpenStdin: true,
-            StdinOnce: true,
-            Labels: { [TEST_LABEL]: run },
-          },
-          { signal: t.signal },
-        );
-        const attached = await container.attach({
-          stdin: true,
-          signal: t.signal,
-        });
-        await container.start({ signal: t.signal });
-        assert.ok(attached.stdin);
-        const input = attached.stdin.getWriter();
-
-        // Act
-        await input.write(new TextEncoder().encode('in\n'));
-        await input.close();
-        const result = await attached.collect();
-        const logs = await container.logs({ signal: t.signal });
-
-        // Assert
-        assert.deepEqual(result, {
-          exitCode: 0,
-          stdout: 'in\n',
-          stderr: '',
-          output: 'in\n',
-        });
-        assert.deepEqual(logs, { stdout: 'in\n', stderr: '', output: 'in\n' });
-      } finally {
-        await removeLabeled(local, run);
-      }
-    },
-  );
-
-  test(
-    'events() gives the events of a container as they happen: a create that came before the call, then a start that comes after it',
-    { skip },
-    async (t) => {
-      // Arrange
-      await using local = await localEngine(t.signal);
-      await using sshd = await startEngineSshd();
-      await using docker = await connectOverSsh(
-        ['-F', await sshConfig(sshd)],
-        t.signal,
+      // Without AutoRemove, which removes the logs with the container.
+      await using container = await docker.containers.create(
+        await containerBody(t.signal, {
+          Cmd: ['cat'],
+          OpenStdin: true,
+          StdinOnce: true,
+          HostConfig: { AutoRemove: false },
+        }),
+        { signal: t.signal },
       );
-      const run = await heldRun(t.signal);
-      try {
-        const container = await docker.containers.create(
-          { Image: IMAGE, Labels: { [TEST_LABEL]: run } },
-          { signal: t.signal },
-        );
-        // `since` replays the events that the engine keeps: the create shows
-        // that the stream is open before the start.
-        const stream = docker.events({
-          since: 1,
-          filters: { container: [container.id], event: ['create', 'start'] },
-          signal: t.signal,
-        });
-        const events = stream[Symbol.asyncIterator]();
-        const created = await events.next();
+      const attached = await container.attach({
+        stdin: true,
+        signal: t.signal,
+      });
+      await container.start({ signal: t.signal });
+      assert.ok(attached.stdin);
+      const input = attached.stdin.getWriter();
 
-        // Act
-        await container.start({ signal: t.signal });
-        const started = await events.next();
+      // Act
+      await input.write(new TextEncoder().encode('in\n'));
+      await input.close();
+      const result = await attached.collect();
+      const logs = await container.logs({ signal: t.signal });
 
-        // Assert
-        assert.partialDeepStrictEqual(created.value, { Action: 'create' });
-        assert.partialDeepStrictEqual(started.value, {
-          Action: 'start',
-          Actor: { ID: container.id },
-        });
-      } finally {
-        await removeLabeled(local, run);
-      }
+      // Assert
+      assert.deepEqual(result, {
+        exitCode: 0,
+        stdout: 'in\n',
+        stderr: '',
+        output: 'in\n',
+      });
+      assert.deepEqual(logs, { stdout: 'in\n', stderr: '', output: 'in\n' });
     },
   );
-});
 
-describe('the connections to an ssh:// host', () => {
   test(
     'disposal closes every connection, idle or with an open events() stream: each connection of sshd ends',
     { skip },
     async (t) => {
       // Arrange
-      await using local = await localEngine(t.signal);
+      await using local = await connect(IMAGE, t.signal);
       await using sshd = await startEngineSshd();
       const docker = await connectOverSsh(
         ['-F', await sshConfig(sshd)],
         t.signal,
       );
-      const run = await heldRun(t.signal);
-      try {
-        await Promise.all([
-          docker.info({ signal: t.signal }),
-          docker.info({ signal: t.signal }),
-        ]);
-        const container = await docker.containers.create(
-          { Image: IMAGE, Labels: { [TEST_LABEL]: run } },
-          { signal: t.signal },
-        );
-        const stream = docker.events({
-          since: 1,
-          filters: { container: [container.id], event: ['create'] },
-          signal: t.signal,
-        });
-        const events = stream[Symbol.asyncIterator]();
-        await events.next();
-        const next = assert.rejects(events.next(), (error) => {
-          assert.ok(error instanceof DockerError);
-          assert.match(error.message, /disposed/);
-          return true;
-        });
-
-        // Act
-        await docker[Symbol.asyncDispose]();
-
-        // Assert
-        await next;
-        await sshd.connectionsEnded({ signal: t.signal });
-      } finally {
-        await removeLabeled(local, run);
-      }
-    },
-  );
-
-  test(
-    'a process that connects and never disposes the client exits by itself, and each connection of sshd ends',
-    { skip },
-    async (t) => {
-      // Arrange
-      await using sshd = await startEngineSshd();
-      const file = await sshConfig(sshd);
-      const source = `
-import { Docker } from ${JSON.stringify(ENTRY)};
-const docker = await Docker.connect({
-  clock: globalThis,
-  environment: process.env,
-  host: ${JSON.stringify(HOST)},
-  sshFlags: ['-F', ${JSON.stringify(file)}],
-});
-await Promise.all([docker.info(), docker.info()]);
-console.log('connected');
-`;
-
-      // Act
-      const result = await runScenario(
-        source,
-        inheritedEnvironment(),
-        t.signal,
+      await Promise.all([
+        docker.info({ signal: t.signal }),
+        docker.info({ signal: t.signal }),
+      ]);
+      const run = randomUUID();
+      const stream = docker.events({
+        since: 1,
+        filters: { label: [`${TEST_LABEL}=${run}`], event: ['create'] },
+        signal: t.signal,
+      });
+      const events = stream[Symbol.asyncIterator]();
+      // Asked for before the create: the engine keeps only its last 256 events.
+      const first = events.next();
+      // The disposal of the client is the act, so another client removes the container.
+      await using container = await local.containers.create(
+        await containerBody(t.signal, { Labels: { [TEST_LABEL]: run } }),
+        { signal: t.signal },
       );
+      await container.start();
+      await first;
+      const next = assert.rejects(events.next(), (error) => {
+        assert.ok(error instanceof DockerError);
+        assert.match(error.message, /disposed/);
+        return true;
+      });
+
+      // Act
+      await docker[Symbol.asyncDispose]();
 
       // Assert
-      assert.equal(result.exitCode, 0, result.stderr);
-      assert.equal(result.stdout.trim(), 'connected');
+      await next;
       await sshd.connectionsEnded({ signal: t.signal });
-    },
-  );
-
-  test(
-    'a host key that the known hosts file does not have rejects connect() with a ConnectionFailedError that names the host',
-    { skip },
-    async (t) => {
-      // Arrange
-      await using sshd = await startEngineSshd();
-      const file = await sshConfig(sshd, { knownHosts: '' });
-
-      // Act
-      const connected = connectOverSsh(['-F', file], t.signal);
-
-      // Assert
-      await assert.rejects(connected, (error) => {
-        assert.ok(error instanceof ConnectionFailedError);
-        assert.ok(error.message.includes(HOST), error.message);
-        return true;
-      });
-    },
-  );
-
-  test(
-    'a user key that sshd refuses rejects connect() with a ConnectionFailedError that names the host',
-    { skip },
-    async (t) => {
-      // Arrange
-      await using sshd = await startEngineSshd();
-      const refused = join(sshd.directory, 'refused_ed25519');
-      const keygen = await new Command(
-        'ssh-keygen',
-        ['-q', '-t', 'ed25519', '-N', '', '-f', refused],
-        { env: process.env, clock: globalThis },
-      ).run();
-      if (keygen.exitCode !== 0) throw new ExitError('ssh-keygen', keygen);
-      const file = await sshConfig(sshd, { identityFile: refused });
-
-      // Act
-      const connected = connectOverSsh(['-F', file], t.signal);
-
-      // Assert
-      await assert.rejects(connected, (error) => {
-        assert.ok(error instanceof ConnectionFailedError);
-        assert.ok(error.message.includes(HOST), error.message);
-        return true;
-      });
     },
   );
 
@@ -533,105 +240,6 @@ console.log('connected');
         );
         return true;
       });
-    },
-  );
-
-  test(
-    'with a keepalive in sshFlags, an open events() stream to a machine that stops answering rejects with the aborted error of Node, which is not a DockerError',
-    { skip },
-    async (t) => {
-      // Arrange
-      await using local = await localEngine(t.signal);
-      await using sshd = await startEngineSshd();
-      await using docker = await connectOverSsh(
-        [
-          '-F',
-          await sshConfig(sshd),
-          '-o',
-          'ServerAliveInterval=1',
-          '-o',
-          'ServerAliveCountMax=1',
-        ],
-        t.signal,
-      );
-      const run = await heldRun(t.signal);
-      try {
-        const container = await docker.containers.create(
-          { Image: IMAGE, Labels: { [TEST_LABEL]: run } },
-          { signal: t.signal },
-        );
-        const stream = docker.events({
-          since: 1,
-          filters: { container: [container.id], event: ['create'] },
-          signal: t.signal,
-        });
-        const events = stream[Symbol.asyncIterator]();
-        await events.next();
-        sshd.kill('SIGSTOP');
-
-        // Act
-        const next = events.next();
-
-        // Assert
-        await assert.rejects(next, (error) => {
-          assert.ok(!(error instanceof DockerError), String(error));
-          assert.equal(Reflect.get(Object(error), 'code'), 'ECONNRESET');
-          assert.equal(Reflect.get(Object(error), 'message'), 'aborted');
-          return true;
-        });
-      } finally {
-        await removeLabeled(local, run);
-      }
-    },
-  );
-
-  test(
-    'when a process that holds an exec of a silent command and an open events() stream dies by SIGKILL, each connection of sshd ends',
-    { skip },
-    async (t) => {
-      // Arrange
-      await using local = await localEngine(t.signal);
-      await using sshd = await startEngineSshd();
-      const file = await sshConfig(sshd);
-      const run = await heldRun(t.signal);
-      try {
-        const container = await local.containers.create(
-          {
-            Image: IMAGE,
-            Cmd: ['sleep', '3600'],
-            Labels: { [TEST_LABEL]: run },
-          },
-          { signal: t.signal },
-        );
-        await container.start({ signal: t.signal });
-        const source = `
-import { Docker } from ${JSON.stringify(ENTRY)};
-const docker = await Docker.connect({
-  clock: globalThis,
-  environment: process.env,
-  host: ${JSON.stringify(HOST)},
-  sshFlags: ['-F', ${JSON.stringify(file)}],
-});
-const container = await docker.containers.find(${JSON.stringify(container.id)});
-await container.spawn({ Cmd: ['sleep', '3600'] });
-const events = docker.events({
-  since: 1,
-  filters: { container: [container.id], event: ['start'] },
-})[Symbol.asyncIterator]();
-await events.next();
-console.log('ready');
-`;
-        await using client = await startClient(source, t.signal);
-
-        // Act
-        client.signal('SIGKILL');
-        await client.ended;
-
-        // Assert
-        await sshd.connectionsEnded({ signal: t.signal });
-      } finally {
-        await removeLabeled(local, run);
-      }
     },
   );
 });

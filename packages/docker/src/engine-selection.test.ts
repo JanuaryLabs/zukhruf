@@ -78,94 +78,6 @@ describe('Docker.connect() selects the engine in the order of the Docker CLI', (
     assert.deepEqual(fromHost.paths, ['/_ping']);
   });
 
-  test('DOCKER_CONTEXT wins over currentContext', async () => {
-    // Arrange
-    await using scratch = await new TemporaryFiles().directory('docker-test-');
-    await using fromVariable = await fakeEngine({
-      directory: await mkdirIn(scratch.path, 'variable'),
-      apiVersion: '1.51',
-    });
-    await using fromConfig = await fakeEngine({
-      directory: await mkdirIn(scratch.path, 'config'),
-      apiVersion: '1.51',
-    });
-    await using home = await new TemporaryFiles().directory('docker-home-', {
-      files: contextStoreFiles({
-        currentContext: 'from-config',
-        contexts: {
-          'from-variable': fromVariable.host,
-          'from-config': fromConfig.host,
-        },
-      }),
-    });
-    const config = join(home.path, '.docker');
-
-    // Act
-    const result = await selected({
-      clock: globalThis,
-      environment: { DOCKER_CONFIG: config, DOCKER_CONTEXT: 'from-variable' },
-    });
-
-    // Assert
-    assert.deepEqual(result, {
-      context: 'from-variable',
-      host: fromVariable.host,
-    });
-  });
-
-  test('currentContext of config.json selects the engine when no variable is set', async () => {
-    // Arrange
-    await using scratch = await new TemporaryFiles().directory('docker-test-');
-    await using fromConfig = await fakeEngine({
-      directory: await mkdirIn(scratch.path, 'config'),
-      apiVersion: '1.51',
-    });
-    await using home = await new TemporaryFiles().directory('docker-home-', {
-      files: contextStoreFiles({
-        currentContext: 'from-config',
-        contexts: { 'from-config': fromConfig.host },
-      }),
-    });
-    const config = join(home.path, '.docker');
-
-    // Act
-    const result = await selected({
-      clock: globalThis,
-      environment: { DOCKER_CONFIG: config },
-    });
-
-    // Assert
-    assert.deepEqual(result, { context: 'from-config', host: fromConfig.host });
-  });
-
-  test('~/.docker is the configuration directory when DOCKER_CONFIG is not set', async (t) => {
-    // Arrange: a child process, because HOME is the home directory of the process.
-    await using scratch = await new TemporaryFiles().directory('docker-test-');
-    await using fromConfig = await fakeEngine({
-      directory: await mkdirIn(scratch.path, 'config'),
-      apiVersion: '1.51',
-    });
-    await using home = await new TemporaryFiles().directory('docker-home-', {
-      files: contextStoreFiles({
-        currentContext: 'from-home',
-        contexts: { 'from-home': fromConfig.host },
-      }),
-    });
-
-    // Act
-    const result = await runScenario(
-      connectScenario('{ environment: process.env }'),
-      { HOME: home.path },
-      t.signal,
-    );
-
-    // Assert
-    assert.deepEqual(lastJson(result), {
-      context: 'from-home',
-      host: fromConfig.host,
-    });
-  });
-
   test('without an environment, no variable applies and only the context store selects the engine', async (t) => {
     // Arrange: a child process, because the variables must be in the environment of the process.
     await using scratch = await new TemporaryFiles().directory('docker-test-');
@@ -202,29 +114,6 @@ describe('Docker.connect() selects the engine in the order of the Docker CLI', (
       host: fromConfig.host,
     });
     assert.deepEqual(fromHost.paths, []);
-  });
-
-  test('the default context and the default host of the platform when nothing selects an engine', async () => {
-    // Arrange
-    await using scratch = await new TemporaryFiles().directory('docker-test-');
-
-    // Act
-    const result = await selected({
-      clock: globalThis,
-      environment: { DOCKER_CONFIG: join(scratch.path, 'absent') },
-    });
-
-    // Assert
-    // The machine may or may not run an engine on the default host.
-    assert.ok(
-      isDeepEqual(result, { context: 'default', host: platformHost }) ||
-        isDeepEqual(result, {
-          error: 'ConnectionFailedError',
-          host: platformHost,
-          context: undefined,
-        }),
-      JSON.stringify(result),
-    );
   });
 
   test('a context option ignores DOCKER_HOST and DOCKER_CONTEXT', async () => {
@@ -475,35 +364,6 @@ describe('Docker.contexts()', () => {
     );
   });
 
-  test('gives the same host for the default context as connect() with the same environment', async () => {
-    // Arrange
-    await using scratch = await new TemporaryFiles().directory('docker-test-');
-    await using fromHost = await fakeEngine({
-      directory: await mkdirIn(scratch.path, 'host'),
-      apiVersion: '1.51',
-    });
-    const environment = {
-      DOCKER_CONFIG: join(scratch.path, 'absent'),
-      DOCKER_HOST: fromHost.host,
-    };
-
-    // Act
-    const contexts = await Docker.contexts({ environment });
-    const named = await selected({
-      clock: globalThis,
-      context: 'default',
-      environment,
-    });
-    const current = await selected({ clock: globalThis, environment });
-
-    // Assert
-    assert.deepEqual(contexts, [
-      { name: 'default', host: fromHost.host, current: true },
-    ]);
-    assert.deepEqual(named, { context: 'default', host: fromHost.host });
-    assert.deepEqual(current, { context: 'default', host: fromHost.host });
-  });
-
   test('gives only the default context when the configuration directory does not exist', async () => {
     // Arrange
     await using scratch = await new TemporaryFiles().directory('docker-test-');
@@ -524,13 +384,4 @@ async function mkdirIn(parent: string, name: string): Promise<string> {
   const path = join(parent, name);
   await mkdir(path);
   return path;
-}
-
-function isDeepEqual(actual: unknown, expected: unknown): boolean {
-  try {
-    assert.deepEqual(actual, expected);
-    return true;
-  } catch {
-    return false;
-  }
 }

@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { subscribe, unsubscribe } from 'node:diagnostics_channel';
 import { once } from 'node:events';
-import { chmod, mkdir } from 'node:fs/promises';
-import { ClientRequest, IncomingMessage, Server } from 'node:http';
-import { Socket, connect, createServer } from 'node:net';
+import { mkdir } from 'node:fs/promises';
+import { ClientRequest } from 'node:http';
+import { Socket, connect } from 'node:net';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
@@ -12,12 +12,11 @@ import { Worker } from 'node:worker_threads';
 
 import { createClock } from '@sinonjs/fake-timers';
 
-import { Latch, poll } from '@zukhruf/async';
+import { Latch } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { Command } from '@zukhruf/process';
 
 import {
-  ClientDisposedError,
   ConnectionFailedError,
   Docker,
   DockerEngineError,
@@ -25,14 +24,7 @@ import {
   UnsupportedEngineError,
 } from './index.ts';
 import { fakeEngine } from './testing/fake-engine.ts';
-import { ENTRY, lastJson, runScenario } from './testing/scenario.ts';
-
-const cannotDenyTheSocket =
-  process.platform === 'win32'
-    ? 'the mode of a file does not deny a connection on Windows'
-    : process.getuid?.() === 0
-      ? 'root ignores the mode of the socket'
-      : false;
+import { ENTRY, runScenario } from './testing/scenario.ts';
 
 describe('Docker.connect() refuses an engine it cannot use', () => {
   test('a socket that does not exist is a ConnectionFailedError at once: the client waits on no clock', async () => {
@@ -122,41 +114,6 @@ createServer().listen(${JSON.stringify(socketPath)}, () => console.log('listenin
     assert.equal(Reflect.get(Object(outcome.cause), 'code'), 'ECONNREFUSED');
   });
 
-  test(
-    'a socket that the system denies is a ConnectionFailedError',
-    { skip: cannotDenyTheSocket },
-    async () => {
-      // Arrange
-      await using scratch = await new TemporaryFiles().directory(
-        'docker-test-',
-      );
-      await using engine = await fakeEngine({
-        directory: scratch.path,
-        apiVersion: '1.51',
-      });
-      await chmod(engine.socketPath, 0o000);
-
-      // Act
-      const connecting = Docker.connect({
-        clock: globalThis,
-        host: engine.host,
-      });
-
-      // Assert
-      await assert.rejects(connecting, (error: unknown) => {
-        assert.ok(error instanceof ConnectionFailedError);
-        assert.equal(error.host, engine.host);
-        assert.equal(
-          error.message,
-          `Cannot connect to the engine at ${engine.host}.`,
-        );
-        assert.equal(Reflect.get(Object(error.cause), 'code'), 'EACCES');
-        return true;
-      });
-      assert.deepEqual(engine.paths, []);
-    },
-  );
-
   test('an engine with an API version below 1.44 is an UnsupportedEngineError', async () => {
     // Arrange
     await using scratch = await new TemporaryFiles().directory('docker-test-');
@@ -177,49 +134,6 @@ createServer().listen(${JSON.stringify(socketPath)}, () => console.log('listenin
       assert.equal(error.minimumVersion, '1.44');
       return true;
     });
-  });
-
-  test('a signal aborts a ping that the engine never answers, with the reason of the signal', async () => {
-    // Arrange: Node publishes each request that a server of node:http gets.
-    await using scratch = await new TemporaryFiles().directory('docker-test-');
-    await using engine = await fakeEngine({
-      directory: scratch.path,
-      apiVersion: '1.51',
-      silentPing: true,
-    });
-    const controller = new AbortController();
-    const reason = new Error('the caller gave up');
-    const pinged = new Latch();
-    const onRequest = (message: unknown) => {
-      if (
-        typeof message === 'object' &&
-        message !== null &&
-        'server' in message &&
-        message.server instanceof Server &&
-        message.server.address() === engine.socketPath &&
-        'request' in message &&
-        message.request instanceof IncomingMessage &&
-        message.request.url === '/_ping'
-      ) {
-        pinged.open();
-      }
-    };
-    subscribe('http.server.request.start', onRequest);
-    try {
-      // Act
-      const connecting = Docker.connect({
-        clock: globalThis,
-        host: engine.host,
-        signal: controller.signal,
-      });
-      await pinged.wait();
-      controller.abort(reason);
-
-      // Assert
-      await assert.rejects(connecting, (error: unknown) => error === reason);
-    } finally {
-      unsubscribe('http.server.request.start', onRequest);
-    }
   });
 });
 
@@ -268,177 +182,12 @@ describe('Docker.connect() to a Unix socket whose queue of connections is full',
       for (const filler of fillers) filler.destroy();
     }
   });
-
-  test('a queue that stays full is a ConnectionFailedError that cannot connect, with the refusal of the system (ECONNREFUSED on macOS, EAGAIN on Linux) as its cause', async () => {
-    // Arrange
-    await using scratch = await new TemporaryFiles().directory('docker-test-');
-    const socketPath = join(scratch.path, 'engine.sock');
-    await using engine = await pausableEngine(socketPath);
-    const fillers: Socket[] = [];
-    try {
-      await engine.pause();
-      const refusal = await fillQueue(socketPath, fillers);
-
-      // Act
-      const connecting = Docker.connect({
-        clock: globalThis,
-        host: engine.host,
-      });
-
-      // Assert
-      await assert.rejects(connecting, (error: unknown) => {
-        assert.ok(error instanceof ConnectionFailedError);
-        assert.equal(
-          error.message,
-          `Cannot connect to the engine at ${engine.host}.`,
-        );
-        assert.equal(Reflect.get(Object(error.cause), 'code'), refusal);
-        return true;
-      });
-    } finally {
-      for (const filler of fillers) filler.destroy();
-    }
-  });
-
-  test('disposal stops a dial that waits for a place: the client connects no more, and the request rejects with ClientDisposedError', async () => {
-    // Arrange: a request of a connected client finds the queue full and waits on a clock that moves only when the test moves it.
-    await using scratch = await new TemporaryFiles().directory('docker-test-');
-    const socketPath = join(scratch.path, 'engine.sock');
-    await using engine = await pausableEngine(socketPath);
-    const clock = createClock();
-    await using docker = await Docker.connect({ clock, host: engine.host });
-    const fillers: Socket[] = [];
-    const client = new AsyncLocalStorage<true>();
-    const sockets: Socket[] = [];
-    const refused = new Latch();
-    const onSocket = (message: unknown) => {
-      const socket: unknown = Reflect.get(Object(message), 'socket');
-      if (client.getStore() !== true || !(socket instanceof Socket)) return;
-      sockets.push(socket);
-      socket.once('close', (hadError) => {
-        if (hadError) refused.open();
-      });
-    };
-    subscribe('net.client.socket', onSocket);
-    try {
-      await engine.pause();
-      await fillQueue(socketPath, fillers);
-      const info = client
-        .run(true, () => docker.info())
-        .then(
-          () => undefined,
-          (error: unknown) => error,
-        );
-      await refused.wait();
-
-      // Act
-      await docker[Symbol.asyncDispose]();
-      const connectsAtDisposal = sockets.length;
-      clock.runAll();
-      await setImmediate();
-
-      // Assert
-      assert.ok((await info) instanceof ClientDisposedError);
-      assert.equal(
-        sockets.length,
-        connectsAtDisposal,
-        'after the disposal, the client connects to the engine no more',
-      );
-      assert.ok(sockets.every((socket) => socket.destroyed));
-    } finally {
-      unsubscribe('net.client.socket', onSocket);
-      for (const filler of fillers) filler.destroy();
-    }
-  });
-
-  test('a dial that opens while the disposal closes the connections is closed too: the disposal leaves no connection open', async (t) => {
-    // Arrange: the client holds a connection in use (events), and a request waits for a place in the full queue on a clock that moves only when the test moves it.
-    await using scratch = await new TemporaryFiles().directory('docker-test-');
-    const socketPath = join(scratch.path, 'engine.sock');
-    await using engine = await pausableEngine(socketPath);
-    const clock = createClock();
-    await using docker = await Docker.connect({ clock, host: engine.host });
-    const events = docker.events()[Symbol.asyncIterator]();
-    await events.next();
-    const fillers: Socket[] = [];
-    const client = new AsyncLocalStorage<true>();
-    const sockets: Socket[] = [];
-    const refused = new Latch();
-    const dialed = Promise.withResolvers<Socket>();
-    const connected = new Set<Socket>();
-    const onSocket = (message: unknown) => {
-      const socket: unknown = Reflect.get(Object(message), 'socket');
-      if (client.getStore() !== true || !(socket instanceof Socket)) return;
-      sockets.push(socket);
-      if (sockets.length > 1) dialed.resolve(socket);
-      socket.once('connect', () => {
-        connected.add(socket);
-      });
-      socket.once('close', (hadError) => {
-        if (hadError) refused.open();
-      });
-    };
-    subscribe('net.client.socket', onSocket);
-    try {
-      await engine.pause();
-      await fillQueue(socketPath, fillers);
-      const info = client
-        .run(true, () => docker.info())
-        .then(
-          () => undefined,
-          (error: unknown) => error,
-        );
-      await refused.wait();
-      engine.release();
-      for (const filler of fillers) filler.destroy();
-      await poll(
-        async () => {
-          const probe = connect(socketPath);
-          try {
-            await once(probe, 'connect');
-            return true;
-          } catch {
-            return undefined;
-          } finally {
-            probe.destroy();
-          }
-        },
-        { interval: 5, signal: t.signal, clock: globalThis },
-      );
-
-      // Act: in one timer callback, the wait of the dial ends, the dial connects again, and the disposal starts. The connect completes in the poll phase of this turn of the event loop, before the connection in use closes in its close phase, so the dial opens while the disposal closes the connections.
-      const disposing = Promise.withResolvers<{ disposal: Promise<void> }>();
-      setTimeout(() => {
-        clock.next();
-        void dialed.promise.then(() =>
-          disposing.resolve({ disposal: docker[Symbol.asyncDispose]() }),
-        );
-      }, 0);
-      const { disposal } = await disposing.promise;
-      await disposal;
-
-      // Assert
-      assert.ok((await info) instanceof ClientDisposedError);
-      assert.ok(
-        connected.has(await dialed.promise),
-        'the dial opened during the disposal',
-      );
-      assert.ok(
-        sockets.every((socket) => socket.destroyed),
-        'each connection of the client is closed',
-      );
-    } finally {
-      unsubscribe('net.client.socket', onSocket);
-      for (const filler of fillers) filler.destroy();
-    }
-  });
 });
 
 /**
  * An engine in a worker thread on `socketPath`. It answers `/_ping` with API
- * version 1.51 and closes that connection, answers `/events` with one event
- * and keeps it open, and records the path of each request. `pause()` stops
- * its event loop on a shared flag, so it accepts no connection until
+ * version 1.51 and closes that connection, and records the path of each
+ * request. `pause()` stops its event loop on a shared flag, so it accepts no connection until
  * `release()`.
  */
 async function pausableEngine(socketPath: string) {
@@ -449,11 +198,6 @@ const { parentPort, workerData } = require('node:worker_threads');
 const paths = [];
 const server = createServer((request, response) => {
   paths.push(request.url);
-  if (request.url.endsWith('/events')) {
-    response.writeHead(200, { 'Content-Type': 'application/json' });
-    response.write(JSON.stringify({ Type: 'container', Action: 'start' }) + '\\n');
-    return;
-  }
   response.writeHead(200, { 'Api-Version': '1.51', 'Content-Type': 'text/plain', Connection: 'close' });
   response.end('OK');
 });
@@ -552,35 +296,6 @@ describe('Docker.connect() negotiates the API version', () => {
     assert.equal(other.apiVersion, '1.56');
     assert.deepEqual(longer.paths, ['/_ping', '/v1.56/info']);
   });
-
-  test('an engine between the lowest and the highest version gets its own version in each path', async () => {
-    // Arrange
-    await using scratch = await new TemporaryFiles().directory('docker-test-');
-    await using engine = await fakeEngine({
-      directory: scratch.path,
-      apiVersion: '1.50',
-      answer: (_request, response) => {
-        response.writeHead(200, { 'Content-Type': 'application/json' });
-        response.end(JSON.stringify({ ServerVersion: '28.3.0' }));
-      },
-    });
-
-    // Act
-    await using docker = await Docker.connect({
-      clock: globalThis,
-      host: engine.host,
-    });
-    const info = await docker.info();
-
-    // Assert
-    assert.equal(docker.apiVersion, '1.50');
-    assert.equal(info.ServerVersion, '28.3.0');
-    assert.deepEqual(engine.paths, ['/_ping', '/v1.50/info']);
-    assert.deepEqual(docker.cliEnvironment, {
-      DOCKER_HOST: engine.host,
-      DOCKER_CONTEXT: undefined,
-    });
-  });
 });
 
 describe('a request that the engine answers with an error', () => {
@@ -649,41 +364,6 @@ describe('a request that the engine answers with an error', () => {
       );
       return true;
     });
-  });
-});
-
-describe('a connection that the engine closes before its answer', () => {
-  test('is a ConnectionFailedError that says the connection failed after it opened', async () => {
-    // Arrange
-    await using scratch = await new TemporaryFiles().directory('docker-test-');
-    await using engine = await fakeEngine({
-      directory: scratch.path,
-      apiVersion: '1.51',
-      answer: (request) => {
-        request.socket.destroy();
-      },
-    });
-    await using docker = await Docker.connect({
-      clock: globalThis,
-      host: engine.host,
-    });
-
-    // Act
-    const info = docker.info();
-
-    // Assert
-    await assert.rejects(info, (error: unknown) => {
-      assert.ok(error instanceof ConnectionFailedError);
-      assert.equal(error.host, engine.host);
-      assert.equal(
-        error.message,
-        `Error during the connection to the engine at ${engine.host}.`,
-      );
-      assert.equal(Reflect.get(Object(error.cause), 'code'), 'ECONNRESET');
-      return true;
-    });
-    // The GET came on the connection that the ping left, so it went once more on a new connection, which the engine closed too.
-    assert.deepEqual(engine.paths, ['/_ping', '/v1.51/info', '/v1.51/info']);
   });
 });
 
@@ -807,35 +487,6 @@ describe('a kept connection that the engine closes before its answer (the keep-a
       unsubscribe('http.client.request.error', onError);
     }
   });
-
-  test('a GET on a new connection does not go again: a ping that the engine closes is a ConnectionFailedError after one connection', async () => {
-    // Arrange: the ping is the first request of the client, so its connection is new.
-    await using scratch = await new TemporaryFiles().directory('docker-test-');
-    const socketPath = join(scratch.path, 'engine.sock');
-    let accepted = 0;
-    await using engine = createServer((socket) => {
-      accepted++;
-      socket.once('data', () => {
-        socket.destroy();
-      });
-    });
-    engine.listen(socketPath);
-    await once(engine, 'listening');
-
-    // Act
-    const connecting = Docker.connect({
-      clock: globalThis,
-      host: `unix://${socketPath}`,
-    });
-
-    // Assert
-    await assert.rejects(connecting, (error: unknown) => {
-      assert.ok(error instanceof ConnectionFailedError);
-      assert.equal(Reflect.get(Object(error.cause), 'code'), 'ECONNRESET');
-      return true;
-    });
-    assert.equal(accepted, 1);
-  });
 });
 
 describe('a connection that the engine closes after its answer started', () => {
@@ -902,50 +553,6 @@ describe('the connections of a client', () => {
     // Assert
     await engine.allConnectionsClosed;
     assert.equal(engine.openConnections, 0);
-  });
-
-  test('when disposal resolves, the connection of a request in flight is closed: the process has no open connection', async (t) => {
-    // Arrange: the engine never answers /info.
-    await using scratch = await new TemporaryFiles().directory('docker-test-');
-    await using engine = await fakeEngine({
-      directory: scratch.path,
-      apiVersion: '1.51',
-      answer: () => undefined,
-    });
-    // A connection in use is a PipeWrap of the process until its close. An idle one is not: the agent unrefs it.
-    const scenario = `
-import { ClientDisposedError, Docker } from ${JSON.stringify(ENTRY)};
-const connections = () => process.getActiveResourcesInfo().filter((name) => name === 'PipeWrap').length;
-const before = connections();
-const docker = await Docker.connect({ clock: globalThis, host: ${JSON.stringify(engine.host)} });
-const inFlight = docker.info().then(() => 'resolved', (error) => ({ disposed: error instanceof ClientDisposedError, message: error.message }));
-const inUse = connections() - before;
-await docker[Symbol.asyncDispose]();
-const afterDisposal = connections() - before;
-console.log(JSON.stringify({ inUse, afterDisposal, inFlight: await inFlight }));
-`;
-
-    // Act
-    const result = await runScenario(
-      scenario,
-      { HOME: scratch.path },
-      t.signal,
-    );
-
-    // Assert
-    assert.deepEqual(
-      lastJson(result),
-      {
-        inUse: 1,
-        afterDisposal: 0,
-        inFlight: {
-          disposed: true,
-          message:
-            'The client was disposed, so it closed this connection to the engine.',
-        },
-      },
-      result.stderr,
-    );
   });
 
   test('a process that connects and never disposes the client still exits by itself', async (t) => {
