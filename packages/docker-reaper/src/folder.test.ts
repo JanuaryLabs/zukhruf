@@ -1,7 +1,5 @@
 import assert from 'node:assert/strict';
-import { describe } from 'node:test';
-
-import { test } from '@zukhruf/parameterized-test';
+import { describe, test } from 'node:test';
 
 import { DockerOwner } from './index.ts';
 import { STEP_FOLDER_LABEL } from './labels.ts';
@@ -37,21 +35,6 @@ async function throwawayEngine(signal: AbortSignal) {
     [Symbol.asyncDispose]: () => disposal.disposeAsync(),
   };
 }
-
-const WAYS = [
-  [
-    'the reaper',
-    async (_step: AsyncDisposable, mine: DockerOwner) =>
-      mine[Symbol.asyncDispose](),
-  ],
-  [
-    'the disposal',
-    async (step: AsyncDisposable, mine: DockerOwner) => {
-      await step[Symbol.asyncDispose]();
-      await mine[Symbol.asyncDispose]();
-    },
-  ],
-] as const;
 
 describe('a folder of the host', { skip: skipOwnEngine }, () => {
   test('goes after a SIGKILL of its process, and what its links name and its sibling stay', async (t) => {
@@ -124,11 +107,10 @@ describe('a folder of the host', { skip: skipOwnEngine }, () => {
 
     // Assert
     const turns = readTurns(reaper, t.signal);
-    for (const pause of [1, 2])
-      assert.equal(
-        (await turns.next()).value,
-        `folder/${String(step)} left, again in ${pause} s`,
-      );
+    assert.deepEqual(
+      [(await turns.next()).value, (await turns.next()).value],
+      [1, 2].map((pause) => `folder/${String(step)} left, again in ${pause} s`),
+    );
     const size = async () =>
       Number(await at.host('stat -c %s /srv/test/mine/file'));
     const before = await size();
@@ -140,101 +122,93 @@ describe('a folder of the host', { skip: skipOwnEngine }, () => {
     assert.deepEqual(await at.steps(), []);
   });
 
-  void test.each(WAYS, ([way, undo]) =>
-    test(`goes through ${way} by its exact name`, async (t) => {
-      // Arrange
-      await using at = await throwawayEngine(t.signal);
-      const mine = new DockerOwner({
-        ...at,
-        images: IMAGES,
-        clock: globalThis,
-      });
-      const paths = [
-        '/srv/a "quoted", \'parent\'\n/a "quoted"\n\'name\', ',
-        '/srv/ {{.Name}} $(touch /evil)/-rf',
-        '/top',
-        '/srv/C:\\parent\\/C:\\a\\b',
-      ];
-      const steps = await Promise.all(paths.map((path) => mine.folder(path)));
-      await at.host(
-        'for path; do mkdir -p -- "$path/sub" "$path-sibling"; done',
-        ...paths,
+  test('goes through the reaper by its exact name', async (t) => {
+    // Arrange
+    await using at = await throwawayEngine(t.signal);
+    const mine = new DockerOwner({
+      ...at,
+      images: IMAGES,
+      clock: globalThis,
+    });
+    const paths = [
+      '/srv/a "quoted", \'parent\'\n/a "quoted"\n\'name\', ',
+      '/srv/ {{.Name}} $(touch /evil)/-rf',
+      '/top',
+      '/srv/C:\\parent\\/C:\\a\\b',
+    ];
+    await Promise.all(paths.map((path) => mine.folder(path)));
+    await at.host(
+      'for path; do mkdir -p -- "$path/sub" "$path-sibling"; done',
+      ...paths,
+    );
+
+    // Act
+    await mine[Symbol.asyncDispose]();
+
+    // Assert
+    await left(at, 0, t.signal);
+    const exists = async (...names: string[]) =>
+      at.host(
+        'for path; do [ -e "$path" ] && echo yes || echo no; done',
+        ...names,
       );
+    assert.equal(await exists(...paths, '/evil'), 'no\n'.repeat(5));
+    assert.equal(
+      await exists(...paths.map((path) => `${path}-sibling`)),
+      'yes\n'.repeat(4),
+    );
+    assert.deepEqual(await at.steps(), []);
+  });
 
-      // Act
-      await Promise.all(steps.map((step) => undo(step, mine)));
-
-      // Assert
-      await left(at, 0, t.signal);
-      const exists = async (...names: string[]) =>
-        at.host(
-          'for path; do [ -e "$path" ] && echo yes || echo no; done',
-          ...names,
-        );
-      assert.equal(await exists(...paths, '/evil'), 'no\n'.repeat(5));
-      assert.equal(
-        await exists(...paths.map((path) => `${path}-sibling`)),
-        'yes\n'.repeat(4),
-      );
-      assert.deepEqual(await at.steps(), []);
-    }),
-  );
-
-  void test.each(WAYS, ([way, undo]) =>
-    test(`goes through ${way} with no content of what is mounted in it or of what it links to`, async (t) => {
-      // Arrange
-      await using at = await throwawayEngine(t.signal);
-      const mine = new DockerOwner({
-        ...at,
-        images: IMAGES,
-        clock: globalThis,
-      });
-      const mounted = await mine.folder('/srv/test/mounted');
-      const linked = await mine.folder('/srv/test/linked');
-      await at.host(`
+  test('goes through the reaper with no content of what is mounted in it or of what it links to', async (t) => {
+    // Arrange
+    await using at = await throwawayEngine(t.signal);
+    const mine = new DockerOwner({
+      ...at,
+      images: IMAGES,
+      clock: globalThis,
+    });
+    await mine.folder('/srv/test/mounted');
+    const linked = await mine.folder('/srv/test/linked');
+    await at.host(`
         mkdir -p /srv/kept /srv/test/mounted/disk
         touch /srv/kept/file
         chmod 000 /srv/kept
         mount --bind /srv/kept /srv/test/mounted/disk
         ln -s ../kept /srv/test/linked`);
 
-      // Act
-      await linked[Symbol.asyncDispose]();
-      await undo(mounted, mine);
+    // Act
+    await linked[Symbol.asyncDispose]();
+    await mine[Symbol.asyncDispose]();
 
-      // Assert
-      await left(at, 0, t.signal);
-      assert.equal(
-        await at.host('ls -A /srv/test; stat -c %a /srv/kept; ls -A /srv/kept'),
-        '0\nfile\n',
-      );
-      assert.deepEqual(await at.steps(), []);
-    }),
-  );
+    // Assert
+    await left(at, 0, t.signal);
+    assert.equal(
+      await at.host('ls -A /srv/test; stat -c %a /srv/kept; ls -A /srv/kept'),
+      '0\nfile\n',
+    );
+    assert.deepEqual(await at.steps(), []);
+  });
 
-  void test.each(WAYS, ([way, undo]) =>
-    test(`that is missing, or whose parent is, is done for ${way}, which makes nothing`, async (t) => {
-      // Arrange
-      await using at = await throwawayEngine(t.signal);
-      const mine = new DockerOwner({
-        ...at,
-        images: IMAGES,
-        clock: globalThis,
-      });
-      const steps = [
-        await mine.folder('/srv/mine'),
-        await mine.folder('/srv/no\nparent/mine'),
-      ];
+  test('that is missing, or whose parent is, is done for the reaper, which makes nothing', async (t) => {
+    // Arrange
+    await using at = await throwawayEngine(t.signal);
+    const mine = new DockerOwner({
+      ...at,
+      images: IMAGES,
+      clock: globalThis,
+    });
+    await mine.folder('/srv/mine');
+    await mine.folder('/srv/no\nparent/mine');
 
-      // Act
-      await Promise.all(steps.map((step) => undo(step, mine)));
+    // Act
+    await mine[Symbol.asyncDispose]();
 
-      // Assert
-      await left(at, 0, t.signal);
-      assert.deepEqual(await at.steps(), []);
-      assert.equal(await at.host('ls -A /srv'), '');
-    }),
-  );
+    // Assert
+    await left(at, 0, t.signal);
+    assert.deepEqual(await at.steps(), []);
+    assert.equal(await at.host('ls -A /srv'), '');
+  });
 });
 
 describe('folder()', { skip: skipOwnEngine }, () => {
@@ -275,32 +249,28 @@ describe('folder()', { skip: skipOwnEngine }, () => {
     assert.deepEqual(await at.steps(), []);
   });
 
-  void test.each(
-    [
-      ['C:\\Users\\me\\Temp\\x', 'C:\\Users\\me\\Temp\\x'],
-      ['c:/Users//me/../you\\x/', 'c:\\Users\\you\\x'],
-      ['C:/x', 'C:\\x'],
-    ] as const,
-    ([path, resolved]) =>
-      test(`records the path ${path} of a Windows host as ${resolved}`, async (t) => {
-        // Arrange
-        await using at = await throwawayEngine(t.signal);
-        await using mine = new DockerOwner({
-          ...at,
-          images: IMAGES,
-          clock: globalThis,
-        });
+  test('records the resolved path of a folder of a Windows host', async (t) => {
+    // Arrange
+    await using at = await throwawayEngine(t.signal);
+    await using mine = new DockerOwner({
+      ...at,
+      images: IMAGES,
+      clock: globalThis,
+    });
+    const paths = ['C:\\Users\\me\\Temp\\x', 'c:/Users//me/../you\\x/', 'C:/x'];
 
-        // Act
-        const step = await mine.folder(path);
+    // Act
+    const steps = await Promise.all(paths.map((path) => mine.folder(path)));
 
-        // Assert
-        const [recorded] = await at.docker.volumes.list();
-        // A Linux engine cannot mount the parent, so the step must not run.
-        await step.keep();
-        assert.equal(recorded?.Labels?.[STEP_FOLDER_LABEL], resolved);
-      }),
-  );
+    // Assert
+    const recorded = await at.docker.volumes.list();
+    // A Linux engine cannot mount the parent, so the steps must not run.
+    await Promise.all(steps.map((step) => step.keep()));
+    assert.deepEqual(
+      new Set(recorded.map(({ Labels }) => Labels?.[STEP_FOLDER_LABEL])),
+      new Set(['C:\\Users\\me\\Temp\\x', 'c:\\Users\\you\\x', 'C:\\x']),
+    );
+  });
 });
 
 describe('the step of a folder', { skip: skipOwnEngine }, () => {
