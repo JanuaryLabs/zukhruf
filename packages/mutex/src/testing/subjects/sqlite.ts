@@ -6,7 +6,7 @@ import { sharedByDirectory } from './directory.ts';
 export const openInProcess = (directory: string) =>
   new SqliteStore(directory, { clock: globalThis, pollInterval });
 
-export const { subject, sharing, threadSharing, disk } = sharedByDirectory(
+export const { subject, sharing, threadSharing } = sharedByDirectory(
   'SqliteStore',
   openInProcess,
   { url: new URL(import.meta.url), export: 'openInProcess' },

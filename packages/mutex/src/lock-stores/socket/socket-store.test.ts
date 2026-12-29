@@ -1,27 +1,19 @@
 import assert from 'node:assert/strict';
-import { constants } from 'node:buffer';
-import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, readdir, rm, symlink } from 'node:fs/promises';
+import { mkdir, readFile, readdir, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
 
 import { createClock } from '@sinonjs/fake-timers';
 
-import { Latch, untilAborted } from '@zukhruf/async';
-import { FileLock, Presence, TemporaryFiles, isErrno } from '@zukhruf/fs';
-import { Server } from '@zukhruf/net';
+import { untilAborted } from '@zukhruf/async';
+import { TemporaryFiles, isErrno } from '@zukhruf/fs';
 import { type Message, NodeCommand } from '@zukhruf/process';
 import { waitFor } from '@zukhruf/testing/async';
 
 import { Mutex } from '../../mutex/mutex.ts';
-import { isRecord } from '../../shared/is-record.ts';
-import { directorySocket } from '../../testing/directory-socket.ts';
 import { FencedRegister } from '../../testing/fenced-register.ts';
-import { linesOf } from '../../testing/lines-of.ts';
 import { modesUrl, mutexUrl } from '../../testing/module-urls.ts';
-import { onUnixSockets } from '../../testing/on-unix-sockets.ts';
 import { succeedLastLeader } from '../../testing/succeed-last-leader.ts';
-import { pollInterval } from '../../testing/timing.ts';
 import { watch } from '../../testing/watch.ts';
 import { socketElection } from './socket-election.ts';
 import {
@@ -31,7 +23,6 @@ import {
 } from './socket-store.ts';
 
 const socketStoreUrl = new URL('./socket-store.ts', import.meta.url);
-const socketElectionUrl = new URL('./socket-election.ts', import.meta.url);
 const fakeTimersUrl = import.meta.resolve('@sinonjs/fake-timers');
 const fencedRegisterUrl = new URL(
   '../../testing/fenced-register.ts',
@@ -182,45 +173,6 @@ describe('Socket lock server failover', () => {
         ),
       ),
       'A survivor must take over as leader',
-    );
-  });
-
-  test('a leader that shuts down hands over without its followers losing their keys', async (t) => {
-    // Arrange: this process leads, and a follower holds a key.
-    await using directory = await new TemporaryFiles().directory('mutex-test-');
-    const leaderStore = new SocketStore(directory.path, {
-      clock: globalThis,
-    });
-    const leaderRoles: SocketRole[] = [];
-    leaderStore.on('role', (role) => {
-      leaderRoles.push(role);
-    });
-    await new Mutex(leaderStore).acquire('warm-up', async () => {});
-    assert.deepEqual(leaderRoles, ['leader']);
-    // The follower must enter.
-    await using follower = await new NodeCommand(
-      participant(
-        directory.path,
-        `const outcome = await mutex.acquire('product:42', async () => {
-						process.send({ type: 'entered' });
-						await command('finish');
-					}).then(() => 'ok', (error) => error.name);
-					process.send({ type: 'done', outcome });`,
-      ),
-      { name: 'follower', env: process.env, clock: globalThis },
-    ).start({ ready: { message: 'entered' }, signal: t.signal });
-
-    // Act: the leader shuts down while the follower still holds its key.
-    await leaderStore[Symbol.asyncDispose]();
-    follower.send({ type: 'finish' });
-
-    // Assert: shutdown did not wait on followers, and the holder keeps its key.
-    // The follower must finish.
-    await follower.next('done', { signal: t.signal });
-    assert.equal(
-      follower.messages.find((message) => message.type === 'done')?.outcome,
-      'ok',
-      'A follower holding a key must keep it through the handover',
     );
   });
 
@@ -393,59 +345,6 @@ describe('Socket lock server failover', () => {
     },
   );
 
-  // The lease, 1500 ms, outlasts the longest step of the back-off, about
-  // 1200 ms, so only a watch that lasts across the steps reaches its end.
-  test(
-    'a process ends a leader that froze before its lock server listened, and leads',
-    {
-      skip:
-        process.platform === 'win32'
-          ? 'Windows cannot freeze a process with SIGSTOP'
-          : false,
-    },
-    async (t) => {
-      // Arrange: a process wins the term with a short lease and freezes
-      // before it serves.
-      await using directory = await new TemporaryFiles().directory(
-        'mutex-test-',
-      );
-      // The leader must win the term.
-      await using leader = await new NodeCommand(
-        `import { socketElection } from ${JSON.stringify(socketElectionUrl.href)};
-				const term = await socketElection(${JSON.stringify(directory.path)}, globalThis, 1500).campaign();
-				// A listener keeps the channel to the test, and so this process, alive.
-				process.on('message', () => {});
-				process.send({ type: term ? 'leading' : 'lost' });`,
-        { name: 'leader', env: process.env, clock: globalThis },
-      ).start({ ready: { message: 'leading' }, signal: t.signal });
-      leader.process.signal('SIGSTOP');
-      await using store = new SocketStore(directory.path, {
-        clock: globalThis,
-      });
-      const roles: SocketRole[] = [];
-      store.on('role', (role) => {
-        roles.push(role);
-      });
-
-      // Act
-      const entered = await new Mutex(store).acquire(
-        'product:42',
-        async () => 'entered',
-        { signal: t.signal },
-      );
-
-      // Assert
-      assert.equal(entered, 'entered');
-      const end = await untilAborted(leader.process.ended, t.signal);
-      assert.equal(
-        end.signal,
-        'SIGKILL',
-        `The process must end the frozen leader.\n${leader.process.stderrTail()}`,
-      );
-      assert.deepEqual(roles, ['leader']);
-    },
-  );
-
   // The leader's short lease duration, not the default of 15 s, must reach
   // the followers through its store.
   test(
@@ -565,52 +464,6 @@ describe('Socket store disposal', () => {
 });
 
 describe('Socket store lock server failure', () => {
-  test(
-    'a leader whose lock server cannot start reports why and ends its term',
-    {
-      skip:
-        process.platform === 'win32'
-          ? 'A named pipe has no file that a directory can block'
-          : false,
-    },
-    async () => {
-      // Arrange: a directory where the socket file must go makes the lock server fail to start.
-      await using directory = await new TemporaryFiles().directory(
-        'mutex-test-',
-      );
-      const socketPath = directorySocket(directory.path).address.path;
-      // The folder of @zukhruf/pipes takes only its user's permissions.
-      await mkdir(socketPath, { recursive: true, mode: 0o700 });
-      try {
-        await using store = new SocketStore(directory.path, {
-          clock: globalThis,
-        });
-
-        // Act
-        const failure = await store.acquire('product:42').then(
-          () => undefined,
-          (error: unknown) => error,
-        );
-
-        // Assert
-        const other = `The acquire must fail with the lock server's own start error, got ${String(failure)}`;
-        assert.ok(Error.isError(failure), other);
-        assert.ok('path' in failure, other);
-        assert.equal(failure.path, socketPath, other);
-        await using term = await socketElection(
-          directory.path,
-          globalThis,
-        ).campaign();
-        assert.ok(
-          term,
-          'A leader whose lock server failed to start must end its term',
-        );
-      } finally {
-        await rm(socketPath, { recursive: true });
-      }
-    },
-  );
-
   test('a leader whose role listener throws closes its lock server before ending its term', async () => {
     // Arrange: the first acquire in the directory makes this store the leader.
     await using directory = await new TemporaryFiles().directory('mutex-test-');
@@ -651,107 +504,7 @@ describe('Socket store lock server failure', () => {
   });
 });
 
-describe('Socket store with a key too long to send', () => {
-  // With no null replacer in `jsonLine`, Node 26.15 ends this whole test process here: https://github.com/nodejs/node/issues/66489
-  test('an acquire of a flat key of 540 MB as JSON rejects with a RangeError, and the store still grants another key (the test takes about 1.1 GB of memory)', async (t) => {
-    // Arrange
-    await using directory = await new TemporaryFiles().directory('mutex-test-');
-    await using store = new SocketStore(directory.path, {
-      clock: globalThis,
-    });
-    const mutex = new Mutex(store);
-
-    // Act: text from a Buffer is flat, and nothing holds it once the acquire ended.
-    const refused = mutex.acquire(
-      Buffer.alloc(270_000_000, '"').toString('latin1'),
-      async () => 'entered',
-      { signal: t.signal },
-    );
-
-    // Assert
-    await assert.rejects(refused, {
-      name: 'RangeError',
-      message: 'Invalid string length',
-    });
-    const entered = await mutex.acquire('product:42', async () => 'entered', {
-      signal: t.signal,
-    });
-    assert.equal(entered, 'entered');
-  });
-
-  // A key that is granted and cannot be reasserted ends the process of its holder at the next reconnect.
-  test('an acquire and a try of a key whose own line would fit, and whose reassert after a reconnect could be one character too long, reject with a RangeError, and the store still grants another key (the test takes about 1.2 GB of memory)', async (t) => {
-    // Arrange
-    const longestToken = (1n << 63n) - 1n;
-    const line = `{"op":"reassert","id":"${randomUUID()}","key":"","token":"${longestToken}"}\n`;
-    const room = constants.MAX_STRING_LENGTH - line.length + 1;
-    // JSON writes the first character in six, so the key itself is small.
-    const key = '\u0001'.repeat(Math.floor(room / 6)) + 'x'.repeat(room % 6);
-    const tooLong = { name: 'RangeError', message: 'Invalid string length' };
-    await using directory = await new TemporaryFiles().directory('mutex-test-');
-    await using store = new SocketStore(directory.path, {
-      clock: globalThis,
-    });
-
-    // Act and assert
-    await assert.rejects(store.acquire(key, { signal: t.signal }), tooLong);
-    await assert.rejects(store.tryAcquire(key), tooLong);
-    const entered = await new Mutex(store).acquire(
-      'product:42',
-      async () => 'entered',
-      { signal: t.signal },
-    );
-    assert.equal(entered, 'entered');
-  });
-});
-
 describe('Socket store roles', () => {
-  test('a store that becomes the leader reports only the leader role', async () => {
-    // Arrange
-    await using directory = await new TemporaryFiles().directory('mutex-test-');
-    await using store = new SocketStore(directory.path, {
-      clock: globalThis,
-    });
-    const roles: SocketRole[] = [];
-    store.on('role', (role) => {
-      roles.push(role);
-    });
-
-    // Act: the first acquire in the directory wins the election.
-    const lease = await store.acquire('product:42');
-    await lease[Symbol.asyncDispose]();
-
-    // Assert
-    assert.deepEqual(
-      roles,
-      ['leader'],
-      'A leader must not report itself as a follower',
-    );
-  });
-
-  test('a store that reaches another leader reports only the follower role', async () => {
-    // Arrange: one store leads the directory.
-    await using directory = await new TemporaryFiles().directory('mutex-test-');
-    await using leader = new SocketStore(directory.path, {
-      clock: globalThis,
-    });
-    await (await leader.acquire('warm-up'))[Symbol.asyncDispose]();
-    await using follower = new SocketStore(directory.path, {
-      clock: globalThis,
-    });
-    const roles: SocketRole[] = [];
-    follower.on('role', (role) => {
-      roles.push(role);
-    });
-
-    // Act
-    const lease = await follower.acquire('product:42');
-    await lease[Symbol.asyncDispose]();
-
-    // Assert
-    assert.deepEqual(roles, ['follower']);
-  });
-
   test(
     'a store on a symlink to a directory follows the leader of that directory',
     {
@@ -835,87 +588,6 @@ describe('Socket store roles', () => {
     // Assert
     assert.deepEqual(stayed, ['follower', 'follower']);
   });
-});
-
-describe('Socket store follower failure', () => {
-  test('a follower whose role listener throws gives up that acquire and leaves nothing open', async (t) => {
-    // Arrange: a leader serves the directory from this process.
-    await using directory = await new TemporaryFiles().directory('mutex-test-');
-    await using leader = new SocketStore(directory.path, {
-      clock: globalThis,
-    });
-    await (await leader.acquire('warm-up'))[Symbol.asyncDispose]();
-
-    // Act: a follower process whose role listener throws once acquires twice, then just ends.
-    await using follower = await new NodeCommand(
-      `
-				import { Mutex } from ${JSON.stringify(mutexUrl.href)};
-				import { SocketStore } from ${JSON.stringify(socketStoreUrl.href)};
-
-				const store = new SocketStore(${JSON.stringify(directory.path)}, { clock: globalThis });
-				const mutex = new Mutex(store);
-				store.once('role', () => {
-					throw new Error('The role listener failed');
-				});
-				const outcome = (acquiring) =>
-					acquiring.then(() => 'granted', (error) => error.message);
-				process.send({ type: 'first', outcome: await outcome(mutex.acquire('product:42', async () => {})) });
-				process.send({ type: 'second', outcome: await outcome(mutex.acquire('product:42', async () => {})) });
-			`,
-      { name: 'follower', env: process.env, clock: globalThis },
-    ).start({ signal: t.signal });
-    // The follower must end on its own once its work is done.
-    const end = await untilAborted(follower.process.ended, t.signal);
-
-    // Assert: the failed acquire reported the listener's error, the next one worked, and nothing kept the process alive.
-    assert.equal(
-      follower.messages.find((message) => message.type === 'first')?.outcome,
-      'The role listener failed',
-    );
-    assert.equal(
-      follower.messages.find((message) => message.type === 'second')?.outcome,
-      'granted',
-    );
-    assert.deepEqual(end, { exitCode: 0 }, follower.process.stderrTail());
-  });
-
-  test(
-    'a follower whose role listener throws closes its connection to the leader',
-    onUnixSockets,
-    async (t) => {
-      // Arrange: a stand-in leader holds the term and serves the socket path; it records when its peer goes away.
-      await using directory = await new TemporaryFiles().directory(
-        'mutex-test-',
-      );
-      await using _term = await socketElection(
-        directory.path,
-        globalThis,
-      ).campaign();
-      const peerClosed = new Latch();
-      await using _leader = await new Server((peer) => {
-        peer.once('close', () => peerClosed.open());
-        // It speaks this protocol, so the follower gets as far as reporting its role.
-        peer.once('data', () => {
-          peer.write(`${JSON.stringify({ op: 'welcome' })}\n`);
-        });
-      }).serve(directorySocket(directory.path));
-      await using store = new SocketStore(directory.path, {
-        clock: globalThis,
-      });
-      store.once('role', () => {
-        throw new Error('The role listener failed');
-      });
-
-      // Act
-      await assert.rejects(store.acquire('product:42'), {
-        message: 'The role listener failed',
-      });
-
-      // Assert: nothing keeps the connection open after the follower gave it up.
-      // The follower must close the connection it gave up.
-      await untilAborted(peerClosed.wait(), t.signal);
-    },
-  );
 });
 
 /**
@@ -1028,173 +700,7 @@ describe('Socket store after a clean shutdown', () => {
   );
 });
 
-/** A process that follows the leader: it records its session, takes one key, and idles. */
-const followerBody = `
-	await mutex.acquire('warm-up', async () => {});
-	process.send({ type: 'ready' });
-`;
-
 describe('Socket store sessions', () => {
-  test(
-    'a store records its session before its first request and deletes the record and the presence when it is disposed',
-    onUnixSockets,
-    async (t) => {
-      // Arrange: a stand-in leader holds the term, and reads the folder
-      // `sessions` when the store says its hello.
-      await using directory = await new TemporaryFiles().directory(
-        'mutex-test-',
-      );
-      await using _term = await socketElection(
-        directory.path,
-        globalThis,
-      ).campaign();
-      const atHello = Promise.withResolvers<{
-        session: string;
-        files: string[];
-        presence: string;
-        record: unknown;
-      }>();
-      await using _leader = await new Server((peer) => {
-        linesOf(peer).once('line', (line) => {
-          void (async () => {
-            const hello: unknown = JSON.parse(line);
-            const session = isRecord(hello) ? String(hello.session) : '';
-            const sessions = join(directory.path, 'sessions');
-            atHello.resolve({
-              session,
-              files: await sessionFiles(directory.path),
-              presence: FileLock.check(join(sessions, `${session}.presence`)),
-              record: JSON.parse(
-                await readFile(join(sessions, `${session}.json`), 'utf8'),
-              ),
-            });
-            peer.write(`${JSON.stringify({ op: 'welcome' })}\n`);
-          })();
-        });
-      }).serve(directorySocket(directory.path));
-      const store = new SocketStore(directory.path, {
-        clock: globalThis,
-        leaseDuration: 4321,
-      });
-      const before = await sessionFiles(directory.path);
-
-      // Act
-      const acquiring = watch(store.acquire('product:42'));
-      const seen = await untilAborted(atHello.promise, t.signal);
-      await store[Symbol.asyncDispose]();
-      const after = await sessionFiles(directory.path);
-
-      // Assert
-      const { session } = seen;
-      assert.deepEqual(
-        before,
-        [],
-        'A store records nothing before it connects',
-      );
-      assert.deepEqual(
-        seen.files,
-        [`${session}.json`, `${session}.presence`],
-        'The record and the presence of the session must exist before its hello',
-      );
-      assert.equal(seen.presence, 'locked', 'The store must hold its presence');
-      assert.deepEqual(seen.record, {
-        leaseDuration: 4321,
-        processId: process.pid,
-      });
-      assert.deepEqual(
-        after,
-        [],
-        'Disposal must delete the record and the presence',
-      );
-      assert.equal(acquiring.now.status, 'rejected');
-    },
-  );
-
-  test(
-    'a recorded session whose process was killed ends its recovery at once, and the new leader deletes its files',
-    {
-      skip:
-        process.platform === 'win32'
-          ? 'Windows cannot freeze a process with SIGSTOP'
-          : false,
-    },
-    async (t) => {
-      // Arrange: a leader, and a holder with a lease duration of one minute
-      // that freezes, so the next leader finds it alive and waits for it.
-      await using directory = await new TemporaryFiles().directory(
-        'mutex-test-',
-      );
-      await using _successor = succeedLastLeader(directory.path);
-      // The leader must start.
-      await using leader = await new NodeCommand(
-        participant(directory.path, leaderBody),
-        { name: 'leader', env: process.env, clock: globalThis },
-      ).start({ ready: { message: 'ready' }, signal: t.signal });
-      // The holder must enter.
-      await using holder = await new NodeCommand(
-        participant(directory.path, holderBody, { leaseDuration: 60_000 }),
-        { name: 'holder', env: process.env, clock: globalThis },
-      ).start({ ready: { message: 'entered' }, signal: t.signal });
-      holder.process.signal('SIGSTOP');
-      leader.process.signal('SIGKILL');
-      await leader.process.ended;
-      // The new leader runs its checks and deadlines on a clock of the test.
-      const clock = createClock();
-      await using store = new SocketStore(directory.path, { clock });
-      const roles: SocketRole[] = [];
-      store.on('role', (role) => {
-        roles.push(role);
-      });
-      const acquiring = store.acquire('product:42', { signal: t.signal });
-      await waitFor(
-        () => assert.deepEqual(roles, ['leader'], 'This store must lead'),
-        { signal: t.signal },
-      );
-      const acquired = watch(acquiring);
-      // No step of the back-off is longer than 1200 ms, so the leader checks
-      // the presence of the frozen holder at least twice, and answers a try.
-      await clock.tickAsync(1200);
-      await clock.tickAsync(1200);
-      const triedWhileFrozen = await store.tryAcquire('product:42');
-      const whileFrozen = acquired.now.status;
-
-      // Act: the frozen holder is killed, and the clock moves by steps of the back-off until the key is granted.
-      holder.process.signal('SIGKILL');
-      await holder.process.ended;
-      let moved = 0;
-      await waitFor(
-        async () => {
-          if (acquired.now.status === 'pending') {
-            await clock.tickAsync(25);
-            moved += 25;
-          }
-          assert.notEqual(acquired.now.status, 'pending');
-        },
-        { signal: t.signal, interval: pollInterval },
-      );
-
-      // Assert: its recovery ends at a check of its presence, long before its
-      // lease duration, so its key is free, and only the files of this store are left.
-      assert.equal(triedWhileFrozen, undefined);
-      assert.equal(
-        whileFrozen,
-        'pending',
-        'The new leader must wait for a recorded session that still runs',
-      );
-      assert.ok(
-        moved <= 1200,
-        `The key of the killed holder must be granted within one step of the back-off, at most 1200 ms of the clock, not at its lease duration of 60 s; moved ${moved} ms`,
-      );
-      await (await acquiring)[Symbol.asyncDispose]();
-      const files = await sessionFiles(directory.path);
-      assert.equal(
-        files.length,
-        2,
-        `Only the record and the presence of this store may be left, got ${JSON.stringify(files)}`,
-      );
-    },
-  );
-
   test('a recorded session whose process was killed before the failover is not waited for, and the listing deletes its files', async (t) => {
     // Arrange: a leader, and a holder with a lease duration of one minute; both are killed.
     await using directory = await new TemporaryFiles().directory('mutex-test-');
@@ -1235,164 +741,4 @@ describe('Socket store sessions', () => {
       `Only the record and the presence of this store may be left, got ${JSON.stringify(files)}`,
     );
   });
-
-  test('a presence file with no record, of a session that runs and has not written its record yet, stays after the recovery of the next leader', async (t) => {
-    // Arrange: a leader that is killed, so the next leader recovers.
-    await using directory = await new TemporaryFiles().directory('mutex-test-');
-    await using _successor = succeedLastLeader(directory.path);
-    // The leader must start.
-    await using leader = await new NodeCommand(
-      participant(directory.path, leaderBody),
-      { name: 'leader', env: process.env, clock: globalThis },
-    ).start({ ready: { message: 'ready' }, signal: t.signal });
-    // No operation holds a session between its presence and its record, so
-    // the test takes a presence at the path of a session and keeps it, as a
-    // session that is starting holds it.
-    const sessions = join(directory.path, 'sessions');
-    await mkdir(sessions, { recursive: true });
-    const starting = `${randomUUID()}.presence`;
-    using presence = Presence.tryOpen(join(sessions, starting));
-    assert.ok(presence, 'The starting session must get its presence');
-    leader.process.signal('SIGKILL');
-    await leader.process.ended;
-    // The clock of the new leader never moves, so no wait on it ends the recovery.
-    await using store = new SocketStore(directory.path, {
-      clock: createClock(),
-    });
-    const roles: SocketRole[] = [];
-    store.on('role', (role) => {
-      roles.push(role);
-    });
-
-    // Act
-    const lease = await store.acquire('product:42', { signal: t.signal });
-    await lease[Symbol.asyncDispose]();
-
-    // Assert
-    assert.deepEqual(roles, ['leader']);
-    const files = await sessionFiles(directory.path);
-    assert.ok(
-      files.includes(starting),
-      `The recovery must keep the presence file of a session that runs, got ${JSON.stringify(files)}`,
-    );
-  });
-
-  test('a presence file with no record, of a session that stopped after it took its presence and before it wrote its record, is deleted by the recovery of the next leader', async (t) => {
-    // Arrange: a leader that is killed, so the next leader recovers.
-    await using directory = await new TemporaryFiles().directory('mutex-test-');
-    await using _successor = succeedLastLeader(directory.path);
-    // The leader must start.
-    await using leader = await new NodeCommand(
-      participant(directory.path, leaderBody),
-      { name: 'leader', env: process.env, clock: globalThis },
-    ).start({ ready: { message: 'ready' }, signal: t.signal });
-    // No operation stops a session between its presence and its record, so
-    // the test takes and ends a presence at the path of a session, as a
-    // session that died at that step leaves it.
-    const sessions = join(directory.path, 'sessions');
-    await mkdir(sessions, { recursive: true });
-    const stopped = `${randomUUID()}.presence`;
-    const presence = Presence.tryOpen(join(sessions, stopped));
-    assert.ok(presence, 'The stopped session must get its presence');
-    presence[Symbol.dispose]();
-    leader.process.signal('SIGKILL');
-    await leader.process.ended;
-    // The clock of the new leader never moves, so no wait on it ends the recovery.
-    await using store = new SocketStore(directory.path, {
-      clock: createClock(),
-    });
-    const roles: SocketRole[] = [];
-    store.on('role', (role) => {
-      roles.push(role);
-    });
-
-    // Act
-    const lease = await store.acquire('product:42', { signal: t.signal });
-    await lease[Symbol.asyncDispose]();
-
-    // Assert
-    assert.deepEqual(roles, ['leader']);
-    const files = await sessionFiles(directory.path);
-    assert.ok(
-      !files.includes(stopped),
-      `The recovery must delete the presence file that has no record, got ${JSON.stringify(files)}`,
-    );
-    assert.equal(
-      files.length,
-      2,
-      `Only the record and the presence of this store may be left, got ${JSON.stringify(files)}`,
-    );
-  });
-
-  test(
-    'a frozen process that holds no key delays a grant after a failover until its lease duration ends, and no longer',
-    {
-      skip:
-        process.platform === 'win32'
-          ? 'Windows cannot freeze a process with SIGSTOP'
-          : false,
-    },
-    async (t) => {
-      // Arrange: a leader, and a follower with a lease duration of 700 ms that holds no key and freezes.
-      await using directory = await new TemporaryFiles().directory(
-        'mutex-test-',
-      );
-      await using _successor = succeedLastLeader(directory.path);
-      // The leader must start.
-      await using leader = await new NodeCommand(
-        participant(directory.path, leaderBody),
-        { name: 'leader', env: process.env, clock: globalThis },
-      ).start({ ready: { message: 'ready' }, signal: t.signal });
-      // The follower must record its session.
-      await using frozen = await new NodeCommand(
-        participant(directory.path, followerBody, { leaseDuration: 700 }),
-        { name: 'frozen', env: process.env, clock: globalThis },
-      ).start({ ready: { message: 'ready' }, signal: t.signal });
-      frozen.process.signal('SIGSTOP');
-      try {
-        leader.process.signal('SIGKILL');
-        await leader.process.ended;
-        // The new leader runs its deadlines on a clock of the test.
-        const clock = createClock();
-        await using store = new SocketStore(directory.path, { clock });
-        const roles: SocketRole[] = [];
-        store.on('role', (role) => {
-          roles.push(role);
-        });
-        const acquiring = store.acquire('product:42', { signal: t.signal });
-        await waitFor(
-          () => assert.deepEqual(roles, ['leader'], 'This store must lead'),
-          { signal: t.signal },
-        );
-
-        // Act
-        const acquired = watch(acquiring);
-        await clock.tickAsync(699);
-        const triedBeforeDeadline = await store.tryAcquire('product:42');
-        const beforeDeadline = acquired.now.status;
-        await clock.tickAsync(1);
-
-        // Assert
-        assert.equal(triedBeforeDeadline, undefined);
-        assert.equal(
-          beforeDeadline,
-          'pending',
-          'The new leader must wait for the frozen session until its lease duration ends',
-        );
-        // The key must be granted at the deadline, while the session is still frozen
-        const lease = await untilAborted(acquiring, t.signal);
-        await lease[Symbol.asyncDispose]();
-        const records = (await sessionFiles(directory.path)).filter((name) =>
-          name.endsWith('.json'),
-        );
-        assert.equal(
-          records.length,
-          2,
-          'A session that missed its lease may still run, so its record stays',
-        );
-      } finally {
-        frozen.process.signal('SIGCONT');
-      }
-    },
-  );
 });

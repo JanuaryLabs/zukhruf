@@ -1,5 +1,7 @@
 # A process says its protocol version before its first request
 
+Tests changed on 2026-12-29 (#11961): the test "a holder hung up on by its stopping leader keeps its key from a successor that already leads" is deleted. The refusal of another protocol version has tests in `handshake.test.ts` and `wire-compatibility.test.ts`; the other wrong first lines have none.
+
 Superseded in part on 2026-11-23 (#5265) for the content of the `hello`. Protocol version 3 sends `{"op":"hello","version":3,"session":"<id>"}`, and it adds the end-of-reasserts marker `{"op":"reasserted"}`. `op` and `version` keep their shape, so the rules of this ADR stay true ([ADR 0033](./0033-a-new-leader-grants-nothing-until-each-recorded-session-reasserted-its-keys-stopped-or-missed-its-lease.md)).
 
 Rewritten on 2026-10-26. This version supersedes the handling of processes of package version 0.3.0 and earlier in the earlier text of this ADR (the leader gave them no answer, and a process waited up to 1 second, `HANDSHAKE_PATIENCE`, for a leader of 0.3.0 to end its term). It also supersedes [ADR 0016](./0016-a-leader-lists-the-requests-that-it-added.md). This package is not designed for processes of earlier package versions.

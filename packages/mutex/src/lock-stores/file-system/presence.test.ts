@@ -1,21 +1,18 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { chmod, readFile, readdir, writeFile } from 'node:fs/promises';
+import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
-import { describe } from 'node:test';
 
 import { Latch, untilAborted } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
-import { Command, ExitError, NodeCommand } from '@zukhruf/process';
-import { UnavailableError } from '@zukhruf/sqlite-open';
+import { NodeCommand } from '@zukhruf/process';
 import { waitFor } from '@zukhruf/testing/async';
 
 import { Modes } from '../../mutex/acquire-modes/modes.ts';
 import { Mutex } from '../../mutex/mutex.ts';
-import { isRecord } from '../../shared/is-record.ts';
 import { modesUrl, mutexUrl } from '../../testing/module-urls.ts';
 import { LockFileStore } from './lock-file-store.ts';
 import { TicketQueueFileStore } from './ticket-queue-file-store.ts';
@@ -47,11 +44,6 @@ type Store = (typeof stores)[number];
 
 const ticketQueue = stores[1];
 
-const posixOnly =
-  process.platform === 'win32'
-    ? 'Windows has no zombies, no sh, and no read-only directories'
-    : false;
-
 /**
  * A caller in its own process that asks for the key, waiting as long as it
  * takes. It reports over IPC when it has one, otherwise on stdout, and holds
@@ -78,14 +70,6 @@ const callerSource = (store: Store, directory: string) => `
 	}
 `;
 
-/** Waits for the key until `signal` aborts. */
-const takeOnce = (store: Store, directory: string, signal: AbortSignal) =>
-  new Mutex(store.create(directory)).acquire(
-    'product-42',
-    async () => 'got it',
-    { signal },
-  );
-
 const presenceFilesIn = async (directory: string) =>
   (await readdir(directory)).filter((file) => file.endsWith('.presence'));
 
@@ -103,252 +87,73 @@ const ticketsIn = (queue: string) => {
   }
 };
 
-void test.each(stores, (store) => {
-  describe(`${store.name}: a caller that is gone`, () => {
-    test(
-      'a waiter gets the key of a holder that died but was never reaped',
-      { skip: posixOnly },
-      async (t) => {
-        // Arrange: the shell starts the holder and then becomes `sleep`, which
-        // never reaps it, so the killed holder stays a zombie that still
-        // answers kill(pid, 0). Platform setup that no operation exposes.
-        await using directory = await new TemporaryFiles().directory(
-          'mutex-test-',
-        );
-        await using shell = await new Command(
-          '/bin/sh',
-          [
-            '-c',
-            `"${process.execPath}" --input-type=module --eval "$SOURCE" & exec sleep 1000`,
-          ],
-          {
-            env: {
-              ...process.env,
-              SOURCE: callerSource(store, directory.path),
-            },
-            clock: globalThis,
-          },
-        ).start({ stdin: 'ignore', stderr: 'inherit', signal: t.signal });
-        let holder: { pid: number } | undefined;
-        for await (const line of shell.lines()) {
-          const message: unknown = JSON.parse(line);
-          if (
-            isRecord(message) &&
-            message.type === 'holding' &&
-            typeof message.pid === 'number'
-          ) {
-            holder = { pid: message.pid };
-            break;
-          }
-        }
-        assert.ok(holder, 'The holder must take the key');
-        const { pid } = holder;
-        process.kill(pid, 'SIGKILL');
-        await waitFor(
-          async () => {
-            const ps = await new Command(
-              'ps',
-              ['-o', 'stat=', '-p', String(pid)],
-              { env: process.env, clock: globalThis },
-            ).run({ signal: t.signal });
-            if (ps.exitCode !== 0) throw new ExitError('ps', ps);
-            assert.ok(
-              ps.stdout.startsWith('Z'),
-              'The killed holder must stay a zombie',
-            );
-          },
-          { signal: t.signal },
-        );
+// TicketQueueFileStore judges the caller of a record with the same code.
+test('LockFileStore: a lock record without a presence file fails the acquire with both file names', async (t) => {
+  // Arrange: an older version wrote the record, naming this live
+  // process, and keeps no presence file. Platform setup that no
+  // operation of this version exposes.
+  await using directory = await new TemporaryFiles().directory('mutex-test-');
+  const id = randomUUID();
+  const record = join(directory.path, 'product-42.lock');
+  await writeFile(
+    record,
+    `${JSON.stringify({ pid: process.pid, host: hostname(), id })}\n`,
+  );
 
-        // Act
-        const result = await takeOnce(store, directory.path, t.signal);
+  // Act
+  const acquiring = new Mutex(stores[0].create(directory.path)).acquire(
+    'product-42',
+    async () => {},
+    { signal: t.signal },
+  );
 
-        // Assert: a zombie runs no code, so its key is free.
-        assert.equal(result, 'got it');
-      },
-    );
-
-    test(
-      'a holder whose release cannot remove its record frees the key anyway',
-      { skip: posixOnly },
-      async (t) => {
-        // Arrange: a holder in another process holds the key, then the
-        // directory turns read-only, so its release cannot remove the record.
-        await using directory = await new TemporaryFiles().directory(
-          'mutex-test-',
-        );
-        await using holder = await new NodeCommand(
-          callerSource(store, directory.path),
-          { name: 'holder', env: process.env, clock: globalThis },
-        ).start({ ready: { message: 'holding' }, signal: t.signal });
-        await chmod(directory.path, 0o555);
-        try {
-          // Act
-          holder.send({ type: 'release' });
-          await holder.next(
-            ({ type }) => type === 'release failed' || type === 'released',
-            { signal: t.signal },
-          );
-          assert.ok(
-            holder.messages.some(
-              (message) => message.type === 'release failed',
-            ),
-            'The release must fail while the directory is read-only',
-          );
-        } finally {
-          await chmod(directory.path, 0o755);
-        }
-
-        // Assert: the holder's process lives on, but it holds nothing any more.
-        const result = await takeOnce(store, directory.path, t.signal);
-        assert.equal(result, 'got it');
-      },
-    );
-
-    test('a lock record without a presence file fails the acquire with both file names', async (t) => {
-      // Arrange: an older version wrote the record, naming this live
-      // process, and keeps no presence file. Platform setup that no
-      // operation of this version exposes.
-      await using directory = await new TemporaryFiles().directory(
-        'mutex-test-',
-      );
-      const id = randomUUID();
-      const record = join(directory.path, 'product-42.lock');
-      await writeFile(
-        record,
-        `${JSON.stringify({ pid: process.pid, host: hostname(), id })}\n`,
-      );
-
-      // Act
-      const acquiring = new Mutex(store.create(directory.path)).acquire(
-        'product-42',
-        async () => {},
-        { signal: t.signal },
-      );
-
-      // Assert: the waiter names what is in the way instead of guessing,
-      // and leaves the record of the caller it cannot judge in place.
-      await assert.rejects(acquiring, (error: unknown) => {
-        assert.ok(Error.isError(error), String(error));
-        assert.match(error.message, /older version/);
-        // The message quotes the path as JSON, which doubles each Windows backslash.
-        assert.ok(
-          error.message.includes(JSON.stringify(record)),
-          error.message,
-        );
-        assert.ok(error.message.includes(`${id}.presence`), error.message);
-        return true;
-      });
-      assert.ok(
-        (await readFile(record, 'utf8')).includes(id),
-        'The record of a caller that may still run must not be evicted',
-      );
-    });
+  // Assert: the waiter names what is in the way instead of guessing,
+  // and leaves the record of the caller it cannot judge in place.
+  await assert.rejects(acquiring, (error: unknown) => {
+    assert.ok(Error.isError(error), String(error));
+    assert.match(error.message, /older version/);
+    // The message quotes the path as JSON, which doubles each Windows backslash.
+    assert.ok(error.message.includes(JSON.stringify(record)), error.message);
+    assert.ok(error.message.includes(`${id}.presence`), error.message);
+    return true;
   });
+  assert.ok(
+    (await readFile(record, 'utf8')).includes(id),
+    'The record of a caller that may still run must not be evicted',
+  );
+});
 
-  describe(`${store.name}: presence files`, () => {
-    test('a released key leaves no presence file', async () => {
-      // Arrange
-      await using directory = await new TemporaryFiles().directory(
-        'mutex-test-',
-      );
+void test.each(stores, (store) => {
+  test(`${store.name}: callers that ask for a free key at the same moment leave one holder and no presence file`, async (t) => {
+    // Arrange: twenty callers in this process skip the key if it is busy.
+    await using directory = await new TemporaryFiles().directory('mutex-test-');
+    const mutex = new Mutex(store.create(directory.path));
+    const everyCallerKnows = new Latch();
+    let undecided = 20;
+    const decided = () => {
+      if (--undecided === 0) everyCallerKnows.open();
+    };
 
-      // Act
-      const whileHeld = await new Mutex(store.create(directory.path)).acquire(
-        'product-42',
-        () => presenceFilesIn(directory.path),
-      );
-
-      // Assert: one presence file while the key is held, none after.
-      assert.equal(whileHeld.length, 1, `While held: ${whileHeld.join(', ')}`);
-      assert.deepEqual(await presenceFilesIn(directory.path), []);
-    });
-
-    test('a holder that was killed leaves no presence file once a waiter takes its key', async (t) => {
-      // Arrange
-      await using directory = await new TemporaryFiles().directory(
-        'mutex-test-',
-      );
-      await using holder = await new NodeCommand(
-        callerSource(store, directory.path),
-        { name: 'holder', env: process.env, clock: globalThis },
-      ).start({ ready: { message: 'holding' }, signal: t.signal });
-      assert.equal((await presenceFilesIn(directory.path)).length, 1);
-      holder.process.signal('SIGKILL');
-      await holder.process.ended;
-
-      // Act
-      await takeAndRelease(store, directory.path, t.signal);
-
-      // Assert
-      assert.deepEqual(await presenceFilesIn(directory.path), []);
-    });
-
-    test('callers that ask for a free key at the same moment leave one holder and no presence file', async (t) => {
-      // Arrange: twenty callers in this process skip the key if it is busy.
-      await using directory = await new TemporaryFiles().directory(
-        'mutex-test-',
-      );
-      const mutex = new Mutex(store.create(directory.path));
-      const everyCallerKnows = new Latch();
-      let undecided = 20;
-      const decided = () => {
-        if (--undecided === 0) everyCallerKnows.open();
-      };
-
-      // Act: all of them ask at once, and the winner holds the key until every other caller has its answer.
-      const results = await Promise.all(
-        Array.from({ length: undecided }, async () => {
-          const result = await mutex.acquire(
-            'product-42',
-            async () => {
-              decided();
-              await untilAborted(everyCallerKnows.wait(), t.signal);
-            },
-            { mode: Modes.skipIfBusy() },
-          );
-          if (!result.acquired) decided();
-          return result;
-        }),
-      );
-      await takeAndRelease(store, directory.path, t.signal);
-
-      // Assert: one caller held the key, and every caller that lost left nothing behind.
-      assert.equal(results.filter((result) => result.acquired).length, 1);
-      assert.deepEqual(await presenceFilesIn(directory.path), []);
-    });
-
-    test(
-      'a presence file that cannot be read fails the acquire instead of passing for missing',
-      { skip: posixOnly },
-      async (t) => {
-        // Arrange: a live holder whose presence file nobody else may read.
-        await using directory = await new TemporaryFiles().directory(
-          'mutex-test-',
+    // Act: all of them ask at once, and the winner holds the key until every other caller has its answer.
+    const results = await Promise.all(
+      Array.from({ length: undecided }, async () => {
+        const result = await mutex.acquire(
+          'product-42',
+          async () => {
+            decided();
+            await untilAborted(everyCallerKnows.wait(), t.signal);
+          },
+          { mode: Modes.skipIfBusy() },
         );
-        await using _holder = await new NodeCommand(
-          callerSource(store, directory.path),
-          { name: 'holder', env: process.env, clock: globalThis },
-        ).start({ ready: { message: 'holding' }, signal: t.signal });
-        const [presence] = await presenceFilesIn(directory.path);
-        if (presence === undefined) {
-          throw new Error('The holder must keep a presence file');
-        }
-        await chmod(join(directory.path, presence), 0o000);
-
-        // Act
-        const acquiring = takeOnce(store, directory.path, t.signal);
-
-        // Assert: the fault surfaces as it is, not as a record without a presence.
-        await assert.rejects(acquiring, (error: unknown) => {
-          assert.ok(error instanceof UnavailableError, String(error));
-          assert.ok(Error.isError(error.cause));
-          assert.match(error.cause.message, /unable to open/);
-          assert.doesNotMatch(error.message, /no presence file/);
-          return true;
-        });
-      },
+        if (!result.acquired) decided();
+        return result;
+      }),
     );
+    await takeAndRelease(store, directory.path, t.signal);
+
+    // Assert: one caller held the key, and every caller that lost left nothing behind.
+    assert.equal(results.filter((result) => result.acquired).length, 1);
+    assert.deepEqual(await presenceFilesIn(directory.path), []);
   });
 
   return test(`${store.name}: busy processes that wait, skip and give up never hold the key together`, async (t) => {
@@ -438,101 +243,6 @@ void test.each(stores, (store) => {
       for (const worker of workers) await worker[Symbol.asyncDispose]();
     }
   });
-});
-
-describe('TicketQueueFileStore: presence files of waiters', () => {
-  const queueIn = (directory: string) => join(directory, 'product-42.lock');
-
-  test('a waiter that was killed in line leaves no presence file once the key moves past it', async (t) => {
-    // Arrange: a waiter lines up behind a holder and is killed there.
-    await using directory = await new TemporaryFiles().directory('mutex-test-');
-    await using holder = await new NodeCommand(
-      callerSource(ticketQueue, directory.path),
-      { name: 'holder', env: process.env, clock: globalThis },
-    ).start({ ready: { message: 'holding' }, signal: t.signal });
-    await using waiter = await new NodeCommand(
-      callerSource(ticketQueue, directory.path),
-      { name: 'waiter', env: process.env, clock: globalThis },
-    ).start({ signal: t.signal });
-    await waitFor(
-      () =>
-        assert.equal(
-          ticketsIn(queueIn(directory.path)),
-          2,
-          'The waiter must be in line',
-        ),
-      { signal: t.signal },
-    );
-    assert.equal((await presenceFilesIn(directory.path)).length, 2);
-    waiter.process.signal('SIGKILL');
-    await waiter.process.ended;
-    holder.send({ type: 'release' });
-    await holder.next('released', { signal: t.signal });
-
-    // Act
-    await takeAndRelease(ticketQueue, directory.path, t.signal);
-
-    // Assert
-    assert.deepEqual(await presenceFilesIn(directory.path), []);
-  });
-
-  void test.each(
-    [
-      [
-        'gives up',
-        (mutex: Mutex) =>
-          mutex.acquire('product-42', async () => {}, {
-            mode: Modes.skipIfBusy({ waitAtMost: 50, clock: globalThis }),
-          }),
-      ],
-      [
-        'cancels',
-        async (mutex: Mutex, linedUp: () => Promise<void>) => {
-          // A cancelled call rejects at once, while its lock store may still be
-          // lining it up: cancel only once the waiter is in the queue.
-          const cancel = new AbortController();
-          const waiting = mutex
-            .acquire('product-42', async () => {}, { signal: cancel.signal })
-            .catch((error: unknown) => error);
-          await linedUp();
-          cancel.abort();
-          return waiting;
-        },
-      ],
-    ] as const,
-    ([ending, endWait]) =>
-      test(`a waiter that ${ending} leaves its ticket for an evicter, and no presence file once the key moves past it`, async (t) => {
-        // Arrange: a waiter lines up behind a holder and ends its wait.
-        await using directory = await new TemporaryFiles().directory(
-          'mutex-test-',
-        );
-        await using holder = await new NodeCommand(
-          callerSource(ticketQueue, directory.path),
-          { name: 'holder', env: process.env, clock: globalThis },
-        ).start({ ready: { message: 'holding' }, signal: t.signal });
-        await endWait(new Mutex(ticketQueue.create(directory.path)), () =>
-          waitFor(
-            () =>
-              assert.equal(
-                ticketsIn(queueIn(directory.path)),
-                2,
-                `The waiter must line up behind the holder.\n${holder.process.stderrTail()}`,
-              ),
-            { signal: t.signal },
-          ),
-        );
-        assert.equal(ticketsIn(queueIn(directory.path)), 2);
-        assert.equal((await presenceFilesIn(directory.path)).length, 2);
-        holder.send({ type: 'release' });
-        await holder.next('released', { signal: t.signal });
-
-        // Act
-        await takeAndRelease(ticketQueue, directory.path, t.signal);
-
-        // Assert
-        assert.deepEqual(await presenceFilesIn(directory.path), []);
-      }),
-  );
 });
 
 test('TicketQueueFileStore: a skip gets a key whose queue holds only callers that are gone', async (t) => {

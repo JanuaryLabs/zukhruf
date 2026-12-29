@@ -191,28 +191,19 @@ export const { subject, sharing, threadSharing, disk } = sharedByDirectory(
 );
 ```
 
-Then add the subject to the rows of each group test file in `src/lock-stores/` whose claim your store keeps. Every store goes in the rows of `single-process.test.ts` and `acquire-modes.test.ts`, and in `holder-check.test.ts`: in its `lastPlusOne` rows when its next token is the last + 1, else beside `dockerEngine`, with the reason. A store whose fixture keeps its token counter goes in `durable-tokens.test.ts`, and a store whose keys live in one database of a server goes in `databases.test.ts`. A host lock store, whose locks are files in its directory, goes in the `onDisk` rows of `on-disk.test.ts`, and in its `passiveLooks` rows when a look reads and writes nothing. A store that beats a heartbeat to its server goes in the `leaseLoss` rows of `sessions.test.ts`, and a store whose locks live on a session of the server also in its `sessions` and `pools` rows. A store whose worker threads share its locks goes in the rows of `threads.test.ts`, and a store whose child processes share its locks in the rows of `processes.test.ts`:
+Then add the subject to the rows of each case in the group test files of `src/lock-stores/` that the code of your store decides. A case that shared code decides, such as an acquire mode, has one row, and your store needs none. A store whose child processes share its locks goes in the rows of `processes.test.ts`: a killed holder, a shared counter, and a child that skips and cancels. A store with its own look for a holder goes in `holder-check.test.ts`, a store with its own names for long keys in the `Resource names` rows of `single-process.test.ts`, and a store that keeps its token counter in its own files in `durable-tokens.test.ts`. A host lock store with its own check of its directory goes in the `onDisk` rows of `on-disk.test.ts`. A store that beats its own heartbeat to its server goes in the `leaseLoss` rows of `sessions.test.ts`, and a store whose locks live on a session of the server also in its `sessions` rows.
 
-```ts
-// src/lock-stores/durable-tokens.test.ts
-import { subject as directoryLock } from '../testing/subjects/directory-lock.ts';
-
-const stores = [
-  // …
-  directoryLock,
-];
-```
-
-In a group whose rows need a capability, the row is the subject module itself, so it carries the subject and its capabilities together:
+A row is the subject module itself, so it carries the subject and its capabilities together:
 
 ```ts
 // src/lock-stores/processes.test.ts
 import * as directoryLock from '../testing/subjects/directory-lock.ts';
 
 describe('Processes', () => {
+  // …
   for (const store of [/* … */ directoryLock])
-    processes(store.subject, store.sharing);
+    sharedCounters(store.subject, store.sharing);
 });
 ```
 
-A row that does not compile is a capability that your store does not have. When your store is not a row of a group, write the reason in a comment beside that group's rows. Tests of the rules that only your store has go in its other test files. See [ADR 0037](../adr/0037-the-lock-store-contract-is-a-test-file-for-each-group-of-claims-whose-rows-are-the-stores-that-keep-it.md).
+A row that does not compile is a capability that your store does not have. When your store is not a row of a case that it keeps, write the test that covers it in a comment beside the rows. Tests of the rules that only your store has go in its other test files. See [ADR 0037](../adr/0037-the-lock-store-contract-is-a-test-file-for-each-group-of-claims-whose-rows-are-the-stores-that-keep-it.md).

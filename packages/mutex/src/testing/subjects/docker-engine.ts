@@ -14,15 +14,13 @@ import type { LockStore } from '../../mutex/lock-store.ts';
 import { isRecord } from '../../shared/is-record.ts';
 import {
   type Fixture,
-  type Host,
   type Partitionable,
   type StoreModule,
   type Subject,
   sharesWithProcesses,
-  sharesWithThreads,
 } from '../contract/subject.ts';
 
-export const dockerNamespaceLabel = 'zukhruf.mutex.namespace';
+const dockerNamespaceLabel = 'zukhruf.mutex.namespace';
 
 /** Where the stores of a Docker engine case meet. The location of the fixture is this object as JSON. */
 interface DockerEngineLocation {
@@ -41,7 +39,7 @@ interface DockerEngineLocation {
 }
 
 /** Reads the location that `dockerEngineFixture` wrote. */
-export function engineLocation(location: string): DockerEngineLocation {
+function engineLocation(location: string): DockerEngineLocation {
   const parsed: unknown = JSON.parse(location);
   if (
     !isRecord(parsed) ||
@@ -172,8 +170,6 @@ export const subject: Subject = {
 
 export const sharing = sharesWithProcesses(subject.process);
 
-export const threadSharing = sharesWithThreads<Host>({ module, admit() {} });
-
 /** The engine that this process's context selects: engineProxy reaches only a unix:// socket of this machine. */
 const engineHost =
   (await Docker.contexts({ environment: process.env })).find(
@@ -199,7 +195,6 @@ export async function engineProxy(docker: Docker) {
   const sockets = new Set<Socket>();
   const queues = new Map<Socket, Buffer[]>();
   let trigger: ({ request: RegExp } | { conflictOf: RegExp }) | undefined;
-  const answers: { request: RegExp; answer: string }[] = [];
   let reached = new Latch();
   let holding = false;
   const startHolding = () => {
@@ -233,14 +228,6 @@ export async function engineProxy(docker: Docker) {
         trigger.request.test(line[0])
       ) {
         startHolding();
-      }
-      const answer =
-        line === null
-          ? undefined
-          : answers.find(({ request }) => request.test(line[0]));
-      if (answer !== undefined) {
-        client.write(answer.answer);
-        return;
       }
       if (holding) queue.push(chunk);
       else upstream.write(chunk);
@@ -280,10 +267,6 @@ export async function engineProxy(docker: Docker) {
     partition: () => partitioned.abort(),
     /** Holds from the first request whose request line matches. */
     holdRequestsFrom: (request: RegExp) => holdFrom({ request }),
-    /** Answers each request whose request line matches with `answer`, a raw HTTP response, in place of the engine. */
-    answerRequestsWith: (request: RegExp, answer: string) => {
-      answers.push({ request, answer });
-    },
     /** Holds from the first rename of a container that gets 409: a name conflict. */
     holdAfterNameConflict: () =>
       holdFrom({ conflictOf: /^POST \S*\/containers\/[0-9a-f]+\/rename\?/ }),

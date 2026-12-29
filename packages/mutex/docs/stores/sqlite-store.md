@@ -84,4 +84,4 @@ The token sources come from `@zukhruf/fencing`, and `FileTokenSource` from its s
 - A child process held the lock and got `SIGKILL`. The parent got the lock at its next attempt.
 - Two connections in one process also exclude each other (`SQLITE_BUSY`, code 5).
 - A mutation test changed `BEGIN EXCLUSIVE` to `BEGIN`. Eight tests failed.
-- `src/lock-stores/sqlite/sqlite-store.test.ts`: fifty callers that wait in one process add no open files (before the in-process queue, they added fifty), and callers in one process get the key in the order of their calls.
+- `src/lock-stores/sqlite/sqlite-store.test.ts`: callers in one process get the key in the order of their calls, and a damaged holder record names nobody.

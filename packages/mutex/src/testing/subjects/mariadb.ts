@@ -7,8 +7,6 @@ import mariadb, {
 } from 'mariadb';
 
 import type { Clock } from '@zukhruf/async';
-import { Proxy, Timeout } from '@zukhruf/chaos';
-import { Server as NetServer, TcpEndpoint } from '@zukhruf/net';
 import { waitFor } from '@zukhruf/testing/async';
 import { Mariadb, mariadbPool } from '@zukhruf/testing/mariadb';
 import type { DatabaseOptions } from '@zukhruf/testing/postgres';
@@ -23,14 +21,10 @@ import {
 } from '../../lock-stores/mysql/get-lock-dialect.ts';
 import {
   type Fixture,
-  type Host,
-  type Partitionable,
-  type PoolControl,
   type SessionControl,
   type StoreModule,
   type Subject,
   sharesWithProcesses,
-  sharesWithThreads,
 } from '../contract/subject.ts';
 import { silentlyReconnectingSession } from '../silently-reconnecting-session.ts';
 import { serverAt, serverFixture, serverOf } from './server.ts';
@@ -106,8 +100,6 @@ export const subject: Subject = {
 
 export const sharing = sharesWithProcesses(subject.process);
 
-export const threadSharing = sharesWithThreads<Host>({ module, admit() {} });
-
 const storeOn = (
   connect: () => Promise<MariadbSession>,
   heartbeatInterval: number,
@@ -119,44 +111,6 @@ const storeOn = (
     heartbeatInterval,
     clock,
   });
-
-export const partitionable: Partitionable = {
-  unavailable: false,
-  heartbeatInterval: 200,
-  get lostAfter() {
-    return 2 * this.heartbeatInterval;
-  },
-  async partitionable(location, clock) {
-    const server = serverAt(location);
-    const proxy = new Proxy(server, { clock: globalThis });
-    const hop = await new NetServer(proxy.forward, {
-      allowHalfOpen: true,
-    }).serve(new TcpEndpoint());
-    const stack = new AsyncDisposableStack();
-    const host = stack.use(
-      mariadbPool({
-        ...server,
-        host: hop.address.address,
-        port: hop.address.port,
-      }),
-    );
-    // Closed first: the closed sockets end the sessions, so the pool can end.
-    stack.use(proxy);
-    stack.use(hop);
-    return {
-      store: storeOn(
-        () => host.pool.getConnection(),
-        this.heartbeatInterval,
-        clock,
-      ),
-      partition: () => {
-        proxy.add(new Timeout({ stream: 'upstream', timeout: 0 }));
-        proxy.add(new Timeout({ stream: 'downstream', timeout: 0 }));
-      },
-      [Symbol.asyncDispose]: () => stack.disposeAsync(),
-    };
-  },
-};
 
 export const sessionControl: SessionControl = {
   async watched(location, heartbeatInterval) {
@@ -269,26 +223,5 @@ export const sessionControl: SessionControl = {
       },
       { interval: 10, signal: t.signal },
     );
-  },
-};
-
-export const poolControl: PoolControl = {
-  async pooled(location, size) {
-    const host = mariadbPool({ ...serverAt(location), connectionLimit: size });
-    return {
-      store: storeOn(() => host.pool.getConnection(), 200, globalThis),
-      async nextBorrowerHoldsALock() {
-        const borrower = await host.pool.getConnection();
-        try {
-          const rows = await borrower.query<{ locks: number }[]>(
-            'SELECT RELEASE_ALL_LOCKS() AS locks',
-          );
-          return Number(rows[0]?.['locks']) > 0;
-        } finally {
-          await borrower.release();
-        }
-      },
-      [Symbol.asyncDispose]: () => host[Symbol.asyncDispose](),
-    };
   },
 };

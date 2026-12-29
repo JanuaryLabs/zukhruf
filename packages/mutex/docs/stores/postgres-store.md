@@ -177,22 +177,17 @@ See [failure modes](../concepts/failure-modes.md).
 
 ## Evidence
 
-`PostgresStore` is a row of the group test files of the lock-store contract in [`src/lock-stores/`](../../src/lock-stores/): the tests in one process, across processes, across threads, and the tests of a session and of a pool. Each test gets a new database. Its subject is [`src/testing/subjects/postgres.ts`](../../src/testing/subjects/postgres.ts).
+`PostgresStore` is a row of the group test files of the lock-store contract in [`src/lock-stores/`](../../src/lock-stores/): the tests across processes, of long keys, of the holder check, and of a session and a pool. Each test gets a new database. Its subject is [`src/testing/subjects/postgres.ts`](../../src/testing/subjects/postgres.ts).
 
-Each design error that the review found has a test in [`src/lock-stores/postgres/postgres-store.test.ts`](../../src/lock-stores/postgres/postgres-store.test.ts). The name of the test says what the wrong design broke:
+Each design error below has a test in [`src/lock-stores/postgres/postgres-store.test.ts`](../../src/lock-stores/postgres/postgres-store.test.ts) or in [`src/lock-stores/sessions.test.ts`](../../src/lock-stores/sessions.test.ts). The name of the test says what the wrong design broke:
 
 - **A held key is lost within heartbeatInterval when the server stops answering.** A TCP proxy stops forwarding and closes no socket. The signal of the lease aborts with `LeaseLostError` within two intervals. Wrong design: no heartbeat.
 - **A session that reconnects silently loses its lease.** The session of the holder hides the end of its connection, and connects again. The server ended the old connection, so the key is free. The signal of the lease aborts within two intervals. Wrong design: a heartbeat that asks about the connection (`SELECT 1`), not the lock.
 - **The next acquire after a cancel gets the only session of the pool at once.** The pool of the waiter has one session. After the cancel and the release of the holder, the next acquire of the waiter's store gets the key within 300 ms. Wrong design: a cancel that gets a second session from the pool.
 - **A cancelled waiter that the server grants later gives the key to the next waiter.** After the holder releases, a caller in another pool gets the key. Wrong design: a cancel that does not close the waiting session.
 - **A role with USAGE on the schema and the sequence, and SELECT on the ledger, can acquire on a database built with migrate: false.** The role has no `CREATE` on the schema. Wrong design: `CREATE SEQUENCE IF NOT EXISTS` in the store.
-- **The first acquire on a database built with migrate: false where nothing was made throws SchemaDriftError that names the sequence as missing, and makes nothing.** Wrong design: a store that makes the sequence on its own, or skips the check.
-- **The first acquire on a fresh database makes the sequence and its ledger, and a store over another database object of the same server database finds them and mints the next token.** Wrong design: a store that needs a step of the host before its first operation, or a provision that starts the sequence again.
 - **The first acquire over the sequence that a host made by hand keeps its value.** The sequence gave tokens up to 41 and has no ledger row; after the first acquire, the next token is 42. Wrong design: a provision with `rows: 'replace'`, which starts the sequence again at 1.
-- **The first acquire on a database with a schema makes the sequence and the ledger in that schema, and mints from it.** Wrong design: a declaration, a ledger or a `nextval` that names another schema.
-- **Each key that a store holds holds its lock on a connection of its own, which no other key of the store shares.** `pg_locks` shows two backends for two held keys. Wrong design: one session for every key, which Postgres would grant a key again.
 - **A cancelled acquire that waits on the server ends its connection, so the server no longer lists the waiting backend.** Wrong design: a cancel that leaves the waiting session lent, or gives it back to the pool.
-- **A released key leaves no lock on the session that goes back to the pool.** The next borrower of the one session of the pool holds no advisory lock. Wrong design: a plain `release()` of a session that can still hold the lock.
 
 These facts come from probes before the design. Each probe used `pg` (node-postgres) 8.23.1. The server was PostgreSQL 18.3, except where the item says `postgres:18-alpine`:
 

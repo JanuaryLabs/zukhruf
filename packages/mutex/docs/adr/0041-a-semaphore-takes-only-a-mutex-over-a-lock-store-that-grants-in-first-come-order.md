@@ -1,5 +1,7 @@
 # A semaphore takes only a mutex over a lock store that grants in first-come order
 
+Tests changed on 2026-12-29 (#11961): `Semaphore types` is deleted. The compiler still refuses a store of the other kind at each call, but no test pins that. `Semaphore order across processes` has the rows `SocketStore` and `TicketQueueFileStore`; `IpcStore` uses the coordinator of `SocketStore`.
+
 Status: Accepted 2026-12-02 (backlog #6940).
 
 Decision-makers: Ezz ruled on the three splits that the evidence left open, after the leader survey of #6848 (`~/.claude/scratch/6848/redesign/leaders.md`): the order must be the strictest that the leaders give ("Follow the top leaders, the more strict the better"), a type marks the lock stores that give it ("FifoLockStore type"), and which stores it admits now. The zukhruf session of #6940 chose the TypeScript shape below, and proved the order of each admitted store and the lack of it in `PostgresStore`.

@@ -6,7 +6,7 @@ import { sharedByDirectory } from './directory.ts';
 export const openInProcess = (directory: string) =>
   new LockFileStore(directory, { clock: globalThis, pollInterval });
 
-export const { subject, sharing, threadSharing, disk } = sharedByDirectory(
+export const { subject, sharing, disk } = sharedByDirectory(
   'LockFileStore',
   openInProcess,
   { url: new URL(import.meta.url), export: 'openInProcess' },

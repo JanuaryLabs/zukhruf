@@ -108,13 +108,11 @@ All three options are required. No option has a default.
 
 ## Evidence
 
-Each design error that the probes found has a test in [`src/lock-stores/mariadb/mariadb-store.test.ts`](../../src/lock-stores/mariadb/mariadb-store.test.ts). The tests that MysqlStore also has keep their names. These tests are for MariaDB only:
+These design errors that the probes found have a test in [`src/lock-stores/mariadb/mariadb-store.test.ts`](../../src/lock-stores/mariadb/mariadb-store.test.ts). The key name and the database in it are the code of MysqlStore, which has their tests:
 
 - **A wait outlasts the max_statement_time of its session.** Wrong design: a plain `GET_LOCK`, which gives `NULL` at the limit.
-- **A key longer than 192 characters is a lock.** Wrong design: the key as the name.
-- **Two stores in different databases on one server do not share a key.** Wrong design: the key alone, for the whole server.
 - **A user with only SELECT and INSERT on the sequence can acquire.** Wrong design: `CREATE SEQUENCE IF NOT EXISTS` in the store.
-- **A waiter gets the key when the holder releases it.** This contract test also fails with MySQL's timeout `-1`, which gives `NULL` on MariaDB.
+- **Four processes incrementing a shared counter never lose an update** (`src/lock-stores/processes.test.ts`). A wait with MySQL's timeout `-1`, which gives `NULL` on MariaDB, fails it.
 
 These facts come from probes on `mariadb:lts` (MariaDB 12.3.3) with mysql2 3.24.5 and mariadb 3.5.4:
 

@@ -1,5 +1,7 @@
 # A database lock store checks its objects when it opens, and the host installs them
 
+Tests changed on 2026-12-29 (#11961): the tests of missing objects, of a fresh database, of a schema and of a cancelled check are deleted for both stores: `@zukhruf/database` has the tests of a provision. The tests of a sequence that a host made by hand and of the grants stay.
+
 Superseded in part on 2026-12-18 (#9184): its points 2 and 3, a static `open` that checks and a static `install` that the host runs, and their Consequences. A store takes a database of `@zukhruf/database` and provisions its objects at its first operation, with rows `keep` ([ADR 0048](./0048-a-database-lock-store-takes-a-database-that-the-host-built-and-provisions-its-objects-at-its-first-operation.md)). The fixed names of point 1 stand.
 
 Status: Accepted 2026-12-02 (backlog #6875).

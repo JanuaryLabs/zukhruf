@@ -1,5 +1,7 @@
 # A SQL Server holder stops when its lease can end, not two heartbeat intervals after its last renewal
 
+Tests changed on 2026-12-29 (#11961): the test of a heartbeat that wakes after its lease ended is deleted, and the lease-loss test has the rows `DockerEngineStore`, `PostgresStore` and `SqlServerStore`; `PostgresStore` shares its heartbeat with `MysqlStore` and `MariadbStore`.
+
 Superseded in part on 2026-12-03 (#7017) for a renewal that fails with an error. The holder tries such a renewal again each second, or each `heartbeatInterval` when that is shorter, and loses its lease only at this ADR's deadline ([ADR 0044](./0044-a-sql-server-holder-tries-a-failed-renewal-again-until-its-lease-can-end.md)).
 
 Status: Accepted 2026-12-02 (backlog #5973).

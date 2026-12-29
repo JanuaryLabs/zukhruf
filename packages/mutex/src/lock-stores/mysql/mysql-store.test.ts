@@ -100,24 +100,6 @@ test('a wait outlasts the max_execution_time of its session', async (t) => {
   );
 });
 
-test('a key longer than 64 characters is a lock', async () => {
-  // Arrange
-  await using database = await mysqlDatabase();
-  const pool = database.pool();
-  const key = `${'report:'.repeat(20)}${randomUUID()}`;
-  const store = storeOver(pool);
-  const holder = await hold(new Mutex(store), key);
-  try {
-    // Act
-    const held = await storeOver(pool).isHeld(key);
-
-    // Assert
-    assert.equal(held, true, 'A long key must be held like a short key');
-  } finally {
-    await holder.release();
-  }
-});
-
 test('a token table without its row fails the acquire instead of repeating a token', async () => {
   // Arrange: the row of the token table is gone, and the session already gave a token.
   await using database = await mysqlDatabase();

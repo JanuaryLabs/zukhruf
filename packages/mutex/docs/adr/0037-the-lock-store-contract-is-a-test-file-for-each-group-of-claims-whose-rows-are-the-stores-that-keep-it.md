@@ -1,5 +1,7 @@
 # The lock-store contract is a test file for each group of claims, whose rows are the stores that keep it
 
+Tests changed on 2026-12-29 (#11961): a store is a row of a case only when its own code decides that case. A case that shared code decides has one row, and the comment beside the rows names the test that covers the other stores. The numbers of cases in the Confirmation are of 2026-11-29.
+
 Status: Accepted 2026-11-29 (backlog #6459). It supersedes [ADR 0030](./0030-each-lock-store-runs-the-lock-store-contract-from-its-own-tests-and-a-capability-is-a-typed-parameter.md) for its structure. Its typed capabilities stay.
 
 Amended on 2026-11-29 (#6567) for item 3: the rows of the eight groups with server-backed stores run one after another again (51579394). With every row at once, their server-backed rows timed out on CI's 4-processor runner on every push since 85aeefd2. Only `on-disk`, whose stores are file stores, keeps its rows at once. Rows at once for the other groups wait on the load-sensitive waits of #6495.

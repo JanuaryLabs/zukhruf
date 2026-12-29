@@ -24,14 +24,12 @@ import {
 } from '../../lock-stores/postgres/postgres-store.ts';
 import {
   type Fixture,
-  type Host,
   type Partitionable,
   type PoolControl,
   type SessionControl,
   type StoreModule,
   type Subject,
   sharesWithProcesses,
-  sharesWithThreads,
 } from '../contract/subject.ts';
 import { silentlyReconnectingSession } from '../silently-reconnecting-session.ts';
 
@@ -88,8 +86,6 @@ export const subject: Subject = {
 };
 
 export const sharing = sharesWithProcesses(subject.process);
-
-export const threadSharing = sharesWithThreads<Host>({ module, admit() {} });
 
 function storeOn(
   source: PostgresDataSource,
@@ -284,20 +280,6 @@ export const poolControl: PoolControl = {
     const host = postgresPool({ connectionString: location, max: size });
     return {
       store: storeOn(new NodePostgresQueryable(host.pool), 200, globalThis),
-      async nextBorrowerHoldsALock() {
-        const borrower = await host.pool.connect();
-        try {
-          const { rows } = await borrower.query<{ locks: number }>(
-            `SELECT count(*)::int AS locks FROM pg_locks
-             WHERE locktype = 'advisory' AND pid = pg_backend_pid()`,
-          );
-          const [row] = rows;
-          if (row === undefined) throw new Error('The count gave no row');
-          return row.locks > 0;
-        } finally {
-          borrower.release();
-        }
-      },
       [Symbol.asyncDispose]: () => host[Symbol.asyncDispose](),
     };
   },

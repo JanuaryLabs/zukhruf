@@ -1,5 +1,7 @@
 # A SQL Server lock store runs each statement on the queryable of its database
 
+Tests changed on 2026-12-29 (#11961): the vanished-holder test is deleted (see ADR 0035).
+
 Status: Accepted 2026-12-18 (backlog #9184).
 
 Decision-makers: Ezz, who gave his go on 2026-12-18 in session a9043e99 ("Go, as proposed"); the researcher of that session drafted the design. The paper is [docs/paper/README.md](../paper/README.md).

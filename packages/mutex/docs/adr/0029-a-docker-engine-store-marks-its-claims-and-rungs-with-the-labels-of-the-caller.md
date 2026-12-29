@@ -1,5 +1,7 @@
 # A Docker engine store marks its claims and rungs with the labels of the caller
 
+Tests changed on 2026-12-29 (#11961): the test of a rung that a killed test process left is deleted: it tested the reaper of `@zukhruf/testing`. "Every claim and rung carries the labels of the caller" stays.
+
 Amended on 2026-12-23 (#5785): `defaults()` of `@zukhruf/testing` gives the labels of the `DockerOwner` of the test process, `dev.zukhruf.docker-reaper.owner.v1`, in place of the run's label, and the reaper of that owner removes what has them ([ADR 0060 of `@zukhruf/testing`](../../../testing/docs/adr/0060-what-a-test-process-creates-on-an-engine-belongs-to-its-docker-owner.md)). Where this record says the run's reaper, read the reaper of the process.
 
 `DockerEngineStore` creates two kinds of Docker resources: a claim for each held key ([ADR 0026](./0026-a-docker-engine-key-is-a-named-container-that-lives-while-its-holder-attaches.md)), and the rungs of the ladder of each key ([ADR 0027](./0027-docker-engine-tokens-come-from-a-ladder-of-named-volumes.md)). Today, each claim and each rung has only the fixed labels of the store: `zukhruf.mutex.namespace`, `zukhruf.mutex.key` and `zukhruf.mutex.token`.

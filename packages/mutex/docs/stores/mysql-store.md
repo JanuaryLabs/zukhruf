@@ -140,22 +140,18 @@ All three options are required. No option has a default.
 
 ## Evidence
 
-Each design error that the probes found has a test in [`src/lock-stores/mysql/mysql-store.test.ts`](../../src/lock-stores/mysql/mysql-store.test.ts). The name of the test says what the wrong design broke:
+Each design error below has a test in [`src/lock-stores/mysql/mysql-store.test.ts`](../../src/lock-stores/mysql/mysql-store.test.ts) or in a group test file of [`src/lock-stores/`](../../src/lock-stores/). The heartbeat and the pool are the code of PostgresStore too, and its rows test them. The name of the test says what the wrong design broke:
 
-- **A held key is lost within heartbeatInterval when the server stops answering.** Wrong design: no heartbeat.
-- **A killed session loses its lease before the next heartbeat.** The heartbeat is 10 seconds away. Wrong design: no `error` and `end` listeners.
+- **A killed session loses its lease before the next heartbeat.** The heartbeat is a minute away. Wrong design: no `error` and `end` listeners.
 - **A session that reconnects silently loses its lease.** The session of the holder hides the end of its connection after `KILL`, and connects again. Wrong design: a heartbeat that asks about the connection (`SELECT 1`), not the lock.
-- **The next acquire after a cancel gets the only session of the pool at once.** The pool has one session. Wrong design: a cancel that gets a second session from the pool.
 - **A cancelled waiter that the server grants later gives the key to the next waiter.** Wrong design: a cancel that keeps the waiting session.
-- **A released key leaves no lock on the session that goes back to the pool.** Wrong design: `release()` without `RELEASE_LOCK`.
 - **A wait outlasts the max_execution_time of its session.** Wrong design: a plain `GET_LOCK`.
-- **A key longer than 64 characters is a lock.** Wrong design: the key as the name.
-- **Keys that differ only in case are two locks.** Wrong design: the key as the name.
+- **Two keys that differ only at character 1000 are two locks.** Wrong design: the key as the name.
 - **Two stores in different databases on one server do not share a key.** Wrong design: the key alone, for the whole server.
 - **A token table without its row fails the acquire instead of repeating a token.** Wrong design: no check of `ROW_COUNT()`.
 - **A user with only SELECT and UPDATE on the token table can acquire.** Wrong design: `CREATE TABLE IF NOT EXISTS` in the store.
 
-The file also has the contract tests of a lock store: two stores never run two holders at once, a waiter gets the key after the release, `tryAcquire` gives up on a held key, `isHeld` tells a held key from a free key, and tokens increase.
+`MysqlStore` is a row of the contract tests across processes and of the holder check.
 
 These facts come from probes on `mysql:lts` (MySQL 9.7.4) with mysql2 3.24.5 and mariadb 3.5.4:
 

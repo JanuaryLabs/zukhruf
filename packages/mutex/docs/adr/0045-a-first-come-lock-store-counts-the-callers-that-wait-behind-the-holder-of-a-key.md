@@ -1,5 +1,7 @@
 # A first-come lock store counts the callers that wait behind the holder of a key
 
+Tests changed on 2026-12-29 (#11961): in `queue-length.test.ts` stay a waiter that gives up or gets the key (`SocketStore`, `TicketQueueFileStore`) and a waiter whose process is killed (`IpcStore`, `TicketQueueFileStore`). `wire-compatibility.test.ts` no longer spells out the count.
+
 Status: Accepted 2026-12-04 (backlog #7195).
 
 Decision-makers: Ezz chose the public count of waiters on the first-come lock stores ("option A") over events of `node:diagnostics_channel` and a check of the ticket file only. The zukhruf session of #7195 chose the names, the protocol message and the place of the call in `Mutex` and `Semaphore` from the leaders below.

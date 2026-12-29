@@ -1,5 +1,7 @@
 # The socket of a directory is a plain pipe named by a hash of the folder
 
+Tests changed on 2026-12-29 (#11961): the tests of a directory of 200 bytes and of the pipe on Windows are deleted from `wire-compatibility.test.ts`. The test of a symlink and `src/testing/directory-socket.ts` stay.
+
 Status: Accepted 2026-12-07 (backlog #7552).
 
 Decision-makers: Ezz gave the go to break the wire ("break things. it is fine"). The zukhruf session of #7552 chose the name from the leaders below.

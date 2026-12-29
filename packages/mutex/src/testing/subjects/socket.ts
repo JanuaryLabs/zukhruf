@@ -14,7 +14,7 @@ const shared = sharedByDirectory(
   { grantLatency: 20 },
 );
 
-export const { sharing, threadSharing, disk } = shared;
+export const { sharing, disk } = shared;
 
 /** A scratch directory whose last leader, killed or not, is succeeded before the directory goes. */
 async function succeededFixture(): Promise<Fixture> {

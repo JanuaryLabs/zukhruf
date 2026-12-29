@@ -1,5 +1,7 @@
 # Each family of lock stores has its own import path
 
+Tests changed on 2026-12-29 (#11961): `src/import-paths.test.ts` is deleted. The API reports in `etc/` hold the names of each import path; no test imports each path any more.
+
 The package had one entry point, `@zukhruf/mutex`. It gave the core (`Mutex`, `Key`, the acquire modes, `LockStore`, `leaseFor` and `LeaseLostError`) and each lock store. Thus a process that imports `MemoryStore` also loads the socket lock store and its election, and the file lock stores. Lock stores with a larger reach come next, for example a lock store on a Postgres database or on a Docker engine. Each of them needs a client. On the one entry point, each user would load each client.
 
 Thus each family of lock stores has its own import path, and the root gives only the core. A family is a folder in `src/lock-stores` with an `index.ts`. The folder name is the import path:

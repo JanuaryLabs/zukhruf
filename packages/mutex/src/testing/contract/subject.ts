@@ -48,13 +48,6 @@ export interface Subject<H extends Host = Host> {
   readonly process: ProcessSide<H>;
   /** Milliseconds: the usual time of one grant. It sizes the rounds of a test that repeats a try (`roundsFor`); it is never a time limit. */
   readonly grantLatency: number;
-  /**
-   * Milliseconds after its last renewal at which a holder loses its key, in a
-   * store whose lease ends on the server's clock. Such a store cannot tell a
-   * dead holder from a frozen one. In every other store the key of a dead
-   * holder is free at its end, and a frozen holder keeps its key.
-   */
-  readonly leaseDuration?: number;
 }
 
 const shares = Symbol('shares');
@@ -169,15 +162,8 @@ export interface SessionControl {
   untilASessionWaits(t: TestContext, location: string): Promise<void>;
 }
 
-/** A store over a pool of sessions. */
-export interface Pooled extends AsyncDisposable {
-  readonly store: LockStore;
-  /** Borrows the next session of the pool and tells whether it still holds a lock. */
-  nextBorrowerHoldsALock(): Promise<boolean>;
-}
-
 /** A session lock store whose sessions go back to a pool after a release. */
 export interface PoolControl {
   /** A store over a pool of at most `size` sessions to the database at `location`. */
-  pooled(location: string, size: number): Promise<Pooled>;
+  pooled(location: string, size: number): Promise<Host>;
 }

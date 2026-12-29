@@ -1,5 +1,7 @@
 # A SQL Server holder tries a failed renewal again until its lease can end
 
+Tests changed on 2026-12-29 (#11961): "a holder whose heartbeat interval is longer than a second tries a failed renewal again after one second, as Consul does (#7017)" and `sqlserver-store.vanished-holder.test.ts` are deleted. The other two tests of a failed renewal stay.
+
 Status: Accepted 2026-12-03 (backlog #7017).
 
 Decision-makers: Ezz, on 2026-12-03, after the measurement in #7017 showed that the hazard is in the code but did not occur: "build it now". The cadence of the tries was decided by the zukhruf session of #7017 (a subagent of the #6308 sweep) from the leaders below.

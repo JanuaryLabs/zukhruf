@@ -66,16 +66,10 @@ The token sources come from `@zukhruf/fencing`, and `FileTokenSource` from its s
 
 ## Evidence
 
-`src/lock-stores/single-process.test.ts` runs the single-process tests of the lock-store contract against `MemoryStore`, one of its rows:
+`src/lock-stores/single-process.test.ts` runs the single-process tests of the lock-store contract against `MemoryStore`:
 
 - A waiter does not start before the holder finishes.
-- Three concurrent requests run one at a time, and each gets its own result.
 - A failed task gives its error to its caller, and the next waiter still runs.
-- Keys such as `constructor` and `__proto__` work as normal keys.
+- Tokens increase in the order of the grants.
 
-`src/lock-stores/memory/memory-store-cancel.test.ts` shows that a caller that cancels leaves the line:
-
-- A key whose only waiter cancelled is free in the same turn that its holder releases it.
-- The release gives the key to the waiter behind the cancelled one, not to a newcomer.
-- The waiters get the key in the order in which they came.
-- `src/lock-stores/semaphore.test.ts`, `Semaphore order with MemoryStore`: three waiters of one process get permits in the order of their calls (MemoryStore is a `FifoLockStore`, ADR 0041).
+`src/lock-stores/acquire-modes.test.ts` shows that a caller that cancels leaves the line, and that the callers after it still get the key. `src/lock-stores/sqlite/sqlite-store.test.ts` shows the first-come order, because the line of `SqliteStore` in one process is a `MemoryStore` (MemoryStore is a `FifoLockStore`, ADR 0041).

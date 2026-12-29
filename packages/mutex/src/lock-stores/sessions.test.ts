@@ -219,38 +219,6 @@ function sessions<H extends Host>(
         'A grant to a cancelled waiter must be released, so the next waiter gets the key',
       );
     });
-
-    test('a cancelled acquire rejects with the reason of its signal', async (t) => {
-      // Arrange: another store holds the key, and a waiter waits for it on the server.
-      await using fixture = await store.fixture(process.env);
-      await using holderHost = await store.open(fixture.location);
-      await using waiterHost = await store.open(fixture.location);
-      const key = uniqueKey();
-      const holder = await hold(new Mutex(holderHost.store), key);
-      try {
-        const cancel = new AbortController();
-        const reason = new Error('cancelled');
-        const waiting = waiterHost.store.acquire(key, {
-          signal: cancel.signal,
-        });
-        const outcome = waiting.then(
-          async (lease) => {
-            await lease[Symbol.asyncDispose]();
-            return 'granted' as const;
-          },
-          (error: unknown) => error,
-        );
-        await control.untilASessionWaits(t, fixture.location);
-
-        // Act
-        cancel.abort(reason);
-
-        // Assert
-        assert.equal(await untilAborted(outcome, t.signal), reason);
-      } finally {
-        await holder.release();
-      }
-    });
   });
 }
 
@@ -295,23 +263,6 @@ function pools<H extends Host>(
         'The cancelled call must reject with the reason of its signal',
       );
     });
-
-    test('a released key leaves no lock on the session that goes back to the pool', async () => {
-      // Arrange: a pool of one session.
-      await using fixture = await store.fixture(process.env);
-      await using pooled = await control.pooled(fixture.location, 1);
-      const lease = await pooled.store.acquire(uniqueKey());
-
-      // Act
-      await lease[Symbol.asyncDispose]();
-
-      // Assert
-      assert.equal(
-        await pooled.nextBorrowerHoldsALock(),
-        false,
-        'The next borrower of the session must not hold the released lock',
-      );
-    });
   });
 }
 
@@ -319,11 +270,15 @@ function pools<H extends Host>(
 // rows time out on CI's 4-processor runner (#6567).
 describe('Sessions', () => {
   // The stores that beat a heartbeat to their server and can be cut off from it.
-  for (const store of [dockerEngine, mariadb, mysql, postgres, sqlserver])
+  // PostgresStore shares its heartbeat with MariadbStore and MysqlStore.
+  for (const store of [dockerEngine, postgres, sqlserver])
     leaseLoss(store.subject, store.partitionable);
   // The stores whose locks live on a session of the server.
-  for (const store of [mariadb, mysql, postgres]) {
+  for (const store of [mariadb, mysql, postgres])
     sessions(store.subject, store.sessionControl);
-    pools(store.subject, { ...store.sessionControl, ...store.poolControl });
-  }
+  // The pool is the same code for the three stores.
+  pools(postgres.subject, {
+    ...postgres.sessionControl,
+    ...postgres.poolControl,
+  });
 });

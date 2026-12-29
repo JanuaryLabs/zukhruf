@@ -1,5 +1,7 @@
 # A SQL Server key is a lease that ends unless its holder renews it
 
+Tests changed on 2026-12-29 (#11961): `sqlserver-store.vanished-holder.test.ts` is deleted: the store keeps no session, and "a holder that stops renewing loses its key to a waiter leaseDuration after its last renewal, on the clock of the server" stays. The test of a short `leaseDuration` is deleted too. The race for a free key under locking read committed is now only in `processes.test.ts`.
+
 Superseded in part on 2026-12-15 (#8447) for a session that is connected when `connect` resolves. A session may log in at its first statement: the login then counts in the lease, and the lease ends on the holder before it ends on the server ([ADR 0047](./0047-a-sql-server-session-may-log-in-at-its-first-statement-and-the-lease-then-ends-on-the-holder-first.md)).
 
 Superseded in part on 2026-12-02 (#6875) for the table and the sequence that the caller creates and names, and for the `OBJECT_ID` batch. The table is `<schema>.zukhruf_mutex_leases`, with the five columns below, and the sequence is `<schema>.zukhruf_mutex_tokens`; `SqlServerStore.install` makes them, and the static `open` checks them and throws `SchemaDriftError`. Each statement names `[<schema>].zukhruf_mutex_leases` itself and runs with no `sp_executesql`, and a missing object no longer throws error 50000. The role of the app also needs `SELECT` on `<schema>.zukhruf_schema_drift` ([ADR 0043](./0043-a-database-lock-store-checks-its-objects-when-it-opens-and-the-host-installs-them.md)).

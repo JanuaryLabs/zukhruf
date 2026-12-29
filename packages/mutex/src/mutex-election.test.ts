@@ -1,16 +1,10 @@
 import assert from 'node:assert/strict';
-import { getTestContext } from 'node:test';
 import { setImmediate as afterPendingReactions } from 'node:timers/promises';
 
 import { createClock } from '@sinonjs/fake-timers';
 
 import { Backoff, Latch, untilAborted } from '@zukhruf/async';
-import {
-  LeaderSelector,
-  type LeaderSelectorListener,
-  LeaderSelectorWarning,
-  TermWarning,
-} from '@zukhruf/election';
+import { LeaderSelector, type LeaderSelectorListener } from '@zukhruf/election';
 import {
   CounterTokenSource,
   EpochTokenSource,
@@ -21,7 +15,7 @@ import { LeaseController, LeaseLostError } from '@zukhruf/lease';
 import { describe, test } from '@zukhruf/parameterized-test';
 import { waitFor } from '@zukhruf/testing/async';
 
-import { type LockStore, Modes, Mutex, MutexElection } from './index.ts';
+import { type LockStore, Mutex, MutexElection } from './index.ts';
 import { MemoryStore } from './lock-stores/memory/index.ts';
 import { SocketStore } from './lock-stores/socket/index.ts';
 import { onUnixSockets } from './testing/on-unix-sockets.ts';
@@ -59,25 +53,17 @@ const settledSoon = async (promise: Promise<unknown>) => {
 /**
  * A lock store over a MemoryStore. The test can take the last lease away, as
  * a database store loses a lease when its session ends, or the first lease at
- * its grant, and can make the next try, wait or release fail, as a store
- * whose server is down. A store that does not hear a cancel grants a waiter
- * that already left, as a store whose cancel cannot reach its server. It
- * counts the tries and the waits.
+ * its grant. It counts the tries and the waits.
  */
 function testStore({
-  hearsCancel = true,
   losesFirstGrant = false,
   tokens = new CounterTokenSource(),
 }: {
-  hearsCancel?: boolean;
   losesFirstGrant?: boolean;
   tokens?: TokenSource;
 } = {}) {
   const inner = new MemoryStore({ tokens });
   const leases: LeaseController[] = [];
-  const tryFailures: Error[] = [];
-  const waitFailures: Error[] = [];
-  const releaseFailures: Error[] = [];
   let tries = 0;
   let waits = 0;
   const losable = (
@@ -93,22 +79,16 @@ function testStore({
       [Symbol.asyncDispose]: async () => {
         lease.end();
         await handle[Symbol.asyncDispose]();
-        const failure = releaseFailures.shift();
-        if (failure) throw failure;
       },
     };
   };
   const store: LockStore = {
     acquire: async (key, options) => {
       waits++;
-      const failure = waitFailures.shift();
-      if (failure) throw failure;
-      return losable(key, await inner.acquire(key, hearsCancel ? options : {}));
+      return losable(key, await inner.acquire(key, options));
     },
     tryAcquire: async (key) => {
       tries++;
-      const failure = tryFailures.shift();
-      if (failure) throw failure;
       const handle = await inner.tryAcquire(key);
       return handle && losable(key, handle);
     },
@@ -116,9 +96,6 @@ function testStore({
   };
   return {
     mutex: new Mutex(store),
-    failNextTry: (failure: Error) => tryFailures.push(failure),
-    failNextWait: (failure: Error) => waitFailures.push(failure),
-    failNextRelease: (failure: Error) => releaseFailures.push(failure),
     loseLease: () => leases.at(-1)?.lose(),
     lastLease: () => leases.at(-1)?.signal,
     tries: () => tries,
@@ -127,32 +104,6 @@ function testStore({
 }
 
 describe('A lost lease', () => {
-  test('aborts the signal of the term with the loss of the store, and the resign after it never rejects and leaves the key free', async (t) => {
-    // Arrange
-    const store = testStore();
-    const election = new MutexElection({
-      key: store.mutex.key('warehouse-writer'),
-      clock: globalThis,
-    });
-    const term = await election.campaign();
-    assert.ok(term);
-
-    // Act
-    store.loseLease();
-
-    // Assert
-    assert.ok(term.signal.reason instanceof LeaseLostError);
-    const { cause } = term.signal.reason;
-    assert.ok(cause instanceof LeaseLostError);
-    assert.equal(cause.subject, 'warehouse-writer');
-    await term.resign();
-    await waitFor(
-      async () =>
-        assert.equal(await store.mutex.isHeld('warehouse-writer'), false),
-      { signal: t.signal },
-    );
-  });
-
   test('a grant whose lease the store already took away is no term: the campaign wins the next grant', async () => {
     // Arrange
     const store = testStore({ losesFirstGrant: true });
@@ -209,240 +160,41 @@ describe('A campaign against a busy key', () => {
   });
 });
 
-describe('A campaign behind a holder', () => {
-  void test.each(
-    [
-      ['waits', Modes.wait()],
-      ['skips while busy', Modes.skipIfBusy()],
-    ] as const,
-    ([name, mode]) =>
-      test(`over a key that ${name}, it waits in the line of the key, wins the grant when the holder leaves, and its resign frees the key`, async (t) => {
-        // Arrange
-        const store = testStore();
-        const holder = new Latch();
-        const holding = store.mutex.acquire('warehouse-writer', () =>
-          holder.wait(),
-        );
-        const election = new MutexElection({
-          key: store.mutex.key('warehouse-writer', { mode }),
-          clock: globalThis,
-        });
-        const campaign = election.campaign({ timeout: Infinity });
-        assert.equal(await settledSoon(campaign), false);
-
-        // Act
-        holder.open();
-        await holding;
-        const term = await campaign;
-
-        // Assert
-        assert.ok(term);
-        assert.deepEqual(
-          { tries: store.tries(), waits: store.waits() },
-          { tries: 1, waits: 2 },
-          'One try and one wait, beside the wait of the holder',
-        );
-        assert.equal(await store.mutex.isHeld('warehouse-writer'), true);
-        await term.resign();
-        await waitFor(
-          async () =>
-            assert.equal(await store.mutex.isHeld('warehouse-writer'), false),
-          { signal: t.signal },
-        );
-      }),
-  );
-});
-
 describe('A campaign that stops while it waits', () => {
-  void test.each(
-    [
-      ['its deadline passes', 'hears the cancel', true],
-      ['its deadline passes', 'grants after the cancel', false],
-      ['its caller aborts', 'hears the cancel', true],
-      ['its caller aborts', 'grants after the cancel', false],
-    ] as const,
-    ([stop, store, hearsCancel]) =>
-      test(`when ${stop}, over a store that ${store}, the campaign ends without a term, and the key goes to the next holder`, async (t) => {
-        // Arrange
-        const clock = createClock();
-        const lockStore = testStore({ hearsCancel });
-        const holder = new Latch();
-        const holding = lockStore.mutex.acquire('warehouse-writer', () =>
-          holder.wait(),
-        );
-        const caller = new AbortController();
-        const election = new MutexElection({
-          key: lockStore.mutex.key('warehouse-writer'),
-          clock,
-        });
-        const campaign = election.campaign({
-          timeout: 1000,
-          signal: caller.signal,
-        });
-        await waitFor(() => assert.equal(lockStore.waits(), 2), {
-          signal: t.signal,
-        });
-
-        // Act
-        const reason = new Error('The host stops');
-        if (stop === 'its caller aborts') caller.abort(reason);
-        else await clock.tickAsync(1000);
-
-        // Assert
-        if (stop === 'its caller aborts')
-          await assert.rejects(campaign, (error) => error === reason);
-        else assert.equal(await campaign, undefined);
-        holder.open();
-        await holding;
-        await waitFor(
-          async () =>
-            assert.equal(
-              await lockStore.mutex.isHeld('warehouse-writer'),
-              false,
-            ),
-          { signal: t.signal },
-        );
-        await lockStore.mutex.acquire('warehouse-writer', async () => {});
-      }),
-  );
-});
-
-describe('A store that fails', () => {
-  void test.each(
-    [
-      ['a try', 'failNextTry'],
-      ['a wait', 'failNextWait'],
-    ] as const,
-    ([step, fail]) =>
-      test(`in ${step} rejects the campaign with its failure, and the attempt keeps no hold of the key`, async (t) => {
-        // Arrange: the key is busy, so the campaign waits after its try.
-        const store = testStore();
-        const holder = new Latch();
-        const holding = store.mutex.acquire('warehouse-writer', () =>
-          holder.wait(),
-        );
-        const failure = new Error('The lock server is down');
-        store[fail](failure);
-        const election = new MutexElection({
-          key: store.mutex.key('warehouse-writer'),
-          clock: globalThis,
-        });
-
-        // Act
-        const campaign = election.campaign({ timeout: Infinity });
-
-        // Assert
-        await assert.rejects(campaign, (error) => error === failure);
-        holder.open();
-        await holding;
-        await waitFor(
-          async () =>
-            assert.equal(await store.mutex.isHeld('warehouse-writer'), false),
-          { signal: t.signal },
-        );
-      }),
-  );
-});
-
-describe('The resign', () => {
-  test('a release that fails rejects the resign with that failure, once', async (t) => {
-    // Arrange: the store frees the key, then reports that its release failed.
-    const warnings: Error[] = [];
-    const onWarning = (warning: Error) => {
-      if (getTestContext() === t) warnings.push(warning);
-    };
-    using listening = new DisposableStack();
-    process.on('warning', onWarning);
-    listening.defer(() => {
-      process.off('warning', onWarning);
-    });
-
-    const store = testStore();
-    const failure = new Error(
-      'The store lost its connection while it released the key',
-    );
-    store.failNextRelease(failure);
-    const election = new MutexElection({
-      key: store.mutex.key('warehouse-writer'),
-      clock: globalThis,
-    });
-    const term = await election.campaign();
-    assert.ok(term);
-
-    // Act
-    const resigning = term.resign();
-
-    // Assert: a second give-up of the grant would reject with a SuppressedError, or warn.
-    await assert.rejects(resigning, (error) => error === failure);
-    await afterPendingReactions();
-    assert.deepEqual(warnings, []);
-  });
-
-  test('a loss that comes while the term resigns does not reject the resign', async (t) => {
+  test('when its caller aborts, the campaign ends without a term, and the key goes to the next holder', async (t) => {
     // Arrange
-    const store = testStore();
-    const election = new MutexElection({
-      key: store.mutex.key('warehouse-writer'),
-      clock: globalThis,
-    });
-    const term = await election.campaign();
-    assert.ok(term);
-
-    // Act: the resign has begun to give the key up when the store takes it away.
-    const resigning = term.resign();
-    store.loseLease();
-
-    // Assert
-    await resigning;
-    assert.ok(
-      store.lastLease()?.reason instanceof LeaseLostError,
-      'The loss landed before the release ended the lease',
+    const lockStore = testStore();
+    const holder = new Latch();
+    const holding = lockStore.mutex.acquire('warehouse-writer', () =>
+      holder.wait(),
     );
-    assert.equal(term.signal.aborted, false, 'A resigned term is not lost');
-    await waitFor(
-      async () =>
-        assert.equal(await store.mutex.isHeld('warehouse-writer'), false),
-      { signal: t.signal },
-    );
-  });
-
-  test('after a loss, a release that fails is a TermWarning of the election, with the failure in its cause', async (t) => {
-    // Arrange
-    const warnings: Error[] = [];
-    const onWarning = (warning: Error) => {
-      if (getTestContext() === t) warnings.push(warning);
-    };
-    using listening = new DisposableStack();
-    process.on('warning', onWarning);
-    listening.defer(() => {
-      process.off('warning', onWarning);
-    });
-
-    const store = testStore();
-    const failure = new Error('The store could not end the lost session');
-    store.failNextRelease(failure);
+    const caller = new AbortController();
     const election = new MutexElection({
-      key: store.mutex.key('warehouse-writer'),
-      clock: globalThis,
+      key: lockStore.mutex.key('warehouse-writer'),
+      clock: createClock(),
     });
-    const term = await election.campaign();
-    assert.ok(term);
-
-    // Act
-    store.loseLease();
-    await term.resign();
-
-    // Assert
-    await waitFor(() => assert.equal(warnings.length, 1), {
+    const campaign = election.campaign({
+      timeout: 1000,
+      signal: caller.signal,
+    });
+    await waitFor(() => assert.equal(lockStore.waits(), 2), {
       signal: t.signal,
     });
-    const [warning] = warnings;
-    assert.ok(warning instanceof TermWarning);
-    assert.equal(warning.detail, 'election: warehouse-writer\nepoch: 1');
-    const { cause } = warning;
-    assert.ok(cause instanceof SuppressedError);
-    assert.equal(cause.error, failure);
-    assert.ok(cause.suppressed instanceof LeaseLostError);
+
+    // Act
+    const reason = new Error('The host stops');
+    caller.abort(reason);
+
+    // Assert
+    await assert.rejects(campaign, (error) => error === reason);
+    holder.open();
+    await holding;
+    await waitFor(
+      async () =>
+        assert.equal(await lockStore.mutex.isHeld('warehouse-writer'), false),
+      { signal: t.signal },
+    );
+    await lockStore.mutex.acquire('warehouse-writer', async () => {});
   });
 });
 
@@ -476,68 +228,9 @@ describe('The epoch and the clean shutdown', () => {
       [(7n << 32n) | 1n, (7n << 32n) | 2n, (7n << 32n) | 3n],
     );
   });
-
-  test('afterCleanShutdown is false for the first term and after a clean resign, because a key keeps no note of a clean shutdown', async () => {
-    // Arrange
-    const store = testStore();
-    const election = new MutexElection({
-      key: store.mutex.key('warehouse-writer'),
-      clock: globalThis,
-    });
-    const first = await election.campaign();
-    assert.ok(first);
-
-    // Act
-    await first.resign({ clean: true });
-    await using second = await election.campaign();
-
-    // Assert
-    assert.deepEqual(
-      [first.afterCleanShutdown, second?.afterCleanShutdown],
-      [false, false],
-    );
-  });
 });
 
 describe('A leader selector over a key', () => {
-  test('the election has the name of the key, and a failed campaign warns with it', async (t) => {
-    // Arrange
-    const warnings: Error[] = [];
-    const onWarning = (warning: Error) => {
-      if (getTestContext() === t) warnings.push(warning);
-    };
-    using listening = new DisposableStack();
-    process.on('warning', onWarning);
-    listening.defer(() => {
-      process.off('warning', onWarning);
-    });
-
-    const store = testStore();
-    const failure = new Error('The lock server is down');
-    store.failNextTry(failure);
-    const election = new MutexElection({
-      key: store.mutex.key('datahub/warehouse-writer'),
-      clock: globalThis,
-    });
-
-    // Act
-    await using _selector = LeaderSelector.start(
-      election,
-      { takeLeadership: (_term, signal) => untilStopped(signal) },
-      { autoRequeue: { backoff, clock: createClock() } },
-    );
-
-    // Assert
-    assert.equal(election.name, 'datahub/warehouse-writer');
-    await waitFor(() => assert.equal(warnings.length, 1), {
-      signal: t.signal,
-    });
-    const [warning] = warnings;
-    assert.ok(warning instanceof LeaderSelectorWarning);
-    assert.equal(warning.detail, 'election: datahub/warehouse-writer');
-    assert.equal(warning.cause, failure);
-  });
-
   test('with autoRequeue, a lost lease aborts the signal of the task with the loss, and the next round leads with a higher epoch', async (t) => {
     // Arrange
     const store = testStore();

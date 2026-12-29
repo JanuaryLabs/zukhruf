@@ -1,5 +1,7 @@
 # A failed grant has its own words, and the error of the token source is its cause
 
+Tests changed on 2026-12-29 (#11961): `src/errors.test.ts`, `remote-locking.test.ts` and `thread-store.test.ts` are deleted. The child test in `ipc-store.test.ts` stays, and `@zukhruf/errors` has the tests of a long key.
+
 Status: Accepted 2026-12-25 (backlog #10937, #10914).
 
 Decision-makers: the capricious session c106452a, on 2026-12-25 while the owner was away, from the research of that day on an error that wraps the failure of other code (recorded in backlog #10937).

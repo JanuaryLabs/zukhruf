@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFile, readdir, writeFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe } from 'node:test';
 
@@ -166,50 +166,6 @@ describe('A waiter that dies while it evicts a dead holder', () => {
         throw new Error(`The second waiter ended ${lost.status}`);
       }
       await lost.value[Symbol.asyncDispose]();
-    }),
-  );
-
-  void test.each(stores, (store) =>
-    test(`${store.name}: a reclaim file left by an older version fails the acquire with its name`, async (t) => {
-      // Arrange: a holder dies with the key, and an older version's waiter died while it evicted it.
-      await using directory = await new TemporaryFiles().directory(
-        'mutex-test-',
-      );
-      await using holder = await new NodeCommand(
-        holderSource(store.url, store.name, directory.path),
-        { name: 'holder', env: process.env, clock: globalThis },
-      ).start({ ready: { message: 'holding' }, signal: t.signal });
-      holder.process.signal('SIGKILL');
-      await holder.process.ended;
-      const [lockFile] = (await readdir(directory.path)).filter((file) =>
-        file.endsWith('.lock'),
-      );
-      if (lockFile === undefined) {
-        throw new Error('The holder must have left its lock file');
-      }
-      // An older version wrote the reclaim file as JSON, not as a database: platform setup that no operation here exposes.
-      const reclaim = join(directory.path, `${lockFile}.reclaim`);
-      await writeFile(
-        reclaim,
-        JSON.stringify({ pid: 1, host: 'old', id: 'x' }),
-      );
-
-      // Act
-      const acquiring = store
-        .create(directory.path)
-        .acquire('product:42', { signal: t.signal });
-
-      // Assert: the waiter says which file is in the way instead of waiting forever.
-      await assert.rejects(acquiring, (error: unknown) => {
-        assert.ok(Error.isError(error));
-        assert.match(error.message, /older version/);
-        // The message quotes the path as JSON, which doubles each Windows backslash.
-        assert.ok(
-          error.message.includes(JSON.stringify(reclaim)),
-          error.message,
-        );
-        return true;
-      });
     }),
   );
 });

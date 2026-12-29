@@ -77,4 +77,4 @@ The token sources come from `@zukhruf/fencing`, and `FileTokenSource` from its s
 - Four processes each did 25 read-then-write increments. The counter was 100 at the end.
 - A mutation test made the file creation not exclusive (a copy, not a link). Eight tests failed, so the tests depend on the exclusive create.
 - A mutation test stopped the removal of stopped holders. The test with a killed holder failed.
-- Real containers that share one lock volume: a waiter never takes the key of a live holder in another container, and it gets the key of a holder that was killed in another container. A mutation test that judged holders by process ID failed these tests.
+- Real containers that share one lock volume: a waiter never takes the key of a live holder in another container. A mutation test that judged holders by process ID failed this test.

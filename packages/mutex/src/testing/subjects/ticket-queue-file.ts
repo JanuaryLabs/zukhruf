@@ -6,7 +6,7 @@ import { sharedByDirectory } from './directory.ts';
 export const openInProcess = (directory: string) =>
   new TicketQueueFileStore(directory, { clock: globalThis, pollInterval });
 
-export const { subject, sharing, threadSharing, disk } = sharedByDirectory(
+export const { subject, sharing } = sharedByDirectory(
   'TicketQueueFileStore',
   openInProcess,
   { url: new URL(import.meta.url), export: 'openInProcess' },

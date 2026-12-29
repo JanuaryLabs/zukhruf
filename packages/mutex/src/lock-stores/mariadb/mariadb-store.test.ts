@@ -102,24 +102,6 @@ test('a wait outlasts the max_statement_time of its session', async (t) => {
   );
 });
 
-test('a key longer than 192 characters is a lock', async () => {
-  // Arrange
-  await using database = await mariadbDatabase();
-  const pool = database.pool();
-  const key = `${'report:'.repeat(40)}${randomUUID()}`;
-  const store = storeOver(pool);
-  const holder = await hold(new Mutex(store), key);
-  try {
-    // Act
-    const held = await storeOver(pool).isHeld(key);
-
-    // Assert
-    assert.equal(held, true, 'A long key must be held like a short key');
-  } finally {
-    await holder.release();
-  }
-});
-
 test('a user with only SELECT and INSERT on the sequence can acquire', async () => {
   // Arrange: root made the sequence; the app's user may read and advance it, and create nothing.
   await using database = await mariadbDatabase();

@@ -131,26 +131,22 @@ The `'role'` event tells you each time this process starts to lead, or starts to
 
 - **A naive takeover is not safe.** Two servers that each did "connect, see `ECONNREFUSED`, delete the socket file, listen" both listened in 11 of 20 races. Clients were split between them. Thus the lock store elects its leader before it removes the socket file.
 - **`ECONNREFUSED` does not mean "no leader".** On macOS, a live leader with a full connection queue also gave `ECONNREFUSED`, after 128 queued connections (`kern.ipc.somaxconn`). Linux gives `EAGAIN` there (probe 2026-11-23, #5424).
-- `src/lock-stores/socket/lock-server.test.ts`: a server whose term is lost closes without a call to `close`, and a follower then leads with a higher epoch. A server that starts for a lost term rejects with `LeaseLostError` and serves nobody.
-- `src/lock-stores/remote/remote-locking.test.ts` (`A request whose epoch has no tokens left`): the coordinator reports the exhausted epoch once, answers nothing, and keeps the connection. No test reaches the end of a real epoch, which needs 2^32 grants, so no test runs the step-down of `LockServer` for it.
+- No test reaches the end of an epoch, which needs 2^32 grants, so no test runs the step-down of `LockServer` for it.
 - After `SIGKILL` of a client, the server saw the connection close in 1.25 ms.
 - **A grace window of a fixed time refuses live holders** (#5265). The window was a timer that started before the new leader listened. In a Linux replica with half a CPU and four busy loops, 2 of 8 runs of two failover tests failed. In one, the holder did not keep its key. In the other, the new leader refused the reassert of its own process 303 ms after its window of 200 ms started, and the waiter entered while the holder ran (journal `['holder:enter', 'waiter:enter']`). With a delay of 450 ms before the successor serves, 3 of 6 runs failed on macOS. A blocked event loop runs an expired timer before it reads a socket that has data (10 of 10 runs on macOS and on Linux), so a larger window does not remove the race. Thus the recovery waits for facts, not for a time ([ADR 0033](../adr/0033-a-new-leader-grants-nothing-until-each-recorded-session-reasserted-its-keys-stopped-or-missed-its-lease.md)).
-- The tests of the recovery, the session records and protocol version 3 are listed in ADR 0033.
+- The tests of the recovery and the session records are in `socket-store-coordinator.test.ts`, `socket-store.test.ts` and `wire-compatibility.test.ts`.
 - `src/lock-stores/socket/socket-store.test.ts`:
   - A holder keeps its key when the leader stops, and a waiter gets the key only after the release.
   - A holder that is frozen past its `leaseDuration` sees the signal of its lease abort before it writes. A fenced resource refuses its write (`'stale'`), and the call rejects with `LeaseLostError`.
-  - A leader that shuts down does not wait for its followers, and a follower keeps its key.
   - A leader that shuts down while a follower holds a key leaves a recovery to the next leader. The holder reasserts its key, and a waiter gets the key only after the release. When the lock server resigns clean on each close, this test fails 3 of 3 runs.
   - A process that runs alone after a process that disposed its store with no key held gets its key at once, on a clock that never moves, so no wait of the recovery can end. Before the clean shutdown, with the grace window of 500 ms, it took about 515 ms.
   - A leader frozen with `SIGSTOP` for longer than its `leaseDuration` of 500 ms is ended by a follower. A survivor leads, the holder keeps its key, and the survivor grants the key after the release.
-  - A process ends a leader that froze before its server listened, and then it leads.
+  - A store that is disposed while it becomes the leader leaves no lock server and no term behind.
   - A store on a symlink to a directory follows the leader of that directory.
-- `src/lock-stores/socket/wire-compatibility.test.ts`: two stores on a directory of 200 bytes, too long for a socket path, share one key. The faked-Windows tests pin the pipe name `\\.\pipe\zukhruf-mutex-<hash>`.
-- `src/lock-stores/socket/electing-connector.test.ts`: a process whose leader serves no lock server makes one try, and tries again only when the leader leaves. Under a holder that serves no pipe, it tries again after one step of the back-off, not before.
+- `src/lock-stores/socket/wire-compatibility.test.ts` spells out what processes of two versions share: the claim, the epoch file, the refusal, and the messages of a holder.
 - A mutation test removed the grace window, the reassert, and the epoch. The tests found each change. The build of ADR 0033 does the same for each rule of the recovery.
 - `src/lock-stores/socket/handshake.test.ts`:
   - A process whose leader speaks another protocol version fails its acquire, and the error gives both protocol versions.
-  - A holder whose `hello` gets to a leader that stops keeps its key from a new leader that already leads.
-  - A leader refuses a process that opens with a `hello` of another protocol version, a `hello` with no protocol version, a line that is not JSON, or a request, and its followers keep working.
+  - A leader refuses a process that opens with a `hello` of another protocol version, and its followers keep working.
 - `src/lock-stores/semaphore.test.ts`, `Semaphore order across processes with SocketStore`: two waiters of this process, then one of a child, then one of this process get permits in the order of their calls (SocketStore is a `FifoLockStore`, ADR 0041).
 - `src/lock-stores/semaphore.test.ts`, `Semaphore lease loss with SocketStore`: a holder frozen past its lease duration while the leader fails over has its reassert refused, and its permit's signal aborts with `LeaseLostError`.

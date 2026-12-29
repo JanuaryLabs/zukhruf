@@ -14,12 +14,10 @@ import { SqlServer } from '@zukhruf/testing/sqlserver';
 import { SqlServerStore } from '../../lock-stores/sqlserver/sqlserver-store.ts';
 import {
   type Fixture,
-  type Host,
   type Partitionable,
   type StoreModule,
   type Subject,
   sharesWithProcesses,
-  sharesWithThreads,
 } from '../contract/subject.ts';
 import { type Server, serverAt, serverFixture } from './server.ts';
 
@@ -198,12 +196,9 @@ export const subject: Subject = {
   process: { module, admit() {} },
   // A waiter sees a release only at its next try.
   grantLatency: 500,
-  leaseDuration,
 };
 
 export const sharing = sharesWithProcesses(subject.process);
-
-export const threadSharing = sharesWithThreads<Host>({ module, admit() {} });
 
 export const partitionable: Partitionable = {
   unavailable: false,

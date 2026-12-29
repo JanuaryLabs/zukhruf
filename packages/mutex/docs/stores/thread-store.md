@@ -99,11 +99,9 @@ The token sources come from `@zukhruf/fencing`, for example `import { CounterTok
 ## Evidence
 
 - A message round trip between the main thread and a worker took 8.7 µs on average.
-- `src/lock-stores/thread/thread-store.test.ts` (`Cross-thread mutex with ThreadStore`) and the lock-store contract in `src/lock-stores/threads.test.ts`, whose rows include `ThreadStore`:
-  - A thread waits while another thread holds the key.
+- `src/lock-stores/threads.test.ts`, the lock-store contract across threads, whose rows are of `ThreadStore`:
   - A thread that stops while it holds the key does not block the next caller.
-  - A thread whose only work is to wait for a key stays alive and gets it.
   - Four threads add 1 to a shared counter 20 times each. The counter is 80, and no two holders overlap.
-- `A worker or child whose token cannot be minted`: a worker gets `GrantFailedError` for a failed token, takes another key, and that key is free after the worker stops.
-- Mutation tests: when the coordinator ignores `exit`, when the worker does not listen while it waits, or when the worker grants itself a key, a test fails.
-- `src/lock-stores/semaphore.test.ts`, `Semaphore order with ThreadStore`: three waiters of one process get permits in the order of their calls (ThreadStore is a `FifoLockStore`, ADR 0041).
+- `src/lock-stores/ipc/ipc-store.test.ts`: a child gets `GrantFailedError` for a failed token, takes another key, and that key is free after the child exits. A worker uses the same coordinator and client.
+- Mutation tests: when the coordinator ignores `exit`, or when the worker grants itself a key, a test fails.
+- The order of the line is tested with `SocketStore`, which has the same coordinator (ThreadStore is a `FifoLockStore`, ADR 0041).

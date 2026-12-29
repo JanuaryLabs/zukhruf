@@ -1,5 +1,7 @@
 # A key is a backend of leader election
 
+Tests changed on 2026-12-29 (#11961): `src/import-paths.test.ts` is deleted. In `src/mutex-election.test.ts` stay: a lease that was lost at its grant, `timeout: 0`, a caller that aborts its campaign, the epoch as the token, a lost lease under `autoRequeue`, and two selectors over a `SocketStore`. The deadline, a grant after the cancel, a store that fails, the resign, the line behind a holder and `afterCleanShutdown` have no test here any more.
+
 Status: Accepted 2026-11-27 (backlog #5427).
 
 Decision-makers: the zukhruf session 76e31f63 decided the mapping from the rules of `LeaderElection` and the sources of the leading systems below. Ezz approved the API paper and the build plan of #5427 with "Sure, go build it", and decided the split on the consumers: "I want the proper one. don't care about consumers now. no backward comapility. we need to force them into our proper std."

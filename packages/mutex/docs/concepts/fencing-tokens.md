@@ -49,6 +49,6 @@ const mutex = new Mutex(
 
 - `apps/reservation-app/src/fenced-stock.test.ts`: an older token is refused as `'stale'`, and one holder can write two times with one token.
 - `src/lock-stores/socket/socket-store.test.ts`: a holder that was frozen past its `leaseDuration` during a failover writes after a newer holder. A fenced register refuses the write as `'stale'`.
-- `src/lock-stores/single-process.test.ts`, which runs for each lock store: tokens increase in the order of the grants.
-- `src/lock-stores/processes.test.ts`, which runs for each lock store that shares its locks with child processes: tokens increase in the order of the grants across four processes.
+- `src/lock-stores/single-process.test.ts`, with `MemoryStore`: tokens increase in the order of the grants.
+- `src/lock-stores/processes.test.ts` and `src/lock-stores/file-system/presence.test.ts`, for each lock store that shares its locks with child processes: tokens increase in the order of the grants across four processes.
 - `src/lock-stores/socket/wire-compatibility.test.ts`: the tokens on the wire are the same as in the published version.

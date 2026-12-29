@@ -1,5 +1,7 @@
 # A failed token mint answers the request, and an exhausted epoch ends the term
 
+Tests changed on 2026-12-29 (#11961): the tests in `remote-locking.test.ts` and `thread-store.test.ts` are deleted. The child test in `src/lock-stores/ipc/ipc-store.test.ts` stays, and a worker uses the same coordinator and client. No test shows an exhausted epoch any more.
+
 Amended on 2026-12-25 (#10937) for what the caller of a failed request gets. The answer `failed` does not change. `GrantFailedError` no longer repeats the `message` of that answer in its own message: its `cause` is an `Error` with that `message` ([ADR 0053](./0053-a-failed-grant-has-its-own-words-and-the-error-of-the-token-source-is-its-cause.md)).
 
 A coordinator gives a fencing token with each grant ([ADR 0003](./0003-a-fencing-token-on-every-lease.md)). It gets the token from its token source. The token source can fail. For example, a `FileTokenSource` cannot write its file when the disk is full. Then the acquire, the try or the reassert of that key fails. The key is free again, because `leaseFor` gives it back.
