@@ -13,7 +13,7 @@
     "node-app": {
       "implementation": "./dist/generators/node-app/generator.js",
       "schema": "./src/generators/node-app/schema.json",
-      "description": "Add a Hono backend: evlog, a zod env, an sdk-it client, a Dockerfile whose image runs one ESM esbuild bundle or the source and reports its commit, and the app's service in the root compose.yml, which serve runs under Compose watch, with a local telemetry that an agent reads over MCP, and tests that start that service in a stack of their own."
+      "description": "Add a Hono backend: evlog, a zod env, an sdk-it client, a Dockerfile whose image runs one ESM esbuild bundle or the source and reports its commit, and the app's service in the root compose.yml, which serve runs under Compose watch, with a local telemetry that an agent reads over MCP and a person in a browser, and tests that start that service in a stack of their own."
     },
     "react-app": {
       "implementation": "./dist/generators/react-app/generator.js",
