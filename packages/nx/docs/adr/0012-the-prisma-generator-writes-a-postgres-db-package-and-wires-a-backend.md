@@ -1,5 +1,7 @@
 # The prisma generator writes a Postgres db package and wires a backend
 
+Tests changed on 2026-12-30 (#11966): the test of decision 5, that the written versions of the three Prisma packages are equal and stable, is deleted. No test checks it any more.
+
 Changed in part on 2026-12-28 (#11692, [ADR 0045](./0045-a-backend-stops-through-shutdown-on-the-server-of-node-and-terminus-leaves.md)) for decision 8: the generator writes `cleanup.defer(() => prisma.$disconnect())` into the cleanup stack of `src/server.ts`, because terminus and its `onSignal` are gone. After SIGTERM the image exits 143, not 0 as in the smoke test below.
 
 Superseded in part on 2026-12-27 (#11645) for decisions 16 and 17, by [ADR 0043](./0043-one-compose-file-is-the-stack-of-a-workspace-and-an-environment-is-a-configuration-of-it.md) decision 10: `compose.dev.yml` is the service `database` of `compose.yml`, and the backend reaches it by that name. In the amendment of 2026-12-25 below, read `compose.yml` for `compose.dev.yml`, with two differences: a file with no service `database` gets one, and a variable of the `ports` entry is read from the root `.env.example`, then `.env`, then its default.

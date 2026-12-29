@@ -26,6 +26,16 @@ async function backendWith(pins: Record<string, string>): Promise<Tree> {
   return tree;
 }
 
+test('a backend at or above the pins of node-app stays, and there is no next step', async () => {
+  const tree = await backendWith({ evlog: '2.99.0' });
+  const before = changes(tree);
+
+  const { nextSteps } = await moveBackendsToNewestHonoAndEvlog(tree);
+
+  assert.deepEqual(changes(tree), before);
+  assert.deepEqual(nextSteps, []);
+});
+
 test('a backend with older pins gets the manifest that node-app writes now, and the next steps name each move and the install', async () => {
   const today = await backendWith({});
   const tree = await backendWith({
@@ -47,14 +57,4 @@ test('a backend with older pins gets the manifest that node-app writes now, and 
     `${prefix} ${manifestPath} hono 5.0.3 -> ${appPackageVersions.hono}`,
     `${prefix} run npm install; nx migrate reinstalls only when the root package.json changes (#5689)`,
   ]);
-});
-
-test('a backend at or above the pins of node-app stays, and there is no next step', async () => {
-  const tree = await backendWith({ evlog: '2.99.0' });
-  const before = changes(tree);
-
-  const { nextSteps } = await moveBackendsToNewestHonoAndEvlog(tree);
-
-  assert.deepEqual(changes(tree), before);
-  assert.deepEqual(nextSteps, []);
 });

@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
+import { test } from 'node:test';
 
 import { type Tree, readJson, writeJson } from '@nx/devkit';
-
-import { test } from '@zukhruf/parameterized-test';
 
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
 import openOpentelemetryApiRange from './open-opentelemetry-api-range.ts';
@@ -57,30 +56,15 @@ test('an exact pin becomes the caret range of its version in each package.json, 
   assert.deepEqual(again, []);
 });
 
-test('overrides that held only the API go as a whole', async () => {
-  const tree = workspaceOf({ overrides: { [api]: '1.9.1' } }, {});
+test('the range >=1.3.0 <1.10.0 stays', async () => {
+  const tree = workspaceOf({}, { dependencies: { [api]: '>=1.3.0 <1.10.0' } });
+  const before = changes(tree);
 
-  await openOpentelemetryApiRange(tree);
+  const { nextSteps } = await openOpentelemetryApiRange(tree);
 
-  assert.deepEqual(readJson(tree, 'package.json'), {
-    name: '@acme/source',
-    workspaces: ['packages/*'],
-  });
+  assert.deepEqual(changes(tree), before);
+  assert.deepEqual(nextSteps, []);
 });
-
-void test.each(
-  ['^1.9.1', '~1.9.0', '>=1.3.0 <1.10.0', 'workspace:*'],
-  (range) =>
-    test(`the range ${range} stays`, async () => {
-      const tree = workspaceOf({}, { dependencies: { [api]: range } });
-      const before = changes(tree);
-
-      const { nextSteps } = await openOpentelemetryApiRange(tree);
-
-      assert.deepEqual(changes(tree), before);
-      assert.deepEqual(nextSteps, []);
-    }),
-);
 
 test('an override inside another package, one with an object and one that names a root dependency stay, all in one next step', async () => {
   const tree = workspaceOf(

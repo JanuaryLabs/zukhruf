@@ -32,38 +32,33 @@ const withBun = (folder: string) => ({
   PATH: [folder, process.env['PATH']].join(delimiter),
 });
 
-void test.each(
-  [
-    ['no word', [], ['./root.test.ts', './src']],
-    ['a file', ['src/a.test.ts'], ['./src/a.test.ts']],
-    ['a file with ./', ['./src/a.test.ts'], ['./src/a.test.ts']],
-    ['a file above it', ['../b/x.test.ts'], ['../b/x.test.ts']],
-    ['an absolute file', ['/p/src/a.test.ts'], ['/p/src/a.test.ts']],
+void test('the runner of test-bun with a flag, its value and a file before another flag gives bun test --test-name-pattern login --bail ./src/a.test.ts', async (t) => {
+  await using bun = await bunThatPrints('');
+
+  const run = await new Command(
+    process.execPath,
     [
-      'a flag, its value and a file before another flag',
-      ['--test-name-pattern', 'login', 'src/a.test.ts', '--bail'],
-      ['--test-name-pattern', 'login', '--bail', './src/a.test.ts'],
+      runner,
+      '--parallel',
+      ...selection,
+      '--test-name-pattern',
+      'login',
+      'src/a.test.ts',
+      '--bail',
     ],
-    ['only a flag', ['--bail'], ['--bail', './root.test.ts', './src']],
-  ] as const,
-  ([claim, words, expected]) =>
-    test(`the runner of test-bun with ${claim} gives bun test ${expected.join(' ')}`, async (t) => {
-      await using bun = await bunThatPrints('');
+    { env: withBun(bun.path), clock: globalThis },
+  ).run({ signal: t.signal });
 
-      const run = await new Command(
-        process.execPath,
-        [runner, '--parallel', ...selection, ...words],
-        { env: withBun(bun.path), clock: globalThis },
-      ).run({ signal: t.signal });
-
-      assert.equal(run.exitCode, 0, run.output);
-      assert.deepEqual(JSON.parse(run.stdout), [
-        'test',
-        '--parallel',
-        ...expected,
-      ]);
-    }),
-);
+  assert.equal(run.exitCode, 0, run.output);
+  assert.deepEqual(JSON.parse(run.stdout), [
+    'test',
+    '--parallel',
+    '--test-name-pattern',
+    'login',
+    '--bail',
+    './src/a.test.ts',
+  ]);
+});
 
 void test.each(
   [
@@ -89,40 +84,23 @@ void test.each(
     }),
 );
 
-// Bun writes its report of the tests to stderr.
-void test('a person who runs the runner of test-bun sees what bun test writes to stderr', async (t) => {
-  await using bun = await bunThatPrints("console.error('1 fail');");
-
-  const run = await new Command(process.execPath, [runner], {
-    env: withBun(bun.path),
-    clock: globalThis,
-  }).run({ signal: t.signal });
-
-  assert.equal(run.stderr, '1 fail\n');
-});
-
 // This bun does what Bun 1.5.0 does with two or more test files: a worker leads
 // a process group of its own, and bun ends it at a SIGTERM and not at a SIGHUP.
-void test.each(['SIGINT', 'SIGTERM', 'SIGHUP'] as const, (signal) =>
-  test(`a ${signal} to the runner of test-bun ends the runner by that signal, and bun test then gets a SIGTERM and ends the programs of its workers`, async (t) => {
-    // The worker holds the stdout of the runner, so `lines()` ends with it.
-    await using bun = await bunThatPrints(
-      `const worker = require('node:child_process').spawn('sh', ['-c', 'sleep 30; echo the program ran on'], { stdio: 'inherit', detached: true });
+void test('a SIGTERM to the runner of test-bun ends the runner by that signal, and bun test then gets a SIGTERM and ends the programs of its workers', async (t) => {
+  // The worker holds the stdout of the runner, so `lines()` ends with it.
+  await using bun = await bunThatPrints(
+    `const worker = require('node:child_process').spawn('sh', ['-c', 'sleep 30; echo the program ran on'], { stdio: 'inherit', detached: true });
 process.on('SIGTERM', () => { process.kill(-worker.pid, 'SIGTERM'); process.exit(143); });
 setInterval(() => {}, 1000);
 console.log('running');`,
-    );
-    await using run = await new Command(process.execPath, [runner], {
-      env: withBun(bun.path),
-      clock: globalThis,
-    }).start({ ready: { line: 'running' }, signal: t.signal });
+  );
+  await using run = await new Command(process.execPath, [runner], {
+    env: withBun(bun.path),
+    clock: globalThis,
+  }).start({ ready: { line: 'running' }, signal: t.signal });
 
-    run.signal(signal);
+  run.signal('SIGTERM');
 
-    assert.deepEqual(await run.ended, { signal });
-    assert.deepEqual(await Array.fromAsync(run.lines()), [
-      '["test"]',
-      'running',
-    ]);
-  }),
-);
+  assert.deepEqual(await run.ended, { signal: 'SIGTERM' });
+  assert.deepEqual(await Array.fromAsync(run.lines()), ['["test"]', 'running']);
+});

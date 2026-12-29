@@ -1,5 +1,7 @@
 # The workspace root is a project that lints the files no other project holds
 
+Tests changed on 2026-12-30 (#11966): the test of the target of the root, with its ignore patterns, and the test of a root with no ESLint config are deleted. "the lint of the workspace root fails on a file that no project holds and passes over a file of a project" stays.
+
 Status: Accepted 2026-12-16 (backlog #5653).
 
 Update 2026-12-16: the later step of the Consequences is done in 0.8.587. `@zukhruf/git-hooks` no longer has `MarkdownChecks` or `WorkflowChecks`, zukhruf's CI has no separate lint of the root files, `init` writes neither step, and the migration `remove-root-lint-hook-steps` takes both out of a repo's `.husky/pre-commit.ts`. The migration `rename-root-package-that-names-a-project` (0.8.586) renames a root `package.json` whose name another project has.

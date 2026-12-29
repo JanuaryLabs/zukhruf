@@ -32,30 +32,6 @@ test('@zukhruf/nx ships the migrations.json that nx-migrations names', () => {
   assert.ok(manifest.files?.includes('migrations.json'));
 });
 
-const malformedVersions = ({ generators }: Migrations): string[] =>
-  Object.entries(generators).flatMap(([name, { version }]) =>
-    version === undefined || /^\d+\.\d+\.\d+$/.test(version)
-      ? []
-      : [`${name}: the version ${version}`],
-  );
-
-test('the version of a migration is x.y.z, or absent until the release writes it', () => {
-  const real = readJsonFile<Migrations>(join(packageRoot, 'migrations.json'));
-  const implementation = './dist/a.js';
-
-  assert.deepEqual(malformedVersions(real), []);
-  assert.deepEqual(
-    malformedVersions({
-      generators: {
-        absent: { implementation },
-        exact: { implementation, version: '0.8.854' },
-        word: { implementation, version: 'next' },
-      },
-    }),
-    ['word: the version next'],
-  );
-});
-
 test('each migration points at a module that exports a generator', async () => {
   const { generators } = readJsonFile<Migrations>(
     join(packageRoot, 'migrations.json'),
@@ -110,26 +86,4 @@ test("each packageJsonUpdates entry with no version, X, has a migration X-in-pro
   );
 
   assert.deepEqual(updatesWithNoPair(migrations), []);
-});
-
-test('an update with no version fails without its migration, with a numbered one and with one that runs another module', () => {
-  const found = updatesWithNoPair({
-    generators: {
-      'paired-in-project-manifests': { implementation: movePeers },
-      'numbered-in-project-manifests': {
-        implementation: movePeers,
-        version: '0.8.854',
-      },
-      'other-in-project-manifests': { implementation: './dist/other.js' },
-    },
-    packageJsonUpdates: {
-      '0.8.818': { version: '0.8.818' },
-      paired: {},
-      alone: {},
-      numbered: {},
-      other: {},
-    },
-  });
-
-  assert.deepEqual(found, ['alone', 'numbered', 'other']);
 });

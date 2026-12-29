@@ -87,19 +87,17 @@ ENV NODE_NO_WARNINGS=1
 } satisfies Record<string, (readonly [today: string, before: string])[]>;
 
 /** The CMD of the image of each --bundler. */
-export const imageCommands: Record<
-  Bundler,
-  readonly [today: string, before: string]
-> = {
-  esbuild: [
-    'CMD ["node", "--enable-source-maps", "--import", "./apps/backend/dist/env.js", "--import", "./apps/backend/dist/instrumentation.js", "apps/backend/dist/server.js"]',
-    'CMD ["node", "--enable-source-maps", "apps/backend/dist/server.js"]',
-  ],
-  none: [
-    'CMD ["node", "--import", "./apps/backend/src/env.ts", "--import", "./apps/backend/src/instrumentation.ts", "apps/backend/src/server.ts"]',
-    'CMD ["node", "apps/backend/src/server.ts"]',
-  ],
-};
+const imageCommands: Record<Bundler, readonly [today: string, before: string]> =
+  {
+    esbuild: [
+      'CMD ["node", "--enable-source-maps", "--import", "./apps/backend/dist/env.js", "--import", "./apps/backend/dist/instrumentation.js", "apps/backend/dist/server.js"]',
+      'CMD ["node", "--enable-source-maps", "apps/backend/dist/server.js"]',
+    ],
+    none: [
+      'CMD ["node", "--import", "./apps/backend/src/env.ts", "--import", "./apps/backend/src/instrumentation.ts", "apps/backend/src/server.ts"]',
+      'CMD ["node", "apps/backend/src/server.ts"]',
+    ],
+  };
 
 /** The parts of the backend's package.json that the OpenTelemetry start changes. */
 export interface BackendManifest {

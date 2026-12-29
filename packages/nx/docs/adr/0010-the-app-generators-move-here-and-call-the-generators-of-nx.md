@@ -1,5 +1,7 @@
 # The app generators move here and call the generators of Nx
 
+Tests changed on 2026-12-30 (#11966): for decision 9, the tests that lint the manifests of `react-app`, `pair`, `prisma` and a `node-app` with the default `--bundler` are deleted. The lint stays in the tests of `node-app` with `--bundler=none`, `auth`, `dokploy` and `ui-package`.
+
 Superseded in part on 2026-12-29 (#5280, [ADR 0047](./0047-the-sdk-it-generator-writes-the-client-of-a-backend-and-node-app-writes-none.md)) for the sdk-it client of decisions 6 and 8: the generator `sdk-it` writes the client, its exclusion of `production` and its root packages, with the root `hono`. `node-app` writes none of them, and `pair` runs `sdk-it` for a backend that has no client.
 
 Changed in part on 2026-12-28 (#11692, [ADR 0045](./0045-a-backend-stops-through-shutdown-on-the-server-of-node-and-terminus-leaves.md)) for decision 5: `@godaddy/terminus` leaves the template. A backend stops through `Shutdown` of `@zukhruf/shutdown`, which the owner declined in #3338 and chose on 2026-12-28, and it keeps Node's own HTTP server.

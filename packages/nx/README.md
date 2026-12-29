@@ -965,7 +965,7 @@ npx nx run @acme/db:migrate:check
 ### Migrate a workspace to the prisma area
 
 1. Add `@zukhruf/nx/prisma` to `plugins` in `nx.json`.
-2. Add `generate` to `targetDefaults.typecheck.dependsOn` and `targetDefaults.build.dependsOn`. Add `migrate:check` to `targetDefaults.typecheck.dependsOn`, as the [prisma generator](#prisma-generator) does (commit 19a4bd37, `src/generators/prisma/generator.test.ts`). `migrate:check` of a Postgres schema needs Docker and `@zukhruf/testing` (see [Check the migrations](#check-the-migrations)).
+2. Add `generate` to `targetDefaults.typecheck.dependsOn` and `targetDefaults.build.dependsOn`. Add `migrate:check` to `targetDefaults.typecheck.dependsOn`, as the [prisma generator](#prisma-generator) does (commit 19a4bd37). `migrate:check` of a Postgres schema needs Docker and `@zukhruf/testing` (see [Check the migrations](#check-the-migrations)).
 3. Delete `generate`, `migrate`, `deploy`, `reset` and `pull` from each Prisma project, and the `typecheck` entry that only adds `generate`.
 4. Delete the `typecheck:generate` tag and its `targetDefaults` filter.
 5. Compare `nx show project <project> --json` before and after.
@@ -1537,14 +1537,14 @@ The `Tree` keeps a file mode, but it has no links:
 
 ### Tests of the generators
 
-The tests use a virtual `Tree` from `createTreeWithEmptyWorkspace` of `@nx/devkit/testing`, as the tests of `@factory/foundation` do (`src/generators/init/generator.test.ts`, `src/generators/preset/generator.test.ts`). They port these tests of `tools/foundation/tests/workspace.test.ts`: the scope in `importOrder`, the full baseline, a second run that changes nothing, `targetDefaults` that are already there, and a `.prettierrc` that is already there. They drop the test of an ESLint config with a multi-line import, because `init` does not change an existing config. New tests:
+The tests use a virtual `Tree` from `createTreeWithEmptyWorkspace` of `@nx/devkit/testing`, as the tests of `@factory/foundation` do (`src/generators/init/generator.test.ts`, `src/generators/preset/generator.test.ts`). They check, among others:
 
+- A second run of `init` changes nothing, and `targetDefaults` and a `.prettierrc` that are there stay.
 - `preset` on the files of `nx new`: the result has no `packageManager`, no `apps/.gitkeep` and no `libs/.gitkeep`, `@zukhruf/nx` is in `devDependencies`, and the root `nx` and each `@nx/*` equal `nxVersion` (#4532).
 - `preset` with `packageManager: 'pnpm'` stops with an error.
 - `init` on a root package name with no scope stops with an error.
 - `init` sets a newer `nx` and `@nx/*` down to `nxVersion`, and keeps the version of another root tool.
 - Each hook that `init` creates has the mode `755`.
-- The backend-neutral output: no React, Vite, Vitest or Tailwind package in `package.json`, and no app wiring in `nx.json`.
 
 `src/migrations/baselines.test.ts` runs every later migration over the workspace of an old release and compares it with what the generators write now ([ADR 0040](./docs/adr/0040-a-test-compares-the-migrated-workspace-of-an-old-release-with-a-fresh-one-and-the-generators-keep-one-order-of-plugins.md)). When you change what a generator writes, ship a migration or add an accepted row with its reason.
 
@@ -2127,7 +2127,7 @@ The brand: the fonts, colors and favicons of `index.html`. The generated `index.
 
 Nx reads its workspace root from `NX_WORKSPACE_ROOT_PATH` once, when its first module loads, so the `test` target of this project sets it in its `env` (`project.json`) to one folder, `node_modules/.cache/@zukhruf/nx/test/workspace-root`, outside every project glob: the test processes share it, and Nx serialises its graph builds there with its own `project-graph.lock` (#8443). A `node --test` run by hand outside the target reads the real workspace root.
 
-The tests run each generator on a virtual `Tree` with Nx 24.0.6, which zukhruf's root installs (`src/generators/*/generator.test.ts`, helpers in `src/testing/generator-tree.ts`; a test of one part of `node-app` is beside the module of that part). They port factory's `node-app`, `react-app`, `pair` and `ui-package` tests, and add the build sha, `testMode: "run"`, `test.dependsOn` after `node-app` and `react-app`, a backend-only workspace with no React, Vite, Vitest or Tailwind package, and no brand in the web files. They drop factory's `modern-node.test.ts` and `root-vite.test.ts`, which write to disk and read zukhruf's installed versions; the smoke test below runs lint and a strict `npm install` instead. What Nx 24.0.6 writes itself is proven by the smoke test. Each app generator's test also lints the package.json and project.json files it writes with the manifest rules of @zukhruf/eslint (`src/testing/lint-manifests.ts`), except the rules that read files beyond the manifest, its workspace root or the project graph: `manifest/dependency-checks`, `manifest/no-root-script`, `manifest/nx-family-pinned`, `zukhruf/no-generate-package-json`, `zukhruf/no-duplicate-nx-key`, `zukhruf/no-missing-asset-input` and `zukhruf/no-missing-dependency-build`. `src/testing/lint-generated-source.test.ts` lints the TypeScript of `node-app`, `pair` (in the backend), `prisma`, `auth` and `library` with the `eslint.config.mjs` that they write beside it, typed rules included, so a new strict rule fails there before a release (#10109). It has stubs for the types of the packages that zukhruf does not install, such as Prisma, and it leaves out `@nx/enforce-module-boundaries` and the web files of `react-app`, which `e2e:smoke` lints.
+The tests run each generator on a virtual `Tree` with Nx 24.0.6, which zukhruf's root installs (`src/generators/*/generator.test.ts`, helpers in `src/testing/generator-tree.ts`; a test of one part of `node-app` is beside the module of that part). They show what a run keeps, changes and refuses. The text that the generators write is compared by [`src/migrations/baselines.test.ts`](#tests-of-the-generators). The smoke test proves what Nx 24.0.6 writes itself, and it runs lint and a strict `npm install`. The tests of `node-app` with `--bundler=none`, `auth`, `dokploy` and `ui-package` also lint the package.json and project.json files that these generators write with the manifest rules of @zukhruf/eslint (`src/testing/lint-manifests.ts`), except the rules that read files beyond the manifest, its workspace root or the project graph: `manifest/dependency-checks`, `manifest/no-root-script`, `manifest/nx-family-pinned`, `zukhruf/no-generate-package-json`, `zukhruf/no-duplicate-nx-key`, `zukhruf/no-missing-asset-input` and `zukhruf/no-missing-dependency-build`. `src/testing/lint-generated-source.test.ts` lints the TypeScript of `node-app`, `pair` (in the backend), `prisma`, `auth` and `library` with the `eslint.config.mjs` that they write beside it, typed rules included, so a new strict rule fails there before a release (#10109). It has stubs for the types of the packages that zukhruf does not install, such as Prisma, and it leaves out `@nx/enforce-module-boundaries` and the web files of `react-app`, which `e2e:smoke` lints.
 
 ### Test the app generators
 
@@ -2279,7 +2279,7 @@ The backend waits until `database` is healthy and `migrate` has ended, each only
 
 ### Versions that the prisma generator writes
 
-`prisma`, `@prisma/client` and `@prisma/adapter-pg` have one exact version, 7.10.1, in `appPackageVersions`. The `latest` tag of `prisma` is a release candidate of 8 (8.0.0-rc.34 on 2026-11-18) while the other two are at 7.10.1, so no version comes from `latest`, and a test checks that the three are equal and stable.
+`prisma`, `@prisma/client` and `@prisma/adapter-pg` have one exact version, 7.10.1, in `appPackageVersions`. The `latest` tag of `prisma` is a release candidate of 8 (8.0.0-rc.34 on 2026-11-18) while the other two are at 7.10.1, so no version comes from `latest`.
 
 ### Migrations
 
@@ -2407,7 +2407,7 @@ Both run in the backend root with `NODE_OPTIONS=--conditions=development`, so ji
 
 ### Versions that the auth generator writes
 
-`better-auth` and `auth` have one exact version in `appPackageVersions`, and a test checks that they are equal. `@zukhruf/authentication` gets the version of this package, as every zukhruf package has the same version.
+`better-auth` and `auth` have one exact version in `appPackageVersions`. `@zukhruf/authentication` gets the version of this package, as every zukhruf package has the same version.
 
 ### Errors of the auth generator
 

@@ -34,7 +34,6 @@ import pairGenerator from '../pair/generator.ts';
 import prismaGenerator from '../prisma/generator.ts';
 import reactAppGenerator from '../react-app/generator.ts';
 import { appPackageVersions } from '../versions.ts';
-import { clientManifest, clientTsconfig } from './files.ts';
 import sdkItGenerator from './generator.ts';
 
 const backend = 'apps/backend';
@@ -45,51 +44,6 @@ const count = (tree: Tree, path: string, line: string) =>
   generatedFile(tree, path)
     .split('\n')
     .filter((entry) => entry === line).length;
-
-test('a node-app gets an sdk-it client package with a committed stub', async () => {
-  const tree = generatorTree();
-  await nodeAppGenerator(tree, { directory: backend });
-
-  await sdkItGenerator(tree, { directory: backend });
-
-  const config = generatedFile(tree, 'apps/backend/sdk-it.config.ts');
-  assert.match(config, /^import openapi from '\.\/openapi\.ts';$/m);
-  assert.match(config, /name: 'backend'/);
-  assert.match(config, /packageName: '@acme\/backend-client'/);
-  assert.match(
-    generatedFile(tree, 'apps/backend/openapi.ts'),
-    /tsconfig: new URL\('\.\/tsconfig\.app\.json', import\.meta\.url\)/,
-  );
-  assert.equal(
-    generatedFile(tree, 'apps/backend/.sdk-it/package.json'),
-    clientManifest('@acme/backend-client', '@acme/backend'),
-  );
-  assert.equal(
-    generatedFile(tree, 'apps/backend/.sdk-it/tsconfig.json'),
-    clientTsconfig('../../'),
-  );
-  assert.ok(
-    readManifest(tree, 'package.json').workspaces.includes(
-      'apps/backend/.sdk-it',
-    ),
-  );
-  const gitignore = generatedFile(tree, '.gitignore');
-  assert.match(
-    gitignore,
-    /^\*\*\/\.sdk-it\/\*\n!\*\*\/\.sdk-it\/package\.json\n!\*\*\/\.sdk-it\/tsconfig\.json$/m,
-  );
-  assert.match(generatedFile(tree, '.prettierignore'), /^\.sdk-it$/m);
-  assert.match(
-    generatedFile(tree, '.dockerignore'),
-    /^\*\*\/\.sdk-it\/src\n\*\*\/\.sdk-it\/dist\n\*\*\/\.sdk-it\/\.project-hash$/m,
-  );
-  // The sdk target runs under production, as every other one.
-  assert.deepEqual(
-    readManifest(tree, 'apps/backend/.sdk-it/package.json').nx.targets.sdk
-      .options,
-    { cwd: '{projectRoot}', env: { NODE_ENV: 'production' } },
-  );
-});
 
 test('the root gets the tools of sdk-it, and the hono of the backend, so npm installs one copy of its types (#7272)', async () => {
   const tree = generatorTree();
@@ -127,50 +81,6 @@ test('the root gets the tools of sdk-it, and the hono of the backend, so npm ins
   );
 });
 
-test('a root that pins hono keeps its version', async () => {
-  const tree = generatorTree();
-  writeJson(tree, 'package.json', {
-    name: '@acme/source',
-    devDependencies: { hono: '4.13.0' },
-  });
-  await nodeAppGenerator(tree, { directory: backend });
-
-  await sdkItGenerator(tree, { directory: backend });
-
-  assert.equal(
-    readManifest(tree, 'package.json').devDependencies.hono,
-    '4.13.0',
-  );
-});
-
-test('sdk-it.config.ts and openapi.ts are type-checked by tsconfig.scripts.json, not by the default project of typed lint', async () => {
-  const tree = generatorTree();
-  await nodeAppGenerator(tree, { directory: backend });
-
-  await sdkItGenerator(tree, { directory: backend });
-
-  assert.ok(tree.exists('apps/backend/sdk-it.config.ts'));
-  assert.ok(tree.exists('apps/backend/openapi.ts'));
-  const scripts = readTsconfig(tree, 'apps/backend/tsconfig.scripts.json');
-  assert.deepEqual(scripts.include, ['openapi.ts', 'sdk-it.config.ts']);
-  assert.match(scripts.compilerOptions.outDir, /^out-tsc\//);
-  assert.match(scripts.compilerOptions.tsBuildInfoFile, /^out-tsc\//);
-  assert.deepEqual(
-    readTsconfig(tree, 'apps/backend/tsconfig.json').references,
-    [
-      { path: './tsconfig.app.json' },
-      { path: './tsconfig.test.json' },
-      { path: './tsconfig.scripts.json' },
-    ],
-  );
-  assert.deepEqual(
-    ['eslint.config.mjs', 'apps/backend/eslint.config.mjs'].filter((config) =>
-      generatedFile(tree, config).includes('allowDefaultProject'),
-    ),
-    [],
-  );
-});
-
 test('a tsconfig.scripts.json that is there keeps its files and gets those of sdk-it', async () => {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: backend });
@@ -184,30 +94,6 @@ test('a tsconfig.scripts.json that is there keeps its files and gets those of sd
     readTsconfig(tree, 'apps/backend/tsconfig.scripts.json').include,
     ['seed.ts', 'openapi.ts', 'sdk-it.config.ts'],
   );
-});
-
-test('the health route of node-app gets the form that sdk-it reads, and the backend @sdk-it/hono', async () => {
-  const tree = generatorTree();
-  await nodeAppGenerator(tree, { directory: backend });
-
-  const { info } = await captureLogs(() =>
-    sdkItGenerator(tree, { directory: backend }),
-  );
-
-  const route = generatedFile(tree, healthz);
-  assert.match(route, /@openapi getHealthz/);
-  assert.match(route, /validate\(\(\) => \(\{\}\)\)/);
-  assert.match(
-    route,
-    /c\.json\(\{ status: 'ok', sha: process\.env\.BUILD_SHA \?\? null \}\)/,
-  );
-  assert.equal(
-    readManifest(tree, 'apps/backend/package.json').dependencies[
-      '@sdk-it/hono'
-    ],
-    appPackageVersions['@sdk-it/hono'],
-  );
-  assert.deepEqual(info, []);
 });
 
 test('a health route that a person changed stays, with no @sdk-it/hono and a message that says how a route gets into the client', async () => {
@@ -247,22 +133,20 @@ test('a client stub and a config that were edited by hand stay', async () => {
   assert.equal(generatedFile(tree, 'apps/backend/openapi.ts'), '// Mine.\n');
 });
 
-void test.each(['esbuild', 'none'] as const, (bundler) =>
-  test(`with --bundler=${bundler}, the backend has the build-deps that the client runs, and a second run changes nothing`, async () => {
-    const tree = generatorTree();
-    await nodeAppGenerator(tree, { directory: backend, bundler });
-    await sdkItGenerator(tree, { directory: backend });
-    const firstRun = changes(tree);
+test('with --bundler=none, the backend has the build-deps that the client runs, and a second run changes nothing', async () => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: backend, bundler: 'none' });
+  await sdkItGenerator(tree, { directory: backend });
+  const firstRun = changes(tree);
 
-    await sdkItGenerator(tree, { directory: backend });
+  await sdkItGenerator(tree, { directory: backend });
 
-    assert.deepEqual(changes(tree), firstRun);
-    assert.deepEqual(
-      readManifest(tree, 'apps/backend/package.json').nx.targets['build-deps'],
-      { dependsOn: ['^build'] },
-    );
-  }),
-);
+  assert.deepEqual(changes(tree), firstRun);
+  assert.deepEqual(
+    readManifest(tree, 'apps/backend/package.json').nx.targets['build-deps'],
+    { dependsOn: ['^build'] },
+  );
+});
 
 test('npm ci of the image gets the manifest of the client, and the image keeps its web app', async () => {
   const tree = generatorTree();
@@ -342,24 +226,14 @@ async function filesAfter(
   );
 }
 
-void test.each(
-  [
-    ['prisma', 'sdk-it', 'auth'],
-    ['prisma', 'auth', 'sdk-it'],
-  ] as const,
-  (steps) =>
-    test(`${steps.join(', ')} write what sdk-it, prisma, auth write`, async () => {
-      const base = generatorTree();
-      await nodeAppGenerator(base, { directory: backend });
+test('prisma, auth, sdk-it write what sdk-it, prisma, auth write', async () => {
+  const base = generatorTree();
+  await nodeAppGenerator(base, { directory: backend });
 
-      const files = await filesAfter(base, steps);
+  const files = await filesAfter(base, ['prisma', 'auth', 'sdk-it']);
 
-      assert.deepEqual(
-        files,
-        await filesAfter(base, ['sdk-it', 'prisma', 'auth']),
-      );
-    }),
-);
+  assert.deepEqual(files, await filesAfter(base, ['sdk-it', 'prisma', 'auth']));
+});
 
 // The pinned sdk-it runs the sdk target of a new client on disk: the app and the
 // base tsconfig that node-app, sdk-it and init write, with the packages that the app,

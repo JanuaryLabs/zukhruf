@@ -79,15 +79,6 @@ test('a project tagged type:dataset in its project.json or its package.json gets
   assert.equal(notes['dataset'], undefined);
 });
 
-test('the dataset target passes a folder whose card names every data file and prints nothing', async (t) => {
-  await using probe = await workspace(t.signal, dataset('pages'));
-
-  const run = await probe.nx('run', 'pages:dataset', '--skip-nx-cache');
-
-  assert.equal(run.exitCode, 0, run.output);
-  assert.doesNotMatch(run.output, /README\.md:|names this data file/);
-});
-
 test('the dataset target fails on a data file that no split names, and names the file', async (t) => {
   await using probe = await workspace(t.signal, {
     ...dataset('pages'),

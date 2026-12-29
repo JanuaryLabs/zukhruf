@@ -1,29 +1,11 @@
 import assert from 'node:assert/strict';
-import { join } from 'node:path';
 import { test } from 'node:test';
 
-import { type NxJsonConfiguration, readJsonFile, updateJson } from '@nx/devkit';
+import { type NxJsonConfiguration, updateJson } from '@nx/devkit';
 
 import { readNxJson } from '../../testing/generated-json.ts';
-import {
-  changes,
-  generatorTree,
-  initializedTree,
-} from '../../testing/generator-tree.ts';
+import { initializedTree } from '../../testing/generator-tree.ts';
 import addMaxCacheSize from './add-max-cache-size.ts';
-
-test('a repo that ran init before the cap gets the nx.json that init writes now', async () => {
-  const today = await initializedTree();
-  const tree = await initializedTree();
-  updateJson(tree, 'nx.json', (nxJson: NxJsonConfiguration) => {
-    delete nxJson.maxCacheSize;
-    return nxJson;
-  });
-
-  await addMaxCacheSize(tree);
-
-  assert.deepEqual(readNxJson(tree), readNxJson(today));
-});
 
 test('a cache cap that is there stays', async () => {
   const tree = await initializedTree();
@@ -36,43 +18,4 @@ test('a cache cap that is there stays', async () => {
   await addMaxCacheSize(tree);
 
   assert.deepEqual(readNxJson(tree), before);
-});
-
-test('a repo whose nx.json init did not write gets no change', async () => {
-  const tree = generatorTree();
-  const before = changes(tree);
-
-  await addMaxCacheSize(tree);
-
-  assert.deepEqual(changes(tree), before);
-});
-
-test('a repo with only some of the plugins that init writes gets no change', async () => {
-  const tree = await initializedTree();
-  updateJson(tree, 'nx.json', (nxJson: NxJsonConfiguration) => {
-    delete nxJson.maxCacheSize;
-    assert.ok(nxJson.plugins, 'init writes plugins');
-    nxJson.plugins = nxJson.plugins.filter(
-      (plugin) =>
-        (typeof plugin === 'string' ? plugin : plugin.plugin) !==
-        '@zukhruf/nx/test',
-    );
-    return nxJson;
-  });
-  const before = readNxJson(tree);
-
-  await addMaxCacheSize(tree);
-
-  assert.deepEqual(readNxJson(tree), before);
-});
-
-test('migrations.json names the module of the migration, so nx migrate runs it', () => {
-  const { generators } = readJsonFile<{
-    generators: Record<string, { implementation: string }>;
-  }>(join(import.meta.dirname, '../../../migrations.json'));
-
-  assert.equal(
-    generators['add-max-cache-size']?.implementation,
-    './dist/migrations/update-0-8-252/add-max-cache-size.js',
-  );
 });

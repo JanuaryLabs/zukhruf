@@ -112,7 +112,7 @@ export async function fresh(
 }
 
 /** The entries of migrations.json, in the order of the file. */
-export function readMigrations(): Migration[] {
+function readMigrations(): Migration[] {
   const { generators } = readJsonFile<{
     generators: Record<string, Omit<Migration, 'name'>>;
   }>(join(packageRoot, 'migrations.json'));
@@ -123,7 +123,7 @@ export function readMigrations(): Migration[] {
 }
 
 /** The migrations that `nx migrate` runs on a workspace of `release`, in its order. */
-export function migrationsAbove(
+function migrationsAbove(
   release: string,
   migrations: readonly Migration[],
 ): Migration[] {

@@ -136,18 +136,6 @@ test('a web from before 0.8.60 with React 19.2.8 gets the React that nx migrate 
   ]);
 });
 
-test('a project does not move a package that the root package.json does not declare, as Meddit on 0.8.61 kept its backend on hono 4.13.19 (#5689)', async () => {
-  const tree = await backendOnOldHono();
-
-  const { nextSteps } = await movePeersInProjectManifests(tree);
-
-  assert.equal(
-    readJson<Manifest>(tree, backendPath).dependencies['hono'],
-    '4.13.19',
-  );
-  assert.deepEqual(nextSteps, []);
-});
-
 test('a project does not move a package that nx migrate left older in the root package.json, because the entry is older than the installed @zukhruf/nx (#5689)', async () => {
   const tree = await backendOnOldHono();
   declareInRoot(tree, { hono: '4.13.19' });

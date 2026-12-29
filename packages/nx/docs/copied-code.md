@@ -12,11 +12,6 @@ The workspace root is an Nx project when its `package.json` has an `nx` key or i
 **`src/migrations/update-0-8-642/move-model-cache-to-database.ts` → `src/migrations/update-0-8-649/move-checkpoint-stores-to-database.ts`: `Rewrite.#dropApply`, with the tail of `Rewrite.visit` and `Rewrite.finish` around it.**
 Both run on `rewriteTypeScript` of `src/migrations/typescript-rewrite/` (#9154), which holds the walk, the imports, the manifests, the log, the deletion of a statement (`FileRewrite.deleteStatement`), the call a statement makes (`statementCall`) and the count of the `SqliteDatabase`s that wrap one connection (`SqliteDatabaseWraps`). What stays copied is the rule of a store whose declaration a host applied: a statement `<declaration>.apply(…)` or `.check(…)` goes, and the log says that the store provisions its own tables at its first operation. Each copy reads its own declarations (`#declaration`). A third migration that drops the apply or the check of a declaration extracts the rule; a store that a host installed with a static method of its own, as `PostgresStore.install` of `@zukhruf/mutex`, is another form.
 
-## The alias test of a migration that moves a package's stores onto @zukhruf/database (test)
-
-**`src/migrations/update-0-8-642/move-model-cache-to-database.test.ts` → `src/migrations/update-0-8-649/move-checkpoint-stores-to-database.test.ts`: the body of the `test.each` 'in a file with …, the new code names the import that cannot clash, and a second run changes nothing' (test).**
-Both write one file, run their migration twice, and check the text after the first run, the alias lines it logs and a second run that logs nothing (#9212). Each runs its own migration in its own workspace (the second declares `@zukhruf/checkpoint` in the root package.json), so each proves that its own rewrites ask `ImportAdder` of `src/migrations/typescript-rewrite/` for the names they write. The code they test is no copy since #9154: both migrations run on `rewriteTypeScript` of that module.
-
 ## Whether the arguments of a call run code of the host (migration)
 
 **`src/migrations/update-0-8-670/move-mutex-database-stores-to-database.ts` → `src/migrations/update-0-8-673/move-sqlite-queue-and-notify-to-database.ts`: `effectFree`, `isStableRead`, `outer` and `Rewrite.#memberText`.**
@@ -84,7 +79,7 @@ copy-check's near-copy check finds these pairs alike (#6122). Each builds the wo
 - `workspace` of `src/migrations/update-0-8-69/add-sdk-build-edges.test.ts` and of `src/migrations/update-0-8-70/move-peers-in-project-manifests.test.ts`: the generators each migration reads (the client, or a React app).
 - `workspace` of `src/migrations/update-0-8-69/add-sdk-build-edges.test.ts` and of `src/migrations/update-0-8-116/type-check-config-files.test.ts`: the generators each migration reads (the older ports, or a Prisma package).
 - `workspace` of `src/migrations/update-0-8-60/add-generated-source-defaults.test.ts` and of `src/migrations/update-0-8-40/node-env-production.test.ts`: the generators each migration reads (one more Dokploy generator).
-- `today` of `src/migrations/update-0-8-846/run-production-from-compose.test.ts` and of `src/migrations/update-0-8-847/test-backends-in-stack.test.ts`: the generators and the older state that each migration reads (the images of 0.8.850, or `auth`). Both take the ports of 0.8.850 from `restoreDefaultPorts`.
+- `today` of `src/migrations/update-0-8-846/run-production-from-compose.test.ts` and of `src/migrations/update-0-8-847/test-backends-in-stack.test.ts`: the generators and the older state that each migration reads (the images of 0.8.850, or the optional endpoint of 0.8.860). Both take the ports of 0.8.850 from `restoreDefaultPorts`.
 - `workspace` of `src/api-report/plugin.test.ts` and of `src/dataset/plugin.test.ts`: the plugin's own target type and the lockfile entries it needs (`@microsoft/api-extractor`, or none).
 
 **`packageJson`, the text of a package.json with a name and version 0.0.0 (test helper).**
@@ -129,7 +124,6 @@ Both read `CONNECTION_STRING` from an `environment`, which Compose takes as a ma
 | `defaultImportOf`, `isExtendsArray`, `isText`, `tailwindOf` and `reactOf` in `src/migrations/update-0-8-381/use-eslint-tailwind-export.ts` | The same in `src/migrations/update-0-8-66/rename-eslint-react-config.ts`    | `defaultImportOf` gives the name and its import declaration, where the source gives the name text; `isExtendsArray` and `isText` are the same. |
 | `keyOf` in `src/migrations/update-0-8-395/move-vite-hmr-options-to-ws.ts`                                                                  | The same in `src/migrations/update-0-8-386/remove-vite-commonjs-options.ts` | `keyOf` takes any member of an object literal and gives `undefined` for a spread, where the source takes a property assignment.                |
 | `rootTsconfig` in `src/generators/library/files.ts`                                                                                        | The same in `src/generators/ui-package/files.ts`                            | Nothing.                                                                                                                                       |
-| The lookup of the parser in `config` of `src/testing/lint-black-box-tests.ts`                                                              | The same in `src/testing/lint-node-env.ts` (#9933)                          | The copy also takes the plugin `tests` and names both in one error.                                                                            |
 
 ## The delete of one item of a list
 

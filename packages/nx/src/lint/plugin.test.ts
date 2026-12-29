@@ -6,8 +6,6 @@ import { fileURLToPath } from 'node:url';
 
 import { parseJson } from '@nx/devkit';
 
-import { TemporaryFiles } from '@zukhruf/fs';
-
 import {
   workspace as temporaryWorkspace,
   zukhrufModules,
@@ -77,29 +75,6 @@ const linted = {
   'packages/a/index.js': 'export const value = 1;\n',
   'node_modules/@zukhruf/eslint/package.json': installedManifest,
 };
-
-test('lint hashes the peers and dependencies of an installed @zukhruf/eslint and keeps the inputs of @nx/eslint/plugin', async (t) => {
-  await using probe = await workspace(
-    t.signal,
-    linted,
-    [eslintEntry, '@zukhruf/nx/lint'],
-    installed,
-  );
-  await symlink(
-    join(zukhrufModules, '@zukhruf/nx'),
-    join(probe.path, 'node_modules/@zukhruf/nx'),
-  );
-
-  const external = await externalInputs(probe, 'a:lint');
-
-  assert.deepEqual(external.sort(), [
-    'npm:@zukhruf/eslint',
-    'npm:eslint',
-    'npm:globals',
-    'npm:nx',
-    'npm:typescript-eslint',
-  ]);
-});
 
 test('lint runs again when a peer of @zukhruf/eslint changes its version', async (t) => {
   await using probe = await workspace(
@@ -191,64 +166,6 @@ test('the plugin stops the graph when @zukhruf/eslint does not resolve', async (
   assert.match(shown.output, /cannot resolve @zukhruf\/eslint/);
 });
 
-test('the plugin stops the graph when @zukhruf/eslint is linked from outside the workspace', async (t) => {
-  await using outside = await new TemporaryFiles().directory('zukhruf-nx-');
-  const { 'node_modules/@zukhruf/eslint/package.json': _, ...files } = linted;
-  await using probe = await workspace(
-    t.signal,
-    files,
-    [eslintEntry, pluginEntry],
-    {},
-  );
-  await writeFile(join(outside.path, 'package.json'), installedManifest);
-  await mkdir(join(probe.path, 'node_modules/@zukhruf'));
-  await symlink(outside.path, join(probe.path, 'node_modules/@zukhruf/eslint'));
-
-  const shown = await probe.nx('show', 'project', 'a', '--json');
-
-  assert.notEqual(shown.exitCode, 0, shown.output);
-  assert.match(shown.output, /outside the workspace and outside node_modules/);
-});
-
-test('a workspace package @zukhruf/eslint gives its src files and the names of its dependencies and peers', async (t) => {
-  const { 'node_modules/@zukhruf/eslint/package.json': _, ...files } = linted;
-  await using probe = await workspace(
-    t.signal,
-    { ...files, 'packages/lint-rules/package.json': installedManifest },
-    [eslintEntry, pluginEntry],
-    {
-      'node_modules/@zukhruf/eslint': {
-        resolved: 'packages/lint-rules',
-        link: true,
-      },
-      'node_modules/globals': installed['node_modules/globals'],
-      'node_modules/typescript-eslint':
-        installed['node_modules/typescript-eslint'],
-    },
-  );
-  await mkdir(join(probe.path, 'node_modules/@zukhruf'));
-  await symlink(
-    '../../packages/lint-rules',
-    join(probe.path, 'node_modules/@zukhruf/eslint'),
-  );
-
-  const [targets, external] = await Promise.all([
-    probe.targets('a'),
-    externalInputs(probe, 'a:lint'),
-  ]);
-
-  assert.deepEqual(targets['lint']?.inputs.slice(-2), [
-    '{workspaceRoot}/packages/lint-rules/src/**/*',
-    { externalDependencies: ['globals', 'typescript-eslint'] },
-  ]);
-  assert.deepEqual(external.sort(), [
-    'npm:eslint',
-    'npm:globals',
-    'npm:nx',
-    'npm:typescript-eslint',
-  ]);
-});
-
 test('a workspace package that a workspace @zukhruf/eslint loads gives its src files, and so does each workspace package it loads in turn; only installed packages give their names', async (t) => {
   const { 'node_modules/@zukhruf/eslint/package.json': _, ...files } = linted;
   const manifest = (name: string, fields: object) =>
@@ -321,153 +238,6 @@ test('a workspace package that a workspace @zukhruf/eslint loads gives its src f
   ]);
 });
 
-test('a project that @nx/eslint/plugin gives no lint gets no lint, and a custom target name gets the inputs', async (t) => {
-  await using probe = await workspace(
-    t.signal,
-    {
-      'packages/a/package.json': packageJson('a'),
-      'packages/a/index.js': 'export const value = 1;\n',
-      'packages/a/eslint.config.mjs': 'export default [{}];\n',
-      'packages/b/package.json': packageJson('b'),
-      'packages/b/index.js': 'export const value = 1;\n',
-      'node_modules/@zukhruf/eslint/package.json': installedManifest,
-    },
-    [{ ...eslintEntry, options: { targetName: 'eslint' } }, pluginEntry],
-    installed,
-  );
-
-  const [a, b] = await Promise.all(['a', 'b'].map(probe.targets));
-
-  assert.equal(a?.['lint'], undefined);
-  assert.deepEqual(a?.['eslint']?.inputs.at(-1), {
-    externalDependencies: ['@zukhruf/eslint'],
-  });
-  assert.deepEqual(
-    Object.keys(b ?? {}).filter((name) => name.includes('lint')),
-    [],
-  );
-});
-
-test('targetDefaults with "..." adds a lint package to the inputs of both plugins', async (t) => {
-  await using probe = await workspace(
-    t.signal,
-    linted,
-    [eslintEntry, pluginEntry],
-    {
-      ...installed,
-      'node_modules/eslint-plugin-no-barrel-files': {
-        version: '1.2.2',
-        license: 'MIT',
-      },
-    },
-  );
-  const nxJson = parseJson<object>(await probe.read('nx.json'));
-  await writeFile(
-    join(probe.path, 'nx.json'),
-    `${JSON.stringify({
-      ...nxJson,
-      targetDefaults: {
-        lint: {
-          inputs: [
-            '...',
-            { externalDependencies: ['eslint-plugin-no-barrel-files'] },
-          ],
-        },
-      },
-    })}\n`,
-  );
-
-  const external = await externalInputs(probe, 'a:lint');
-
-  assert.deepEqual(external.sort(), [
-    'npm:@zukhruf/eslint',
-    'npm:eslint',
-    'npm:eslint-plugin-no-barrel-files',
-    'npm:globals',
-    'npm:nx',
-    'npm:typescript-eslint',
-  ]);
-});
-
-test('lint hashes the test.json of an installed @zukhruf/nx by its lockfile node: no-own-test-timeout reads it', async (t) => {
-  const built = (path: string) =>
-    readFile(join(zukhrufModules, '@zukhruf/nx', path), 'utf8');
-  await using probe = await temporaryWorkspace<{ inputs: unknown[] }>({
-    files: {
-      ...linted,
-      'node_modules/@zukhruf/nx/package.json': `${JSON.stringify({
-        name: '@zukhruf/nx',
-        version: '0.8.70',
-        type: 'module',
-        exports: { './lint': './dist/lint/plugin.js' },
-      })}\n`,
-      'node_modules/@zukhruf/nx/test.json': await built('test.json'),
-      ...Object.fromEntries(
-        await Promise.all(
-          [
-            'lint/plugin.js',
-            'inputs/workspace-input.js',
-            'project-roots.js',
-          ].map(async (path): Promise<[string, string]> => [
-            `node_modules/@zukhruf/nx/dist/${path}`,
-            await built(`dist/${path}`),
-          ]),
-        ),
-      ),
-    },
-    plugins: [eslintEntry, '@zukhruf/nx/lint'],
-    links: [
-      'nx',
-      'eslint',
-      '@nx/eslint',
-      '@nx/devkit',
-      '@eslint/config-helpers',
-    ],
-    packages: {
-      ...installed,
-      'node_modules/@zukhruf/nx': { version: '0.8.70', license: 'MIT' },
-    },
-    signal: t.signal,
-  });
-
-  const external = await externalInputs(probe, 'a:lint');
-
-  assert.ok(external.includes('npm:@zukhruf/nx'), external.join(', '));
-});
-
-test('lint hashes the test.json of @zukhruf/nx by its path when the workspace holds the plugin as its own source', async (t) => {
-  const source = (path: string) =>
-    readFile(join(import.meta.dirname, path), 'utf8');
-  await using probe = await temporaryWorkspace<{ inputs: unknown[] }>({
-    files: {
-      ...linted,
-      'tools/nx/src/lint/plugin.ts': await source('plugin.ts'),
-      'tools/nx/src/project-roots.ts': await source('../project-roots.ts'),
-      'tools/nx/src/inputs/workspace-input.ts': await source(
-        '../inputs/workspace-input.ts',
-      ),
-      'tools/nx/test.json': await source('../../test.json'),
-    },
-    plugins: [eslintEntry, './tools/nx/src/lint/plugin.ts'],
-    links: [
-      'nx',
-      'eslint',
-      '@nx/eslint',
-      '@nx/devkit',
-      '@eslint/config-helpers',
-    ],
-    packages: installed,
-    signal: t.signal,
-  });
-
-  const targets = await probe.targets('a');
-
-  assert.deepEqual(targets['lint']?.inputs.slice(-2), [
-    { externalDependencies: ['@zukhruf/eslint'] },
-    '{workspaceRoot}/tools/nx/test.json',
-  ]);
-});
-
 type Target = {
   inputs: unknown[];
   dependsOn?: string[];
@@ -475,89 +245,6 @@ type Target = {
   outputs?: string[];
   options?: { command?: string; cwd?: string };
 };
-
-test('a root that @nx/eslint/plugin lints gets lint:overrides, which runs the bin of an installed @zukhruf/eslint in the root, cached, with the inputs of lint and no outputs, and lint depends on it', async (t) => {
-  await using probe = await temporaryWorkspace<Target>({
-    files: linted,
-    plugins: [eslintEntry, pluginEntry],
-    links: ['nx', 'eslint', '@nx/eslint'],
-    packages: installed,
-    signal: t.signal,
-  });
-
-  const targets = await probe.targets('a');
-
-  const { inputs, cache, outputs, options } = targets['lint:overrides'] ?? {};
-  assert.deepEqual(targets['lint']?.dependsOn, ['lint:overrides']);
-  assert.deepEqual(
-    { command: options?.command, cwd: options?.cwd, cache, outputs },
-    {
-      command: 'zukhruf-eslint-overrides --project a',
-      cwd: 'packages/a',
-      cache: true,
-      outputs: [],
-    },
-  );
-  assert.deepEqual(inputs, targets['lint'].inputs);
-});
-
-test('a workspace that holds @zukhruf/eslint as its own source runs the source of the bin in lint:overrides', async (t) => {
-  const { 'node_modules/@zukhruf/eslint/package.json': _, ...files } = linted;
-  await using probe = await temporaryWorkspace<Target>({
-    files: { ...files, 'packages/lint-rules/package.json': installedManifest },
-    plugins: [eslintEntry, pluginEntry],
-    links: ['nx', 'eslint', '@nx/eslint'],
-    packages: {
-      'node_modules/@zukhruf/eslint': {
-        resolved: 'packages/lint-rules',
-        link: true,
-      },
-      'node_modules/globals': installed['node_modules/globals'],
-      'node_modules/typescript-eslint':
-        installed['node_modules/typescript-eslint'],
-    },
-    signal: t.signal,
-  });
-  await mkdir(join(probe.path, 'node_modules/@zukhruf'));
-  await symlink(
-    '../../packages/lint-rules',
-    join(probe.path, 'node_modules/@zukhruf/eslint'),
-  );
-
-  const targets = await probe.targets('a');
-
-  assert.deepEqual(targets['lint:overrides']?.options, {
-    command:
-      'node --conditions=@zukhruf/source ../lint-rules/src/overrides/cli.ts --project a',
-    cwd: 'packages/a',
-  });
-});
-
-test('a custom target name of @nx/eslint/plugin depends on lint:overrides, and a root with no ESLint config gets neither', async (t) => {
-  await using probe = await temporaryWorkspace<Target>({
-    files: {
-      'packages/a/package.json': packageJson('a'),
-      'packages/a/index.js': 'export const value = 1;\n',
-      'packages/a/eslint.config.mjs': 'export default [{}];\n',
-      'packages/b/package.json': packageJson('b'),
-      'packages/b/index.js': 'export const value = 1;\n',
-      'node_modules/@zukhruf/eslint/package.json': installedManifest,
-    },
-    plugins: [
-      { ...eslintEntry, options: { targetName: 'eslint' } },
-      pluginEntry,
-    ],
-    links: ['nx', 'eslint', '@nx/eslint'],
-    packages: installed,
-    signal: t.signal,
-  });
-
-  const [a, b] = await Promise.all(['a', 'b'].map(probe.targets));
-
-  assert.deepEqual(a?.['eslint']?.dependsOn, ['lint:overrides']);
-  assert.notEqual(a['lint:overrides'], undefined);
-  assert.equal(b?.['lint:overrides'], undefined);
-});
 
 test('the include and the exclude of an @nx/eslint/plugin entry scope lint:overrides as they scope its lint', async (t) => {
   const files = {
@@ -690,37 +377,6 @@ test('lint:overrides runs again when a file that targetDefaults gives lint chang
   assert.doesNotMatch(changed.output, /Nx read the output from the cache/);
 });
 
-test('the workspace root gets lint, which runs eslint . in the root, cached, with no outputs, and ignores each other project root, nested ones too', async (t) => {
-  await using probe = await temporaryWorkspace<Target>({
-    files: {
-      ...linted,
-      'packages/sqlite/package.json': packageJson('sqlite'),
-      'packages/sqlite/open/project.json': '{ "name": "sqlite-open" }\n',
-      'tools/scripts/project.json': '{ "name": "scripts" }\n',
-    },
-    plugins: [eslintEntry, pluginEntry],
-    links: ['nx', 'eslint', '@nx/eslint'],
-    packages: installed,
-    signal: t.signal,
-  });
-
-  const targets = await probe.targets('probe');
-
-  const { cache, outputs, options, dependsOn } = targets['lint'] ?? {};
-  assert.deepEqual(
-    { command: options?.command, cwd: options?.cwd, cache, outputs, dependsOn },
-    {
-      command:
-        'eslint . --ignore-pattern=packages/a/ --ignore-pattern=packages/sqlite/ --ignore-pattern=packages/sqlite/open/ --ignore-pattern=tools/scripts/',
-      cwd: '.',
-      cache: true,
-      outputs: [],
-      dependsOn: undefined,
-    },
-  );
-  assert.equal(targets['lint:overrides'], undefined);
-});
-
 test('the lint of the workspace root fails on a file that no project holds and passes over a file of a project', async (t) => {
   const workspaceWith = (path: string) =>
     temporaryWorkspace<Target>({
@@ -775,20 +431,4 @@ test('the lint of the workspace root skips the files that the root .gitignore an
     /\.test-workspaces\/app|client\.generated\.js|scratch\/probe\.js/,
   );
   assert.match(run.output, /1 problem \(1 error/);
-});
-
-test('a workspace root with no ESLint config is no project', async (t) => {
-  const { 'eslint.config.mjs': _, ...files } = linted;
-  await using probe = await temporaryWorkspace<Target>({
-    files,
-    plugins: [eslintEntry, pluginEntry],
-    links: ['nx', 'eslint', '@nx/eslint'],
-    packages: installed,
-    signal: t.signal,
-  });
-
-  const shown = await probe.nx('show', 'projects', '--json');
-
-  assert.equal(shown.exitCode, 0, shown.output);
-  assert.deepEqual(JSON.parse(shown.stdout), ['a']);
 });

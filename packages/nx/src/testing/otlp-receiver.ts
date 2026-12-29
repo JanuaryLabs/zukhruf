@@ -56,18 +56,16 @@ export async function otlpReceiver(status = 200) {
 }
 
 /**
- * A collector that is down, on 127.0.0.1: `refuses` has no listener on its
- * port, and `never answers` takes each request and leaves it open.
+ * A collector on 127.0.0.1 that takes each request and leaves it open.
  */
-export async function collectorThatIsDown(how: 'refuses' | 'never answers') {
+export async function collectorThatNeverAnswers() {
   const server = createServer(() => {});
   const endpoint = await listen(server);
-  if (how === 'refuses') await server[Symbol.asyncDispose]();
   return {
     endpoint,
     [Symbol.asyncDispose]: async () => {
       server.closeAllConnections();
-      if (server.listening) await server[Symbol.asyncDispose]();
+      await server[Symbol.asyncDispose]();
     },
   };
 }

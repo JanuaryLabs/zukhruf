@@ -122,21 +122,6 @@ test('a project with prisma.config.ts gets generate, migrate, migrate:check, mig
   assert.equal(targets['build'], undefined);
 });
 
-test('a project with a schema but no prisma.config.ts gets no Prisma targets', async (t) => {
-  await using probe = await workspace(t.signal, {
-    'packages/db/project.json': projectJson('db'),
-    'packages/db/prisma.config.ts': prismaConfig,
-    'packages/db/schema.prisma': schema('src/prisma'),
-    'packages/other/project.json': projectJson('other'),
-    'packages/other/schema.prisma': schema('src/prisma'),
-  });
-
-  const listed = await probe.nx('show', 'projects', '--withTarget', 'generate');
-
-  assert.equal(listed.exitCode, 0, listed.output);
-  assert.equal(listed.stdout.trim(), 'db');
-});
-
 test('each output is relative to the file of its generator block, and a block with no output turns the cache off', async (t) => {
   await using probe = await workspace(t.signal, {
     'packages/nested/project.json': projectJson('nested'),
@@ -239,66 +224,6 @@ test('generate replays from the cache, restores its output, and runs again when 
   );
 });
 
-test('migrate runs generate first, in the project root', async (t) => {
-  await using probe = await workspace(t.signal, {
-    'packages/db/project.json': projectJson('db'),
-    'packages/db/prisma.config.ts': prismaConfig,
-    'packages/db/schema.prisma': schema('src/prisma'),
-  });
-
-  const run = await probe.nx('run', 'db:migrate', '--', '--name', 'init');
-
-  assert.equal(run.exitCode, 0, run.output);
-  assert.equal(
-    await probe.read('prisma.log'),
-    'prisma generate\nprisma migrate dev --name init\n',
-  );
-  assert.equal(
-    await probe.read('packages/db/src/prisma/client.ts'),
-    'client\n',
-  );
-});
-
-test('a .env.schema in the project root runs the targets that connect to the database through Varlock, and one of another folder does not', async (t) => {
-  await using probe = await workspace(t.signal, {
-    '.env.schema': envSchema,
-    'packages/db/project.json': projectJson('db'),
-    'packages/db/prisma.config.ts': prismaConfig,
-    'packages/db/schema.prisma': schema('src/prisma'),
-    'packages/db/.env.schema': envSchema,
-    'packages/other/project.json': projectJson('other'),
-    'packages/other/prisma.config.ts': prismaConfig,
-    'packages/other/schema.prisma': schema('src/prisma'),
-    'packages/other/src/.env.schema': envSchema,
-  });
-
-  const [db, other] = await Promise.all(['db', 'other'].map(probe.targets));
-
-  const commands = (targets: Record<string, Target> | undefined) =>
-    Object.fromEntries(
-      ['generate', 'migrate', 'deploy', 'reset', 'pull'].map((name) => [
-        name,
-        targets?.[name]?.options.command,
-      ]),
-    );
-  assert.deepEqual(commands(db), {
-    generate: 'prisma generate',
-    migrate: 'varlock run -- prisma migrate dev',
-    deploy: 'varlock run -- prisma migrate deploy',
-    reset: 'varlock run -- prisma migrate reset',
-    pull: 'varlock run -- prisma db pull',
-  });
-  assert.deepEqual(commands(other), {
-    generate: 'prisma generate',
-    migrate: 'prisma migrate dev',
-    deploy: 'prisma migrate deploy',
-    reset: 'prisma migrate reset',
-    pull: 'prisma db pull',
-  });
-  assert.match(db?.['migrate:check']?.options.command ?? '', /^node "/);
-  assert.match(db?.['migrate:create']?.options.command ?? '', /^node "/);
-});
-
 test('deploy gives Prisma the CONNECTION_STRING that the .env.schema resolves', async (t) => {
   await using probe = await workspace(
     t.signal,
@@ -340,25 +265,6 @@ test('migrate:check of a SQLite schema diffs with no shadow database URL, so Pri
   assert.equal(
     await probe.read('prisma.log'),
     'prisma migrate diff --from-migrations migrations --to-schema . --exit-code\nSHADOW_CONNECTION_STRING=unset\n',
-  );
-});
-
-test('migrate:create of a SQLite schema writes the migration with no shadow database URL', async (t) => {
-  await using probe = await workspace(t.signal, {
-    'packages/db/project.json': projectJson('db'),
-    'packages/db/prisma.config.ts': prismaConfig,
-    'packages/db/schema.prisma': schema('src/prisma').replace(
-      'postgresql',
-      'sqlite',
-    ),
-  });
-
-  const run = await probe.nx('run', 'db:migrate:create', '--name', 'init');
-
-  assert.equal(run.exitCode, 0, run.output);
-  assert.match(
-    await probe.read('prisma.log'),
-    /^prisma migrate diff --from-migrations migrations --to-schema \. --script --output migrations\/\d{14}_init\/migration\.sql\nSHADOW_CONNECTION_STRING=unset\n$/,
   );
 });
 

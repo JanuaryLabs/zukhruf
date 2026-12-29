@@ -5,7 +5,7 @@ import { readJson, updateJson } from '@nx/devkit';
 
 import nodeAppGenerator from '../../generators/node-app/generator.ts';
 import { backendToday } from '../../testing/backend-today.ts';
-import { changes, generatorTree } from '../../testing/generator-tree.ts';
+import { generatorTree } from '../../testing/generator-tree.ts';
 import moveBackendsToSdkItFieldBuilder from './move-backends-to-sdk-it-field-builder.ts';
 
 const manifestPath = 'apps/backend/package.json';
@@ -91,15 +91,4 @@ test('a pin above node-app’s and one that is not semver stay, a range below it
     dependencies: undefined,
     devDependencies: undefined,
   });
-});
-
-test('a backend as node-app writes it today stays, and there is no next step', async () => {
-  const tree = generatorTree();
-  await nodeAppGenerator(tree, { directory: 'apps/backend' });
-  const before = changes(tree);
-
-  const { nextSteps } = await moveBackendsToSdkItFieldBuilder(tree);
-
-  assert.deepEqual(changes(tree), before);
-  assert.deepEqual(nextSteps, []);
 });

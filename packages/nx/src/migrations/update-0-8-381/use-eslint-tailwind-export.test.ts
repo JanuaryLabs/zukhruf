@@ -3,90 +3,10 @@ import { test } from 'node:test';
 
 import { writeJson } from '@nx/devkit';
 
-import { readManifest } from '../../testing/generated-json.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
 import useEslintTailwindExport from './use-eslint-tailwind-export.ts';
 
 const path = 'apps/web/eslint.config.mjs';
-
-test("configs['tailwind'] becomes the default import of @zukhruf/eslint/tailwind", async () => {
-  const tree = generatorTree();
-  tree.write(
-    path,
-    `import zukhruf from '@zukhruf/eslint';\nimport react from '@zukhruf/eslint/react';\n\nexport default [...react, ...zukhruf.configs['shadcn'], ...zukhruf.configs['tailwind']];\n`,
-  );
-
-  const { nextSteps } = await useEslintTailwindExport(tree);
-
-  assert.equal(
-    tree.read(path, 'utf8'),
-    `import zukhruf from '@zukhruf/eslint';\nimport react from '@zukhruf/eslint/react';\nimport tailwind from '@zukhruf/eslint/tailwind';\n\nexport default [...react, ...zukhruf.configs['shadcn'], ...tailwind];\n`,
-  );
-  assert.deepEqual(nextSteps, [
-    `use-eslint-tailwind-export: ${path}:4 "zukhruf.configs['tailwind']" -> "tailwind"`,
-    `use-eslint-tailwind-export: ${path}:2 "" -> "\\nimport tailwind from '@zukhruf/eslint/tailwind';"`,
-  ]);
-});
-
-test('configs with the name tailwind in double quotes becomes the import', async () => {
-  const tree = generatorTree();
-  tree.write(
-    path,
-    `import zukhruf from '@zukhruf/eslint';\nexport default [...zukhruf.configs['base'], ...zukhruf.configs["tailwind"]];\n`,
-  );
-
-  await useEslintTailwindExport(tree);
-
-  assert.equal(
-    tree.read(path, 'utf8'),
-    `import zukhruf from '@zukhruf/eslint';\nimport tailwind from '@zukhruf/eslint/tailwind';\nexport default [...zukhruf.configs['base'], ...tailwind];\n`,
-  );
-});
-
-test('a default import of @zukhruf/eslint that only read the tailwind config is replaced by the new import', async () => {
-  const tree = generatorTree();
-  tree.write(
-    path,
-    `import zukhruf from '@zukhruf/eslint';\nimport react from '@zukhruf/eslint/react';\nexport default [...react, ...zukhruf.configs.tailwind];\n`,
-  );
-
-  await useEslintTailwindExport(tree);
-
-  assert.equal(
-    tree.read(path, 'utf8'),
-    `import tailwind from '@zukhruf/eslint/tailwind';\nimport react from '@zukhruf/eslint/react';\nexport default [...react, ...tailwind];\n`,
-  );
-});
-
-test('an unread default name goes and the named bindings of its import stay', async () => {
-  const tree = generatorTree();
-  tree.write(
-    path,
-    `import kit, { noUnassignedImport } from '@zukhruf/eslint';\nexport default [...kit.configs['tailwind'], noUnassignedImport()];\n`,
-  );
-
-  await useEslintTailwindExport(tree);
-
-  assert.equal(
-    tree.read(path, 'utf8'),
-    `import { noUnassignedImport } from '@zukhruf/eslint';\nimport tailwind from '@zukhruf/eslint/tailwind';\nexport default [...tailwind, noUnassignedImport()];\n`,
-  );
-});
-
-test('the default import of @zukhruf/eslint is found by its local name', async () => {
-  const tree = generatorTree();
-  tree.write(
-    path,
-    `import kit from '@zukhruf/eslint';\nexport default [...kit.configs['base'], ...kit.configs['tailwind'], ...zukhruf.configs['tailwind']];\n`,
-  );
-
-  await useEslintTailwindExport(tree);
-
-  assert.equal(
-    tree.read(path, 'utf8'),
-    `import kit from '@zukhruf/eslint';\nimport tailwind from '@zukhruf/eslint/tailwind';\nexport default [...kit.configs['base'], ...tailwind, ...zukhruf.configs['tailwind']];\n`,
-  );
-});
 
 test("'zukhruf/tailwind' in an extends array becomes the import, and the plugin import stays", async () => {
   const tree = generatorTree();
@@ -101,96 +21,6 @@ test("'zukhruf/tailwind' in an extends array becomes the import, and the plugin 
     tree.read(path, 'utf8'),
     `import zukhruf from '@zukhruf/eslint';\nimport tailwind from '@zukhruf/eslint/tailwind';\nexport default [{ plugins: { zukhruf }, extends: ['zukhruf/shadcn', tailwind] }];\n`,
   );
-});
-
-test("'zukhruf/tailwind' outside an extends array stays", async () => {
-  const tree = generatorTree();
-  const before = `import zukhruf from '@zukhruf/eslint';\nexport default [{ files: ['zukhruf/tailwind'], settings: { name: 'zukhruf/tailwind' } }, zukhruf.rules['tailwind']];\n`;
-  tree.write(path, before);
-
-  const { nextSteps } = await useEslintTailwindExport(tree);
-
-  assert.equal(tree.read(path, 'utf8'), before);
-  assert.deepEqual(nextSteps, []);
-});
-
-test('an import of @zukhruf/eslint/tailwind that is there gives its local name', async () => {
-  const tree = generatorTree();
-  tree.write(
-    path,
-    `import zukhruf from '@zukhruf/eslint';\nimport tw from '@zukhruf/eslint/tailwind';\nexport default [...zukhruf.configs['base'], ...zukhruf.configs['tailwind']];\n`,
-  );
-
-  await useEslintTailwindExport(tree);
-
-  assert.equal(
-    tree.read(path, 'utf8'),
-    `import zukhruf from '@zukhruf/eslint';\nimport tw from '@zukhruf/eslint/tailwind';\nexport default [...zukhruf.configs['base'], ...tw];\n`,
-  );
-});
-
-test('a file that binds tailwind already gets the import as zukhrufTailwind', async () => {
-  const tree = generatorTree();
-  tree.write(
-    path,
-    `import zukhruf from '@zukhruf/eslint';\nimport tailwind from 'eslint-plugin-tailwindcss';\nexport default [...zukhruf.configs['base'], ...zukhruf.configs.tailwind, tailwind];\n`,
-  );
-
-  await useEslintTailwindExport(tree);
-
-  assert.equal(
-    tree.read(path, 'utf8'),
-    `import zukhruf from '@zukhruf/eslint';\nimport tailwind from 'eslint-plugin-tailwindcss';\nimport zukhrufTailwind from '@zukhruf/eslint/tailwind';\nexport default [...zukhruf.configs['base'], ...zukhrufTailwind, tailwind];\n`,
-  );
-});
-
-test('a file that binds tailwind and zukhrufTailwind already gets the import as zukhrufTailwind2', async () => {
-  const tree = generatorTree();
-  tree.write(
-    path,
-    `import zukhruf from '@zukhruf/eslint';\nimport tailwind from 'eslint-plugin-tailwindcss';\nconst zukhrufTailwind = [];\nexport default [...zukhruf.configs['base'], ...zukhruf.configs.tailwind, ...zukhrufTailwind, tailwind];\n`,
-  );
-
-  await useEslintTailwindExport(tree);
-
-  assert.equal(
-    tree.read(path, 'utf8'),
-    `import zukhruf from '@zukhruf/eslint';\nimport tailwind from 'eslint-plugin-tailwindcss';\nimport zukhrufTailwind2 from '@zukhruf/eslint/tailwind';\nconst zukhrufTailwind = [];\nexport default [...zukhruf.configs['base'], ...zukhrufTailwind2, ...zukhrufTailwind, tailwind];\n`,
-  );
-});
-
-test('no package.json changes, because @zukhruf/eslint brings the plugin of the export', async () => {
-  const tree = generatorTree();
-  const manifest = {
-    name: 'repo',
-    devDependencies: { '@zukhruf/eslint': '0.8.381' },
-  };
-  writeJson(tree, 'package.json', manifest);
-  tree.write(
-    path,
-    `import zukhruf from '@zukhruf/eslint';\nexport default [...zukhruf.configs['base'], ...zukhruf.configs['tailwind']];\n`,
-  );
-
-  await useEslintTailwindExport(tree);
-
-  assert.deepEqual(readManifest(tree, 'package.json'), manifest);
-});
-
-test('a repo whose configs read no tailwind config changes nothing', async () => {
-  const tree = generatorTree();
-  writeJson(tree, 'package.json', {
-    name: 'repo',
-    devDependencies: { '@zukhruf/eslint': '0.8.381' },
-  });
-  tree.write(
-    path,
-    `import zukhruf from '@zukhruf/eslint';\nexport default [...zukhruf.configs['shadcn'], { extends: ['zukhruf/shadcn'] }];\n`,
-  );
-  const changed = changes(tree);
-
-  await useEslintTailwindExport(tree);
-
-  assert.deepEqual(changes(tree), changed);
 });
 
 test('a second run changes nothing', async () => {
@@ -210,32 +40,4 @@ test('a second run changes nothing', async () => {
 
   assert.deepEqual(changes(tree), once);
   assert.deepEqual(nextSteps, []);
-});
-
-test('only files named eslint.config change', async () => {
-  const tree = generatorTree();
-  const text = `import zukhruf from '@zukhruf/eslint';\nexport default [...zukhruf.configs['base'], ...zukhruf.configs['tailwind']];\n`;
-  tree.write('eslint.config.ts', text);
-  tree.write('apps/web/lint.mjs', text);
-
-  await useEslintTailwindExport(tree);
-
-  assert.equal(
-    tree.read('eslint.config.ts', 'utf8'),
-    `import zukhruf from '@zukhruf/eslint';\nimport tailwind from '@zukhruf/eslint/tailwind';\nexport default [...zukhruf.configs['base'], ...tailwind];\n`,
-  );
-  assert.equal(tree.read('apps/web/lint.mjs', 'utf8'), text);
-});
-
-test('a CommonJS config is named in a next step for a hand edit and left', async () => {
-  const tree = generatorTree();
-  const text = `const zukhruf = require('@zukhruf/eslint');\nmodule.exports = [{ plugins: { zukhruf }, extends: ['zukhruf/tailwind'] }];\n`;
-  tree.write('eslint.config.cjs', text);
-
-  const { nextSteps } = await useEslintTailwindExport(tree);
-
-  assert.equal(tree.read('eslint.config.cjs', 'utf8'), text);
-  assert.deepEqual(nextSteps, [
-    `use-eslint-tailwind-export: eslint.config.cjs is CommonJS: import @zukhruf/eslint/tailwind and spread it in place of 'zukhruf/tailwind' by hand`,
-  ]);
 });

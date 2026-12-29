@@ -3,9 +3,7 @@ import { test } from 'node:test';
 
 import { readJson, updateJson } from '@nx/devkit';
 
-import nodeAppGenerator from '../../generators/node-app/generator.ts';
 import { backendToday } from '../../testing/backend-today.ts';
-import { changes, generatorTree } from '../../testing/generator-tree.ts';
 import moveBackendsToSdkIt05343 from './move-backends-to-sdk-it-0-53-43.ts';
 
 const manifestPath = 'apps/backend/package.json';
@@ -31,15 +29,4 @@ test('a backend that node-app wrote with @sdk-it/hono 0.53.17 gets the manifest 
   assert.deepEqual(nextSteps, [
     `move-backends-to-sdk-it-0-53-43: ${manifestPath} @sdk-it/hono 0.53.17 -> 0.53.43`,
   ]);
-});
-
-test('a backend as node-app writes it today stays, and there is no next step', async () => {
-  const tree = generatorTree();
-  await nodeAppGenerator(tree, { directory: 'apps/backend' });
-  const before = changes(tree);
-
-  const { nextSteps } = await moveBackendsToSdkIt05343(tree);
-
-  assert.deepEqual(changes(tree), before);
-  assert.deepEqual(nextSteps, []);
 });

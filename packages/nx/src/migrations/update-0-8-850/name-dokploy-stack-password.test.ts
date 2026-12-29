@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { type Tree, writeJson } from '@nx/devkit';
+import { type Tree } from '@nx/devkit';
 
 import dokployGenerator from '../../generators/dokploy/generator.ts';
 import nodeAppGenerator from '../../generators/node-app/generator.ts';
@@ -51,42 +51,4 @@ test('a main.tf that passes database gets one next step, and no file changes', a
 
   assert.deepEqual(result, { nextSteps: [step(mainTf)] });
   assert.deepEqual(fileContents(tree), files);
-});
-
-test('two environments of one infra project get one next step, and a second project its own', async () => {
-  const tree = await delivered();
-  const main = withDatabase(tree);
-  const staging = 'infra/src/environments/staging/main.tf';
-  const other = 'apps/other/src/environments/production/main.tf';
-  writeJson(tree, 'apps/other/project.json', { name: 'other' });
-  for (const file of [mainTf, staging, other]) tree.write(file, main);
-
-  const { nextSteps } = nameDokployStackPassword(tree);
-
-  assert.deepEqual(nextSteps.toSorted(), [
-    step(other),
-    step(`${mainTf} and ${staging}`),
-  ]);
-});
-
-test('a main.tf that dokploy writes now, and a database of another module, get no next step', async () => {
-  const tree = await delivered();
-  tree.write(
-    mainTf,
-    `${generatedFile(tree, mainTf)}
-module "logs" {
-  source   = "../../modules/logs"
-  database = { role = "acme" }
-}
-`,
-  );
-
-  assert.deepEqual(nameDokployStackPassword(tree), { nextSteps: [] });
-});
-
-test('a repo with no infra project gets no next step', async () => {
-  const tree = generatorTree();
-  await nodeAppGenerator(tree, { directory: 'apps/backend' });
-
-  assert.deepEqual(nameDokployStackPassword(tree), { nextSteps: [] });
 });

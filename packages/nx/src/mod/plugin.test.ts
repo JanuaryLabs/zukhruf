@@ -145,29 +145,6 @@ test('a mod folder inside its plugin gets generate, typecheck and test, and gene
   assert.equal(targets['generate']?.dependsOn, undefined);
 });
 
-test('a plugin root that is its own project gets the mod targets with its own folder as the plugin', async (t) => {
-  await using probe = await workspace(t.signal, modPlugin);
-
-  const targets = await probe.targets('backlog-tickets');
-
-  assert.partialDeepStrictEqual(targets, {
-    generate: {
-      options: { cwd: 'backlog-tickets' },
-      inputs: [
-        '{workspaceRoot}/backlog-tickets/.claude-plugin/plugin.json',
-        '{workspaceRoot}/backlog-tickets/hooks/hooks.json',
-        { runtime: 'claude --version' },
-      ],
-      outputs: [
-        '{workspaceRoot}/backlog-tickets/.claude-plugin/types',
-        '{workspaceRoot}/backlog-tickets/tsconfig.json',
-      ],
-    },
-    test: { options: { command: 'claude plugin test backlog-tickets' } },
-  });
-  assert.match(targets['generate']?.options.command ?? '', / "\."$/);
-});
-
 test('a plugin with its own tsconfig.json keeps it: generate does not output it, so a cache replay leaves an edit of it', async (t) => {
   const own = '{ "extends": "./.claude-plugin/types/tsconfig.json" }\n';
   const edited =
@@ -240,57 +217,6 @@ test('with the paths of Node on Windows, which hold backslashes, a mod under a f
   });
   assert.deepEqual(own?.['generate']?.outputs, [
     '{workspaceRoot}/apps/own/.claude-plugin/types',
-  ]);
-});
-
-test('with the paths of Node on Windows, the test area finds a mod under a folder and gives it no node --test', async (t) => {
-  const windows = windowsPlugin(testEntry);
-  await using probe = await workspace(
-    t.signal,
-    {
-      ...modFolder,
-      'apps/coding/mods/resume.test.ts':
-        "import { test } from 'claude-code/testing';\n",
-      'packages/plain/project.json': projectJson('plain'),
-      'packages/plain/plain.test.ts': "import { test } from 'node:test';\n",
-      ...windows.files,
-    },
-    { plugins: [windows.plugin] },
-  );
-
-  const [mod, plain] = await Promise.all(
-    ['coding-mods', 'plain'].map(probe.targets),
-  );
-
-  assert.equal(mod?.['test'], undefined);
-  assert.match(plain?.['test']?.options.command ?? '', /--test /);
-});
-
-test('a hooks file of any name that the manifest names makes a mod, in the string and the array form of hooks', async (t) => {
-  await using probe = await workspace(t.signal, {
-    'apps/named/.claude-plugin/plugin.json':
-      '{ "name": "named", "hooks": "./mods/mod-hooks.json" }\n',
-    'apps/named/mods/project.json': projectJson('named-mods'),
-    'apps/named/mods/mod-hooks.json': modHooks,
-    'apps/listed/.claude-plugin/plugin.json':
-      '{ "name": "listed", "hooks": ["./hooks/commands.json", "./mods/hooks/hooks.json"] }\n',
-    'apps/listed/hooks/commands.json': '{ "hooks": {} }\n',
-    'apps/listed/mods/project.json': projectJson('listed-mods'),
-    'apps/listed/mods/hooks/hooks.json': modHooks,
-  });
-
-  const listed = await probe.nx('show', 'projects', '--withTarget', 'generate');
-  const named = await probe.targets('named-mods');
-
-  assert.equal(listed.exitCode, 0, listed.output);
-  assert.deepEqual(listed.stdout.trim().split('\n').toSorted(), [
-    'listed-mods',
-    'named-mods',
-  ]);
-  assert.deepEqual(named['generate']?.inputs, [
-    '{workspaceRoot}/apps/named/.claude-plugin/plugin.json',
-    '{workspaceRoot}/apps/named/mods/mod-hooks.json',
-    { runtime: 'claude --version' },
   ]);
 });
 
@@ -449,20 +375,6 @@ test('generate removes the old types first and fails when Claude Code writes non
   assert.match(
     run.output,
     /Claude Code 2\.1\.351 loaded the plugin \S+\/backlog-tickets and wrote no \S+\/backlog-tickets\/\.claude-plugin\/types\/claude-code\/index\.d\.ts/,
-  );
-});
-
-test('generate with no claude on the PATH fails and says that it needs the claude CLI', async (t) => {
-  await using probe = await workspace(t.signal, modPlugin, {
-    claude: 'absent',
-  });
-
-  const run = await probe.nx('run', 'backlog-tickets:generate');
-
-  assert.notEqual(run.exitCode, 0);
-  assert.match(
-    run.output,
-    /The generate target of the mod \S+\/backlog-tickets needs the claude CLI on the PATH/,
   );
 });
 

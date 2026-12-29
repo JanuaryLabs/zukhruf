@@ -1,5 +1,7 @@
 # The local Nx cache is capped at 1 GB
 
+Tests changed on 2026-12-30 (#11966): of the five tests that the Confirmation names, the two with the title "a cache cap that is there stays" stay, one for `init` and one for the migration. The other three are deleted.
+
 Status: Accepted 2026-11-30 (backlog #6692).
 
 Decision-makers: Ezz, who chose "1 GB" (AskUserQuestion, 2026-11-30); the zukhruf session d5422351, which measured the caches and the working sets.

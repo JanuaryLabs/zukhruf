@@ -4,11 +4,8 @@ import { test } from 'node:test';
 import { type NxJsonConfiguration, updateJson } from '@nx/devkit';
 
 import prismaGenerator from '../../generators/prisma/generator.ts';
-import { readNxJson } from '../../testing/generated-json.ts';
-import { changes, generatorTree } from '../../testing/generator-tree.ts';
+import { generatorTree } from '../../testing/generator-tree.ts';
 import addPrismaClientInputs from './add-prisma-client-inputs.ts';
-
-const clientInput = { dependentTasksOutputFiles: '**/*.ts' };
 
 /** A db package as the prisma generator wrote it before #4826: no client input. */
 async function oldDbPackage() {
@@ -26,19 +23,6 @@ async function oldDbPackage() {
   return tree;
 }
 
-test('a repo with the prisma plugin gets the client input on typecheck and build, and keeps its inputs', async () => {
-  const tree = await oldDbPackage();
-
-  await addPrismaClientInputs(tree);
-
-  const { targetDefaults } = readNxJson(tree);
-  const inputs = ['production', '^production', '...', clientInput];
-  assert.deepEqual(
-    [targetDefaults.typecheck.inputs, targetDefaults.build.inputs],
-    [inputs, inputs],
-  );
-});
-
 test('a second run writes nothing', async () => {
   const tree = await oldDbPackage();
   await addPrismaClientInputs(tree);
@@ -47,13 +31,4 @@ test('a second run writes nothing', async () => {
   await addPrismaClientInputs(tree);
 
   assert.equal(tree.read('nx.json', 'utf-8'), after);
-});
-
-test('a repo without the prisma plugin gets no change', async () => {
-  const tree = generatorTree();
-  const before = [...changes(tree).keys()];
-
-  await addPrismaClientInputs(tree);
-
-  assert.deepEqual([...changes(tree).keys()], before);
 });

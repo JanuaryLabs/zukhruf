@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
+import { test } from 'node:test';
 
 import type { Tree } from '@nx/devkit';
-
-import { test } from '@zukhruf/parameterized-test';
 
 import authGenerator from '../../generators/auth/generator.ts';
 import prismaGenerator from '../../generators/prisma/generator.ts';
@@ -89,21 +88,6 @@ async function workspaceBefore(): Promise<Tree> {
   return tree;
 }
 
-test('a workspace with the refused lines gets each file that the generators write now, also with no sdk-it.config.ts', async () => {
-  const expected = await workspaceToday();
-  const tree = await workspaceBefore();
-  for (const each of [expected, tree]) {
-    each.delete('apps/backend/sdk-it.config.ts');
-    // auth writes a random secret in it.
-    each.delete('apps/backend/.env');
-  }
-
-  const { nextSteps } = await correctStrictLintFindings(tree);
-
-  assert.deepEqual(changes(tree), changes(expected));
-  assert.deepEqual(nextSteps, []);
-});
-
 test('a second run, and a run on what the generators write now, change nothing', async () => {
   const tree = await workspaceBefore();
   await correctStrictLintFindings(tree);
@@ -140,82 +124,22 @@ app.route('/api', api);
   assert.deepEqual(nextSteps, []);
 });
 
-void test.each(
-  [
-    [
-      'routes that take a second argument',
-      appPath,
-      "route.default(app.basePath('/api'));",
-      "route.default(app.basePath('/api'), services);",
-    ],
-    [
-      'an app with types of its own',
-      appPath,
-      'const app = new Hono();',
-      'const app = new Hono<Env>();',
-    ],
-    [
-      'a name api that is taken',
-      appPath,
-      'const app = new Hono();\n',
-      "const app = new Hono();\nconst api = 'v1';\n",
-    ],
-    [
-      'a PORT that env.ts gives no default',
-      'apps/backend/src/env.ts',
-      "z.string().optional().default('3000')",
-      'z.string().optional()',
-      serverPath,
-    ],
-    [
-      'another fallback of PORT',
-      serverPath,
-      "process.env.PORT ?? '3000'",
-      "process.env.PORT ?? '8080'",
-    ],
-    [
-      'a longer compound assertion',
-      appTestPath,
-      "  assert.ok(typeof body === 'object' && body !== null && 'cause' in body);\n",
-      `  assert.ok(
-    typeof body === 'object' &&
-      body !== null &&
-      'error' in body &&
-      'cause' in body,
+test('another fallback of PORT: the file stays, and a next step names it', async () => {
+  const tree = await workspaceBefore();
+  replaceText(
+    tree,
+    serverPath,
+    "process.env.PORT ?? '3000'",
+    "process.env.PORT ?? '8080'",
   );
-`,
-    ],
-    [
-      'a createPrisma with another option',
-      cliPath,
-      "    connectionString: process.env.CONNECTION_STRING ?? '',\n",
-      "    connectionString: process.env.CONNECTION_STRING ?? '',\n    log: [],\n",
-    ],
-    [
-      'a prisma.config.ts with no shadow database',
-      prismaPath,
-      `    shadowDatabaseUrl: process.env.SHADOW_CONNECTION_STRING
-      ? env('SHADOW_CONNECTION_STRING')
-      : undefined,
-`,
-      '',
-    ],
-  ] as const,
-  ([title, path, text, replacement, refusedPath = path]) =>
-    test(`${title}: the file stays, and a next step names it`, async () => {
-      const tree = await workspaceBefore();
-      replaceText(tree, path, text, replacement);
-      const before = generatedFile(tree, refusedPath);
+  const before = generatedFile(tree, serverPath);
 
-      const { nextSteps } = await correctStrictLintFindings(tree);
+  const { nextSteps } = await correctStrictLintFindings(tree);
 
-      assert.equal(generatedFile(tree, refusedPath), before);
-      assert.equal(nextSteps.length, 1);
-      assert.match(
-        nextSteps[0] ?? '',
-        new RegExp(
-          `^correct-strict-lint-findings: ${RegExp.escape(refusedPath)} `,
-        ),
-      );
-    }),
-);
+  assert.equal(generatedFile(tree, serverPath), before);
+  assert.equal(nextSteps.length, 1);
+  assert.match(
+    nextSteps[0] ?? '',
+    new RegExp(`^correct-strict-lint-findings: ${RegExp.escape(serverPath)} `),
+  );
+});

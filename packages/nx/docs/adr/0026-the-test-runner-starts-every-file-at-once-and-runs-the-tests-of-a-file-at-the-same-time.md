@@ -1,5 +1,7 @@
 # The test runner starts every file at once and runs the tests of a file at the same time
 
+Tests changed on 2026-12-30 (#11966): of the test that the plugin refuses the flags, only the case `--test-isolation none` stays.
+
 Status: Accepted 2026-12-01 (backlog #6729).
 
 Changed in part on 2026-12-05 (#6828): the process of each test file waits for a permit of the machine before its tests load, which its run lends it, so at most `os.availableParallelism()` test files run at once across every run of the machine ([ADR 0030](./0030-a-test-file-runs-on-a-permit-of-the-machine-that-its-run-lends-it.md)). This is the limit shared by every run that the change of 2026-12-01 below waited for; the files of a run still start as Node's default allows.

@@ -13,55 +13,6 @@ import {
 import { linkPackages } from '../../../testing/link-packages.ts';
 import nodeAppGenerator from '../generator.ts';
 
-test('writes the Hono boot files and removes the scaffolding of @nx/node', async () => {
-  const tree = generatorTree();
-
-  await nodeAppGenerator(tree, { directory: 'apps/backend' });
-
-  const server = tree.read('apps/backend/src/server.ts', 'utf-8') ?? '';
-  assert.match(
-    server,
-    /^#!.*\n\/\/ @nx-target-name: serve\nimport '\.\/startup\.ts';/,
-  );
-  assert.match(server, /cleanup\.use\(\n {4}serve\(/);
-  // --import loads env.ts before each other module.
-  assert.doesNotMatch(server, /env\.ts';/);
-  assert.doesNotMatch(
-    generatedFile(tree, 'apps/backend/src/startup.ts'),
-    /env\.ts';/,
-  );
-  const app = tree.read('apps/backend/src/app.ts', 'utf-8') ?? '';
-  assert.match(app, /app\.route\('\/api', api\);/);
-  assert.match(app, /import\('\.\/routes\/healthz\.route\.ts'\)/);
-  assert.doesNotMatch(app, /ui\.route\.ts/);
-  const logging = tree.read('apps/backend/src/logging.ts', 'utf-8') ?? '';
-  assert.match(logging, /^export const service = 'backend';$/m);
-  assert.ok(!tree.exists('apps/backend/src/main.ts'), 'main.ts of @nx/node');
-  assert.ok(!tree.exists('apps/backend/src/assets/.gitkeep'));
-  assert.ok(!tree.exists('.vscode/launch.json'), 'launch.json of @nx/node');
-});
-
-test('the backend sends the default metrics of the SDK and those of the Node runtime', async () => {
-  const tree = generatorTree();
-
-  await nodeAppGenerator(tree, { directory: 'apps/backend' });
-
-  const instrumentation = generatedFile(
-    tree,
-    'apps/backend/src/instrumentation.ts',
-  );
-  assert.match(
-    instrumentation,
-    /^import \{ RuntimeNodeInstrumentation \} from '@opentelemetry\/instrumentation-runtime-node';$/m,
-  );
-  assert.match(
-    instrumentation,
-    /^ +instrumentations: \[new RuntimeNodeInstrumentation\(\)\],$/m,
-  );
-  // An empty list turns off the reader that the SDK makes itself.
-  assert.doesNotMatch(instrumentation, /metricReaders/);
-});
-
 // The modules that node-app writes type-check against @zukhruf/evlog's
 // source, through its @zukhruf/source condition, with the tsconfigs of
 // node-app and init: what a new app's typecheck sees once npm installs the

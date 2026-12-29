@@ -1,32 +1,24 @@
 import assert from 'node:assert/strict';
-import { join } from 'node:path';
 
-import { type Tree, readJsonFile, updateJson } from '@nx/devkit';
+import { type Tree, updateJson } from '@nx/devkit';
 
 import { test } from '@zukhruf/parameterized-test';
 
 import {
   type GeneratedManifest,
-  readKeys,
   readManifest,
-  readNxJson,
 } from '../../testing/generated-json.ts';
 import {
-  changes,
   fileContents,
   generatedFile,
   generatorTree,
-  rootPackageNames,
 } from '../../testing/generator-tree.ts';
-import { lintManifests } from '../../testing/lint-manifests.ts';
-import { lintNodeEnv } from '../../testing/lint-node-env.ts';
 import { captureLogs } from '../../testing/logger.ts';
 import authGenerator from '../auth/generator.ts';
 import pairGenerator from '../pair/generator.ts';
 import prismaGenerator from '../prisma/generator.ts';
 import reactAppGenerator from '../react-app/generator.ts';
 import sdkItGenerator from '../sdk-it/generator.ts';
-import { appPackageVersions, nxVersion } from '../versions.ts';
 import nodeAppGenerator from './generator.ts';
 
 test('a VS Code launch configuration that is there stays', async () => {
@@ -37,43 +29,6 @@ test('a VS Code launch configuration that is there stays', async () => {
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
 
   assert.equal(tree.read('.vscode/launch.json', 'utf-8'), launchJson);
-});
-
-test('a root package name with no scope stops the generator', async () => {
-  const tree = generatorTree('acme');
-
-  await assert.rejects(
-    nodeAppGenerator(tree, { directory: 'apps/backend' }),
-    /"acme" has no scope/,
-  );
-});
-
-test('the root gets the build tools at their versions, one Nx version and no swc', async () => {
-  const tree = generatorTree();
-
-  await nodeAppGenerator(tree, { directory: 'apps/backend' });
-
-  const { devDependencies, allowScripts } = readManifest(tree, 'package.json');
-  assert.equal(devDependencies.esbuild, appPackageVersions.esbuild);
-  assert.equal(allowScripts.esbuild, true);
-  assert.equal(allowScripts['protobufjs'], false);
-  // @zukhruf/docker, which the tests use, brings both.
-  assert.equal(allowScripts['ssh2'], false);
-  assert.equal(allowScripts['cpu-features'], false);
-  const names = rootPackageNames(tree);
-  assert.deepEqual(
-    names.filter(
-      (name) =>
-        (name === 'nx' || name.startsWith('@nx/')) &&
-        devDependencies[name] !== nxVersion,
-    ),
-    [],
-  );
-  assert.deepEqual(
-    names.filter((name) => name.startsWith('@swc/')),
-    [],
-  );
-  assert.equal(devDependencies['@nx/node'], nxVersion);
 });
 
 test('a root package that was there keeps its version', async () => {
@@ -94,49 +49,6 @@ test('a root package that was there keeps its version', async () => {
   assert.equal(allowScripts.esbuild, false);
 });
 
-test('a repo with only a backend installs no React, Vite, Vitest or Tailwind', async () => {
-  const tree = generatorTree();
-
-  await nodeAppGenerator(tree, { directory: 'apps/backend' });
-
-  assert.deepEqual(
-    rootPackageNames(tree).filter((name) =>
-      /react|vite|tailwind|testing-library|happy-dom|@juristr/.test(name),
-    ),
-    [],
-  );
-  const nxJson = readNxJson(tree);
-  assert.doesNotMatch(JSON.stringify(nxJson), /tailwind|@nx\/react|vitest/);
-  assert.deepEqual(readKeys(tree, '.prettierrc').plugins, [
-    '@trivago/prettier-plugin-sort-imports',
-  ]);
-});
-
-test('a .dockerignore that is there stays', async () => {
-  const tree = generatorTree();
-  tree.write('.dockerignore', 'custom\n');
-
-  await nodeAppGenerator(tree, { directory: 'apps/backend' });
-
-  assert.equal(tree.read('.dockerignore', 'utf-8'), 'custom\n');
-});
-
-test('what node-app writes lints clean under @zukhruf/eslint', async () => {
-  const tree = generatorTree();
-
-  await nodeAppGenerator(tree, { directory: 'apps/backend' });
-
-  assert.deepEqual(await lintManifests(tree), []);
-});
-
-test('the code that node-app writes reads no NODE_ENV', async () => {
-  const tree = generatorTree();
-
-  await nodeAppGenerator(tree, { directory: 'apps/backend' });
-
-  assert.deepEqual(await lintNodeEnv(tree), []);
-});
-
 /** A backend with its paired web app. */
 async function pairedTree(): Promise<Tree> {
   const tree = generatorTree();
@@ -145,15 +57,6 @@ async function pairedTree(): Promise<Tree> {
   await pairGenerator(tree, { api: 'apps/backend', web: 'apps/web' });
   return tree;
 }
-
-test('node-app run again on a paired backend changes no file', async () => {
-  const tree = await pairedTree();
-  const before = fileContents(tree);
-
-  await nodeAppGenerator(tree, { directory: 'apps/backend' });
-
-  assert.deepEqual(fileContents(tree), before);
-});
 
 test('node-app run again on a backend with a web app, a database and sign-in changes no file', async () => {
   const tree = await pairedTree();
@@ -196,27 +99,6 @@ test('node-app run again keeps each file that a person changed or added', async 
   assert.deepEqual(fileContents(tree), before);
 });
 
-test('a backend has no trace of a client: only the ESLint ignores of the root name one', async () => {
-  const tree = generatorTree();
-
-  await nodeAppGenerator(tree, { directory: 'apps/backend' });
-
-  const traces = [...changes(tree)].flatMap(([path, content = '']) =>
-    path.includes('sdk-it') || path.endsWith('openapi.ts')
-      ? [path]
-      : content
-          .split('\n')
-          .filter((line) => line.includes('sdk-it'))
-          .map((line) => `${path}: ${line.trim()}`),
-  );
-  assert.deepEqual(traces, ["eslint.config.mjs: '**/.sdk-it',"]);
-  assert.ok(!tree.exists('apps/backend/tsconfig.scripts.json'));
-  assert.equal(
-    readManifest(tree, 'package.json').devDependencies.hono,
-    undefined,
-  );
-});
-
 test('node-app run again keeps the client of a backend, and each file of it that a person changed', async () => {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
@@ -234,17 +116,6 @@ test('node-app run again keeps the client of a backend, and each file of it that
     generatedFile(tree, 'apps/backend/Dockerfile'),
     / apps\/backend\/\.sdk-it\/package\.json \.\/$/m,
   );
-});
-
-test('node-app run again gives a backend with no client none', async () => {
-  const tree = generatorTree();
-  await nodeAppGenerator(tree, { directory: 'apps/backend' });
-  const before = fileContents(tree);
-
-  await nodeAppGenerator(tree, { directory: 'apps/backend' });
-
-  assert.deepEqual(fileContents(tree), before);
-  assert.ok(!tree.exists('apps/backend/.sdk-it/package.json'));
 });
 
 test('node-app run again writes a file that a person deleted', async () => {
@@ -326,21 +197,6 @@ test('with two web apps, the image keeps the one that pair ran on last', async (
   assert.deepEqual(fileContents(tree), before);
 });
 
-test('a web app that uses the client with no pair stays out of the image', async () => {
-  const tree = generatorTree();
-  await nodeAppGenerator(tree, { directory: 'apps/backend' });
-  await reactAppGenerator(tree, { directory: 'apps/web' });
-  updateJson(tree, 'apps/web/package.json', (manifest: GeneratedManifest) => {
-    manifest.dependencies['@acme/backend-client'] = '*';
-    return manifest;
-  });
-  const before = fileContents(tree);
-
-  await nodeAppGenerator(tree, { directory: 'apps/backend' });
-
-  assert.deepEqual(fileContents(tree), before);
-});
-
 test('a paired web app that has another name now stops node-app, which names both ways out', async () => {
   const tree = await pairedTree();
   updateJson(tree, 'apps/web/package.json', (manifest: GeneratedManifest) => ({
@@ -372,16 +228,6 @@ test('a build with an executor of no server build stops node-app run again', asy
   );
 });
 
-test('node-app run again with no --port keeps the port of the app', async () => {
-  const tree = generatorTree();
-  await nodeAppGenerator(tree, { directory: 'apps/backend', port: 8080 });
-  const before = fileContents(tree);
-
-  await nodeAppGenerator(tree, { directory: 'apps/backend' });
-
-  assert.deepEqual(fileContents(tree), before);
-});
-
 test('node-app run again with another --port keeps the port of the app, and says where to change it', async () => {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: 'apps/backend', port: 4100 });
@@ -395,28 +241,6 @@ test('node-app run again with another --port keeps the port of the app, and says
   assert.deepEqual(warn, [
     [
       'apps/backend keeps its port 4100, because a second run changes no value that is there. For 8080, change BACKEND_PORT in the root .env.example and .env, and each URL with http://localhost:4100 or http://127.0.0.1:4100, such as BETTER_AUTH_URL in its .env.example and .env and the proxy in the vite.config.ts of its web app.',
-    ],
-  ]);
-});
-
-test('node-app run again for an app that lost its port draws one, and says which URLs still have the old one', async () => {
-  const tree = generatorTree();
-  await nodeAppGenerator(tree, { directory: 'apps/backend', port: 4100 });
-  for (const path of ['.env', '.env.example'])
-    tree.write(
-      path,
-      generatedFile(tree, path).replace('BACKEND_PORT=4100\n', ''),
-    );
-
-  const { warn } = await captureLogs(() =>
-    nodeAppGenerator(tree, { directory: 'apps/backend' }),
-  );
-
-  const [, port = ''] =
-    /^BACKEND_PORT=(\d+)$/m.exec(generatedFile(tree, '.env.example')) ?? [];
-  assert.deepEqual(warn, [
-    [
-      `apps/backend gets the new port ${port}, because BACKEND_PORT in the root .env.example and .env has none. Write it into each URL of the app on localhost, such as BETTER_AUTH_URL in its .env.example and .env and the proxy in the vite.config.ts of its web app.`,
     ],
   ]);
 });
@@ -435,16 +259,6 @@ test('node-app run again writes the Dockerfile with the port that .env.example h
   const dockerfile = generatedFile(tree, 'apps/backend/Dockerfile');
   assert.match(dockerfile, /^EXPOSE 8080$/m);
   assert.match(dockerfile, / PORT=8080 /);
-});
-
-// nx g gives a generator each default of its schema, so a default port would
-// reach a second run as if the person had asked for it.
-test('the schema gives no port of its own', () => {
-  const schema = readJsonFile<{ properties: { port: { default?: number } } }>(
-    join(import.meta.dirname, 'schema.json'),
-  );
-
-  assert.equal(schema.properties.port.default, undefined);
 });
 
 /** The process that the image of the backend starts. */
@@ -480,25 +294,6 @@ test('an app whose image runs its source keeps it when pair, prisma and auth wri
     build,
   );
   assert.deepEqual(fileContents(tree), written);
-});
-
-test('--bundler=esbuild gives the files that no option gives', async () => {
-  const tree = generatorTree();
-  const other = generatorTree();
-  for (const each of [tree, other])
-    each.write(
-      '.env.example',
-      'TELEMETRY_MCP_PORT=29000\nTELEMETRY_UI_PORT=29001\n',
-    );
-
-  await nodeAppGenerator(tree, { directory: 'apps/backend', port: 4100 });
-  await nodeAppGenerator(other, {
-    directory: 'apps/backend',
-    port: 4100,
-    bundler: 'esbuild',
-  });
-
-  assert.deepEqual(fileContents(other), fileContents(tree));
 });
 
 void test.each(

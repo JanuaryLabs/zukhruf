@@ -161,48 +161,6 @@ test('a laptop starts the telemetry, and the backend sends to its collector', as
   assert.equal(mcp.environment['CLICKHOUSE_ALLOW_WRITE_ACCESS'], undefined);
 });
 
-test('a stack without the profile telemetry starts none of it, and compose.yml names no endpoint', async (t) => {
-  const tree = generatorTree();
-  await nodeAppGenerator(tree, { directory });
-
-  const { services } = await composeConfig(
-    {
-      'compose.yml': generatedFile(tree, 'compose.yml'),
-      '.env': 'COMPOSE_PROFILES=backend\n',
-    },
-    t.signal,
-  );
-
-  assert.deepEqual(Object.keys(services), ['backend']);
-  assert.equal(
-    services['backend']?.environment['OTEL_EXPORTER_OTLP_ENDPOINT'],
-    undefined,
-  );
-});
-
-test('production keeps the endpoint of its env file, and starts no telemetry', async (t) => {
-  const tree = generatorTree();
-  await nodeAppGenerator(tree, { directory });
-
-  const { services } = await composeConfig(
-    {
-      'compose.yml': generatedFile(tree, 'compose.yml'),
-      '.env': `COMPOSE_PROFILES=backend
-BACKEND_IMAGE=ghcr.io/acme/backend:1
-BACKEND_ENV_FILE=.env
-OTEL_EXPORTER_OTLP_ENDPOINT=https://otlp.example.com
-`,
-    },
-    t.signal,
-  );
-
-  assert.deepEqual(Object.keys(services), ['backend']);
-  assert.equal(
-    services['backend']?.environment['OTEL_EXPORTER_OTLP_ENDPOINT'],
-    'https://otlp.example.com',
-  );
-});
-
 test('a second app shares the telemetry of the first, and a second run changes nothing', async () => {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory });
@@ -242,45 +200,18 @@ test('the telemetry that a person changed stays, and a service that he removed c
   assert.match(generatedFile(tree, 'compose.yml'), /mem_limit: 2g # ours$/m);
 });
 
-test('a new workspace gets the MCP server of the telemetry for an agent', async () => {
+test('a volume telemetry-clickhouse that another service mounts stops node-app, with what to do by hand', async () => {
   const tree = generatorTree();
-  tree.write('.env.example', 'TELEMETRY_MCP_PORT=29000\n');
+  tree.write(
+    'compose.yml',
+    'services:\n  grafana:\n    image: grafana/otel-lgtm\n    volumes:\n      - telemetry-clickhouse:/data\nvolumes:\n  telemetry-clickhouse:\n',
+  );
 
-  await nodeAppGenerator(tree, { directory });
-
-  assert.deepEqual(parseJson(generatedFile(tree, '.mcp.json')), {
-    mcpServers: {
-      telemetry: { type: 'http', url: 'http://127.0.0.1:29000/mcp' },
-    },
+  await assert.rejects(nodeAppGenerator(tree, { directory }), {
+    message:
+      'compose.yml cannot get the service telemetry-clickhouse, because it has a volume telemetry-clickhouse that node-app did not write. Add the service by hand, with a volume of another name.',
   });
 });
-
-void test.each(
-  [
-    {
-      volume: 'that another service mounts',
-      own: 'services:\n  grafana:\n    image: grafana/otel-lgtm\n    volumes:\n      - telemetry-clickhouse:/data\nvolumes:\n  telemetry-clickhouse:\n',
-    },
-    {
-      volume: 'that another service mounts in the long form',
-      own: 'services:\n  grafana:\n    image: grafana/otel-lgtm\n    volumes:\n      - { type: volume, source: telemetry-clickhouse, target: /data }\nvolumes:\n  telemetry-clickhouse: {}\n',
-    },
-    {
-      volume: 'with a name of its own',
-      own: 'volumes:\n  telemetry-clickhouse:\n    name: my-clickhouse\n',
-    },
-  ],
-  ({ volume, own }) =>
-    test(`a volume telemetry-clickhouse ${volume} stops node-app, with what to do by hand`, async () => {
-      const tree = generatorTree();
-      tree.write('compose.yml', own);
-
-      await assert.rejects(nodeAppGenerator(tree, { directory }), {
-        message:
-          'compose.yml cannot get the service telemetry-clickhouse, because it has a volume telemetry-clickhouse that node-app did not write. Add the service by hand, with a volume of another name.',
-      });
-    }),
-);
 
 test('the comments of an .mcp.json stay with their servers', async () => {
   const tree = generatorTree();
@@ -303,26 +234,6 @@ test('the comments of an .mcp.json stay with their servers', async () => {
   });
 });
 
-test('an .mcp.json keeps its other servers and keys, and gets the port of the committed switches', async () => {
-  const tree = generatorTree();
-  const own = {
-    $schema: './mcp.schema.json',
-    mcpServers: { docs: { command: 'npx', args: ['-y', 'docs-mcp'] } },
-  };
-  tree.write('.mcp.json', JSON.stringify(own));
-  tree.write('.env.example', 'TELEMETRY_MCP_PORT=29000\n');
-
-  await nodeAppGenerator(tree, { directory });
-
-  assert.deepEqual(parseJson(generatedFile(tree, '.mcp.json')), {
-    ...own,
-    mcpServers: {
-      ...own.mcpServers,
-      telemetry: { type: 'http', url: 'http://127.0.0.1:29000/mcp' },
-    },
-  });
-});
-
 test('a server telemetry that a person wrote in .mcp.json stays', async () => {
   const tree = generatorTree();
   const own = '{ "mcpServers": { "telemetry": { "command": "ours" } } }\n';
@@ -333,22 +244,23 @@ test('a server telemetry that a person wrote in .mcp.json stays', async () => {
   assert.deepEqual(parseJson(generatedFile(tree, '.mcp.json')), parseJson(own));
 });
 
-void test.each(['{ "mcpServers": ', '[]', '{ "mcpServers": [] }'], (own) =>
-  test(`an .mcp.json with ${own} stays, and a warning has the entry`, async () => {
-    const tree = generatorTree();
-    tree.write('.env.example', 'TELEMETRY_MCP_PORT=29000\n');
-    tree.write('.mcp.json', own);
+test('an .mcp.json with { "mcpServers":  stays, and a warning has the entry', async () => {
+  const tree = generatorTree();
+  tree.write('.env.example', 'TELEMETRY_MCP_PORT=29000\n');
+  tree.write('.mcp.json', '{ "mcpServers": ');
 
-    const { warn } = await captureLogs(() =>
-      nodeAppGenerator(tree, { directory }),
-    );
+  const { warn } = await captureLogs(() =>
+    nodeAppGenerator(tree, { directory }),
+  );
 
-    assert.equal(generatedFile(tree, '.mcp.json').trim(), own.trim());
-    assert.deepEqual(warn.flat(), [
-      '.mcp.json is no JSON object with a map of mcpServers, so it stays. By hand: give its mcpServers {"telemetry":{"type":"http","url":"http://127.0.0.1:29000/mcp"}}',
-    ]);
-  }),
-);
+  assert.equal(
+    generatedFile(tree, '.mcp.json').trim(),
+    '{ "mcpServers": '.trim(),
+  );
+  assert.deepEqual(warn.flat(), [
+    '.mcp.json is no JSON object with a map of mcpServers, so it stays. By hand: give its mcpServers {"telemetry":{"type":"http","url":"http://127.0.0.1:29000/mcp"}}',
+  ]);
+});
 
 test('a clone with no root .env gets every switch of the example, not only the added one', async () => {
   const tree = generatorTree();

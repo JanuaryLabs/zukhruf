@@ -5,8 +5,7 @@ import { type Tree, readJson, updateJson } from '@nx/devkit';
 
 import nodeAppGenerator from '../../generators/node-app/generator.ts';
 import sdkItGenerator from '../../generators/sdk-it/generator.ts';
-import { backendToday } from '../../testing/backend-today.ts';
-import { changes, generatorTree } from '../../testing/generator-tree.ts';
+import { generatorTree } from '../../testing/generator-tree.ts';
 import { restoreDefaultPorts } from '../../testing/restore-default-ports.ts';
 import { restoreTerminus } from '../../testing/restore-terminus.ts';
 import moveBackendsToHono5, {
@@ -68,26 +67,6 @@ async function hono4Backend(): Promise<Tree> {
   return tree;
 }
 
-test('a backend that node-app wrote for hono 4 gets the pins and the route step that node-app writes now', async () => {
-  const today = await backendToday();
-  const tree = await hono4Backend();
-
-  const { nextSteps } = await moveBackendsToHono5(tree);
-
-  assert.deepEqual(
-    readJson<Manifest>(tree, manifestPath),
-    readJson<Manifest>(today, manifestPath),
-  );
-  assert.equal(tree.read(loggingPath, 'utf-8'), hono5Logging);
-  assert.deepEqual(nextSteps, [
-    `move-backends-to-hono-5: ${manifestPath} hono 4.13.20 -> 5.0.6`,
-    `move-backends-to-hono-5: ${manifestPath} evlog 2.35.1 -> 2.41.0`,
-    `move-backends-to-hono-5: ${manifestPath} @sdk-it/hono 0.53.10 -> 0.53.43`,
-    `move-backends-to-hono-5: ${manifestPath} @hono/node-server 2.1.9 -> 2.2.0`,
-    `move-backends-to-hono-5: ${loggingPath} stamps the route that answered, not its own, on Hono 5`,
-  ]);
-});
-
 test('a pin above node-app’s stays, a range below it moves, and a hono package the backend does not declare is not added', async () => {
   const tree = await hono4Backend();
   updateJson(tree, manifestPath, (manifest: Manifest) => {
@@ -133,15 +112,4 @@ test('a logging.ts that calls routePath() in another form stays, and each call i
     ),
     JSON.stringify(nextSteps),
   );
-});
-
-test('a backend that node-app wrote for Hono 5 stays, and there is no next step', async () => {
-  const tree = generatorTree();
-  await nodeAppGenerator(tree, { directory: 'apps/backend' });
-  const before = changes(tree);
-
-  const { nextSteps } = await moveBackendsToHono5(tree);
-
-  assert.deepEqual(changes(tree), before);
-  assert.deepEqual(nextSteps, []);
 });

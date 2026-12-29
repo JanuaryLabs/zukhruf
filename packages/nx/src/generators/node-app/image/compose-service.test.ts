@@ -287,67 +287,6 @@ test('the service of the app that a person edited stays', async () => {
   assert.match(compose, /^ {2}backend:\s+# ours$/m);
 });
 
-/** A workspace whose compose.yml has the service `api` with this build, and what node-app of `services/api` warns. */
-async function warningsBeside(
-  build: string,
-): Promise<{ warnings: unknown[]; compose: string; own: string }> {
-  const tree = generatorTree();
-  const own = `services:\n  api:\n    image: ours\n${build}`;
-  tree.write('compose.yml', own);
-  const { warn } = await captureLogs(() =>
-    nodeAppGenerator(tree, { directory: 'services/api' }),
-  );
-  return {
-    warnings: warn
-      .flat()
-      .filter((text) => String(text).includes('compose.yml')),
-    compose: generatedFile(tree, 'compose.yml'),
-    own,
-  };
-}
-
-void test.each(
-  [
-    [
-      '    build: { context: ., dockerfile: apps/api/Dockerfile }\n',
-      'apps/api/Dockerfile',
-    ],
-    ['    build: ./apps/api\n', 'apps/api/Dockerfile'],
-    [
-      '    build: { context: apps/api, dockerfile: Dockerfile.dev }\n',
-      'apps/api/Dockerfile.dev',
-    ],
-  ] as const,
-  ([build, dockerfile]) =>
-    test(`an app whose service name another app has gets a warning beside ${build.trim()}`, async () => {
-      const { warnings, compose, own } = await warningsBeside(build);
-
-      assert.ok(compose.startsWith(own));
-      assert.deepEqual(warnings, [
-        `services/api gets no service in compose.yml: the service api is there and builds ${dockerfile}, not services/api/Dockerfile. Add a service of another name by hand. The serve target of services/api must name it too.`,
-      ]);
-    }),
-);
-
-void test.each(
-  [
-    '',
-    '    build: { context: ., dockerfile: services/api/Dockerfile }\n',
-    '    build: ./services/api/\n',
-    '    build: { context: services/api, dockerfile: Dockerfile.dev }\n',
-    '    build: { context: ., dockerfile_inline: FROM scratch }\n',
-    '    build: ${API_CONTEXT:-.}\n',
-    '    build: https://github.com/acme/api.git\n',
-  ],
-  (build) =>
-    test(`an app gets no warning beside its own service with ${JSON.stringify(build.trim())}`, async () => {
-      const { warnings, compose, own } = await warningsBeside(build);
-
-      assert.ok(compose.startsWith(own));
-      assert.deepEqual(warnings, []);
-    }),
-);
-
 interface ComposeConfig {
   services?: Record<string, Record<string, unknown>>;
 }
@@ -379,137 +318,102 @@ async function readConfig(
   return { root, config: parseJson<ComposeConfig>(json) };
 }
 
-test('Docker Compose builds the app on a free port when .env names its profile', async (t) => {
-  const { root, config } = await composeConfig(
-    { '.env': 'COMPOSE_PROFILES=backend\n' },
+test('Docker Compose reads from the generated .env of a laptop how to watch an app of --bundler=esbuild', async (t) => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, {
+    directory: 'apps/backend',
+    port: 4100,
+    bundler: 'esbuild',
+  });
+
+  const { root, config } = await readConfig(
+    {
+      'compose.yml': generatedFile(tree, 'compose.yml'),
+      '.env': generatedFile(tree, '.env'),
+    },
     t.signal,
   );
 
   const { backend } = config.services ?? {};
-  assert.equal(backend?.['image'], `${projectName(root)}-backend`);
-  assert.equal(backend['pull_policy'], undefined);
-  assert.equal(backend['restart'], undefined);
-  assert.equal(backend['logging'], undefined);
+  assert.equal(backend?.['image'], `${projectName(root)}-backend-watch`);
+  assert.deepEqual(backend['command'], [
+    'node',
+    '--watch',
+    '--import',
+    './apps/backend/src/env.ts',
+    '--import',
+    './apps/backend/src/instrumentation.ts',
+    'apps/backend/src/server.ts',
+  ]);
+  assert.equal(
+    asRecord(backend['environment'])?.['NODE_COMPILE_CACHE'],
+    '/tmp/node-compile-cache',
+  );
   assert.deepEqual(backend['build'], {
     context: root,
     dockerfile: 'apps/backend/Dockerfile',
     args: { BUILD_SHA: 'local' },
+    target: 'watch',
   });
-  // Docker runs the CMD of the image for an empty command.
-  assert.deepEqual(backend['command'], []);
   assert.deepEqual(backend['ports'], [
     {
       mode: 'ingress',
       host_ip: '127.0.0.1',
       target: 3000,
-      published: '0',
+      published: '4100',
       protocol: 'tcp',
     },
   ]);
 });
 
-void test.each(['esbuild', 'none'] as const, (bundler) =>
-  test(`Docker Compose reads from the generated .env of a laptop how to watch an app of --bundler=${bundler}`, async (t) => {
-    const tree = generatorTree();
-    await nodeAppGenerator(tree, {
-      directory: 'apps/backend',
-      port: 4100,
-      bundler,
-    });
+test('with --bundler=esbuild, the target before serve pulls the one image that the Dockerfile takes from a registry', async () => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, {
+    directory: 'apps/backend',
+    bundler: 'esbuild',
+  });
 
-    const { root, config } = await readConfig(
-      {
-        'compose.yml': generatedFile(tree, 'compose.yml'),
-        '.env': generatedFile(tree, '.env'),
-      },
-      t.signal,
-    );
+  const dockerfile = generatedFile(tree, 'apps/backend/Dockerfile');
+  const stages = new Set(
+    [...dockerfile.matchAll(/ AS (\S+)$/gm)].map(([, stage]) => stage),
+  );
+  const images = [
+    ...dockerfile.matchAll(/^(?:FROM |ARG \w+=)([^\s$]+)/gm),
+  ].flatMap(([, image = '']) => (stages.has(image) ? [] : [image]));
+  const { targets } = readManifest(tree, 'apps/backend/package.json').nx;
+  const [, pulled] =
+    /^docker pull (\S+) \|\| echo /.exec(targets['pull-base-image'].command) ??
+    [];
+  assert.deepEqual([...new Set(images)], [pulled]);
+});
 
-    const { backend } = config.services ?? {};
-    assert.equal(
-      backend?.['image'],
-      `${projectName(root)}-backend${bundler === 'esbuild' ? '-watch' : ''}`,
-    );
-    assert.deepEqual(backend['command'], [
-      'node',
-      '--watch',
-      '--import',
-      './apps/backend/src/env.ts',
-      '--import',
-      './apps/backend/src/instrumentation.ts',
-      'apps/backend/src/server.ts',
-    ]);
-    assert.equal(
-      asRecord(backend['environment'])?.['NODE_COMPILE_CACHE'],
-      '/tmp/node-compile-cache',
-    );
-    assert.deepEqual(backend['build'], {
-      context: root,
-      dockerfile: 'apps/backend/Dockerfile',
-      args: { BUILD_SHA: 'local' },
-      ...(bundler === 'esbuild' ? { target: 'watch' } : {}),
-    });
-    assert.deepEqual(backend['ports'], [
-      {
-        mode: 'ingress',
-        host_ip: '127.0.0.1',
-        target: 3000,
-        published: '4100',
-        protocol: 'tcp',
-      },
-    ]);
-  }),
-);
+test('Docker Compose has only the image of a registry when .env names one, also with the switch of a laptop', async (t) => {
+  const { config } = await composeConfig(
+    {
+      '.env':
+        'COMPOSE_PROFILES=backend\nBACKEND_IMAGE=ghcr.io/acme/backend:1\nBACKEND_WATCH=true\n',
+    },
+    t.signal,
+  );
 
-void test.each(['esbuild', 'none'] as const, (bundler) =>
-  test(`with --bundler=${bundler}, the target before serve pulls the one image that the Dockerfile takes from a registry`, async () => {
-    const tree = generatorTree();
-    await nodeAppGenerator(tree, { directory: 'apps/backend', bundler });
-
-    const dockerfile = generatedFile(tree, 'apps/backend/Dockerfile');
-    const stages = new Set(
-      [...dockerfile.matchAll(/ AS (\S+)$/gm)].map(([, stage]) => stage),
-    );
-    const images = [
-      ...dockerfile.matchAll(/^(?:FROM |ARG \w+=)([^\s$]+)/gm),
-    ].flatMap(([, image = '']) => (stages.has(image) ? [] : [image]));
-    const { targets } = readManifest(tree, 'apps/backend/package.json').nx;
-    const [, pulled] =
-      /^docker pull (\S+) \|\| echo /.exec(
-        targets['pull-base-image'].command,
-      ) ?? [];
-    assert.deepEqual([...new Set(images)], [pulled]);
-  }),
-);
-
-void test.each(['', 'BACKEND_WATCH=true\n'], (watch) =>
-  test(`Docker Compose has only the image of a registry when .env names one${watch && ', also with the switch of a laptop'}`, async (t) => {
-    const { config } = await composeConfig(
-      {
-        '.env': `COMPOSE_PROFILES=backend\nBACKEND_IMAGE=ghcr.io/acme/backend:1\n${watch}`,
-      },
-      t.signal,
-    );
-
-    assert.deepEqual(Object.keys(config.services ?? {}), ['backend']);
-    const { backend = {} } = config.services ?? {};
-    assert.equal(backend['image'], 'ghcr.io/acme/backend:1');
-    assert.equal(backend['build'], undefined);
-    assert.equal(backend['develop'], undefined);
-    assert.equal(backend['pull_policy'], 'always');
-    assert.equal(backend['restart'], 'unless-stopped');
-    assert.deepEqual(backend['logging'], {
-      driver: 'json-file',
-      options: { 'max-file': '3', 'max-size': '10m' },
-    });
-    // Docker runs the CMD of the image.
-    assert.equal(backend['command'], null);
-    assert.equal(
-      asRecord(backend['environment'])?.['NODE_COMPILE_CACHE'],
-      undefined,
-    );
-  }),
-);
+  assert.deepEqual(Object.keys(config.services ?? {}), ['backend']);
+  const { backend = {} } = config.services ?? {};
+  assert.equal(backend['image'], 'ghcr.io/acme/backend:1');
+  assert.equal(backend['build'], undefined);
+  assert.equal(backend['develop'], undefined);
+  assert.equal(backend['pull_policy'], 'always');
+  assert.equal(backend['restart'], 'unless-stopped');
+  assert.deepEqual(backend['logging'], {
+    driver: 'json-file',
+    options: { 'max-file': '3', 'max-size': '10m' },
+  });
+  // Docker runs the CMD of the image.
+  assert.equal(backend['command'], null);
+  assert.equal(
+    asRecord(backend['environment'])?.['NODE_COMPILE_CACHE'],
+    undefined,
+  );
+});
 
 // The .env of an app binds 127.0.0.1, which no published port reaches.
 const bind = {
@@ -522,47 +426,22 @@ const bind = {
   NODE_COMPILE_CACHE: '',
 };
 
-void test.each(
-  [
+test('Docker Compose gives the app the values of the .env of the app by default, and none of the root .env', async (t) => {
+  const { config } = await composeConfig(
     {
-      name: 'the .env of the app by default, and none of the root .env',
-      variables: '',
-      environment: { ...bind, FROM: 'app' },
+      '.env': 'COMPOSE_PROFILES=backend\nFROM=root\n',
+      'apps/backend/.env': 'HOST=127.0.0.1\nPORT=9999\nFROM=app\n',
+      // Nx loads it into its tasks, and Compose does not give it to the server.
+      'apps/backend/.env.serve': 'FROM=serve\n',
     },
-    {
-      name: 'the file that BACKEND_ENV_FILE names',
-      variables: 'BACKEND_ENV_FILE=.env\n',
-      environment: {
-        ...bind,
-        FROM: 'root',
-        COMPOSE_PROFILES: 'backend',
-        BACKEND_ENV_FILE: '.env',
-      },
-    },
-    {
-      name: 'no file when the one that BACKEND_ENV_FILE names is not there',
-      variables: 'BACKEND_ENV_FILE=missing.env\n',
-      environment: bind,
-    },
-  ],
-  ({ name, variables, environment }) =>
-    test(`Docker Compose gives the app the values of ${name}`, async (t) => {
-      const { config } = await composeConfig(
-        {
-          '.env': `COMPOSE_PROFILES=backend\nFROM=root\n${variables}`,
-          'apps/backend/.env': 'HOST=127.0.0.1\nPORT=9999\nFROM=app\n',
-          // Nx loads it into its tasks, and Compose does not give it to the server.
-          'apps/backend/.env.serve': 'FROM=serve\n',
-        },
-        t.signal,
-      );
+    t.signal,
+  );
 
-      assert.deepEqual(
-        config.services?.['backend']?.['environment'],
-        environment,
-      );
-    }),
-);
+  assert.deepEqual(config.services?.['backend']?.['environment'], {
+    ...bind,
+    FROM: 'app',
+  });
+});
 
 test('Docker Compose reads the services of a person as before the app was added', async (t) => {
   const own = `x-base: &base

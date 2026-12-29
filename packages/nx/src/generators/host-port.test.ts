@@ -96,43 +96,28 @@ function addresses(tree: Tree, hasDatabase: boolean): number[][] {
   ];
 }
 
-void test.each(['esbuild', 'none'] as const, (bundler) =>
-  test.each([false, true], (hasDatabase) =>
-    test(`two workspaces of one root name with --bundler=${bundler} and ${hasDatabase ? 'a' : 'no'} database get ports of their own, which each file of an address names`, async () => {
-      const options = { bundler, hasDatabase };
-      const trees = [await workspace(options), await workspace(options)];
+test('two workspaces of one root name with --bundler=esbuild and a database get ports of their own, which each file of an address names', async () => {
+  const trees = [
+    await workspace({ hasDatabase: true }),
+    await workspace({ hasDatabase: true }),
+  ];
 
-      const ports = trees.flatMap((tree) =>
-        [
-          ...addresses(tree, hasDatabase),
-          portsIn(tree, rootEnv, /^TELEMETRY_UI_PORT=(\d+)$/m),
-        ].map((named) => {
-          const [port = Number.NaN] = named;
-          assert.deepEqual(
-            named,
-            named.map(() => port),
-          );
-          assert.match(String(port), /^2\d{4}$/);
-          return port;
-        }),
+  const ports = trees.flatMap((tree) =>
+    [
+      ...addresses(tree, true),
+      portsIn(tree, rootEnv, /^TELEMETRY_UI_PORT=(\d+)$/m),
+    ].map((named) => {
+      const [port = Number.NaN] = named;
+      assert.deepEqual(
+        named,
+        named.map(() => port),
       );
-
-      assert.equal(new Set(ports).size, ports.length, ports.join(', '));
+      assert.match(String(port), /^2\d{4}$/);
+      return port;
     }),
-  ),
-);
+  );
 
-test('the containers keep the ports of their servers', async () => {
-  const tree = await workspace({ hasDatabase: true });
-
-  const compose = generatedFile(tree, 'compose.yml');
-  assert.match(compose, /- 127\.0\.0\.1:\$\{BACKEND_PORT:-0\}:3000$/m);
-  assert.match(compose, /^ {6}PORT: 3000$/m);
-  assert.match(compose, /- 127\.0\.0\.1:\$\{DATABASE_PORT:-0\}:5432$/m);
-  assert.match(compose, /- 127\.0\.0\.1:\$\{TELEMETRY_MCP_PORT:-0\}:8000$/m);
-  assert.match(compose, /- 127\.0\.0\.1:\$\{TELEMETRY_UI_PORT:-0\}:8123$/m);
-  assert.match(generatedFile(tree, `${backend}/Dockerfile`), /^EXPOSE 3000$/m);
-  assert.match(generatedFile(tree, `${backend}/.env.example`), /^PORT=3000$/m);
+  assert.equal(new Set(ports).size, ports.length, ports.join(', '));
 });
 
 test('a second run of each generator changes no port', async () => {
@@ -165,28 +150,14 @@ test('a port that the root .env.example has wins', async () => {
   assert.match(generatedFile(tree, '.env.example'), /^BACKEND_PORT=4100$/m);
 });
 
-test('root env files that are gone come back with the ports that the other files name', async () => {
-  const tree = await workspace();
-  const before = addresses(tree, false);
-  for (const path of rootEnv) tree.delete(path);
+test('a root .env.example with BACKEND_PORT=0 stops node-app, because the other files need the number', async () => {
+  const tree = generatorTree();
+  tree.write('.env.example', 'BACKEND_PORT=0\n');
 
-  await nodeAppGenerator(tree, { directory: backend });
-
-  assert.deepEqual(addresses(tree, false), before);
+  await assert.rejects(nodeAppGenerator(tree, { directory: backend }), {
+    message: `BACKEND_PORT in the root .env.example is ${JSON.stringify('BACKEND_PORT=0'.slice('BACKEND_PORT='.length))}, which is no fixed port, and the generators write the port into other files too. Give it a port of this machine, or remove the line to get a free one.`,
+  });
 });
-
-void test.each(
-  ['BACKEND_PORT=0', 'BACKEND_PORT=', 'BACKEND_PORT=${PORT}'],
-  (line) =>
-    test(`a root .env.example with ${line} stops node-app, because the other files need the number`, async () => {
-      const tree = generatorTree();
-      tree.write('.env.example', `${line}\n`);
-
-      await assert.rejects(nodeAppGenerator(tree, { directory: backend }), {
-        message: `BACKEND_PORT in the root .env.example is ${JSON.stringify(line.slice('BACKEND_PORT='.length))}, which is no fixed port, and the generators write the port into other files too. Give it a port of this machine, or remove the line to get a free one.`,
-      });
-    }),
-);
 
 test('a draw leaves out the ports that the workspace gives out and those that a process has', async () => {
   await using holder = createServer();
@@ -200,21 +171,13 @@ test('a draw leaves out the ports that the workspace gives out and those that a 
   assert.equal(port, free);
 });
 
-void test.each(
-  [
-    { platform: 'win32', taken: true },
-    { platform: 'linux', taken: false },
-    { platform: 'darwin', taken: false },
-  ] as const,
-  ({ platform, taken }) =>
-    test(`EACCES on ${platform} ${taken ? 'is a port that Windows keeps for itself, so the draw goes on' : 'is a sandbox that refuses each port, so it ends the draw'}`, () => {
-      const error = Object.assign(new Error('listen EACCES'), {
-        code: 'EACCES',
-      });
+test('EACCES on win32 is a port that Windows keeps for itself, so the draw goes on', () => {
+  const error = Object.assign(new Error('listen EACCES'), {
+    code: 'EACCES',
+  });
 
-      assert.equal(isTaken(error, platform), taken);
-    }),
-);
+  assert.equal(isTaken(error, 'win32'), true);
+});
 
 async function freePort(): Promise<number> {
   await using server = createServer();

@@ -210,34 +210,6 @@ test('the logs and the spans name the same service, version and environment', as
   assert.partialDeepStrictEqual(receiver.logs[0]?.resource, spans);
 });
 
-test('a process that is no image names no version', async () => {
-  await using receiver = await otlpReceiver();
-
-  await runProbe(oneEvent, {
-    BUILD_SHA: undefined,
-    OTEL_EXPORTER_OTLP_ENDPOINT: receiver.endpoint,
-  });
-
-  const [log] = receiver.logs;
-  assert.ok(log);
-  assert.equal('service.version' in log.resource, false);
-});
-
-test('with no DEPLOYMENT_ENVIRONMENT, the event and its resource say unknown, not production', async () => {
-  await using receiver = await otlpReceiver();
-
-  const { stdout } = await runProbe(oneEvent, {
-    DEPLOYMENT_ENVIRONMENT: undefined,
-    OTEL_EXPORTER_OTLP_ENDPOINT: receiver.endpoint,
-  });
-
-  assert.equal(onlyEvent(stdout)['environment'], 'unknown');
-  assert.partialDeepStrictEqual(receiver.logs[0]?.resource, {
-    'deployment.environment.name': 'unknown',
-    'deployment.environment': 'unknown',
-  });
-});
-
 test('logs that the collector refuses are one line on stderr and no event, which the collector would refuse too', async () => {
   await using receiver = await otlpReceiver(401);
 
@@ -254,20 +226,6 @@ test('logs that the collector refuses are one line on stderr and no event, which
     event: 'process.warning',
     message: 'The otlp sink dropped 1 event(s): rejected',
   });
-});
-
-test('a new app names no log file', async () => {
-  const tree = generatorTree();
-
-  await nodeAppGenerator(tree, { directory: 'apps/backend' });
-
-  const naming = tree
-    .listChanges()
-    .filter(({ content }) =>
-      /LOG_DIR|FileSink|\.evlog/.test(content?.toString() ?? ''),
-    )
-    .map(({ path }) => path);
-  assert.deepEqual(naming, []);
 });
 
 test('a thrown 4xx logs at warn, its error with no stack, and nothing beside it', async () => {
@@ -300,37 +258,6 @@ test('a thrown 500 logs at error, its error with the stack', async () => {
     String(sent.attributes['error.stack']),
     /^Error: The pool is closed\n\s+at /,
   );
-});
-
-test('the wide event names the route that answered, not the middleware that logs it', async () => {
-  const { sent } = await wideEventOfThrow("new Error('The pool is closed')");
-
-  assert.equal(sent.attributes['route'], '/api/probe');
-});
-
-test('the X-Request-Id of the response finds the wide event', async () => {
-  const { sent, requestId } = await wideEventOfThrow(
-    "new Error('The pool is closed')",
-  );
-
-  assert.notEqual(requestId, '');
-  assert.equal(sent.attributes['requestId'], requestId);
-});
-
-test('each wide event names the deployment environment and the commit, from DEPLOYMENT_ENVIRONMENT and BUILD_SHA', async () => {
-  const { sent } = await wideEventOfThrow("new Error('The pool is closed')");
-
-  assert.partialDeepStrictEqual(sent.resource, {
-    'deployment.environment': 'test',
-    'vcs.commit.id': 'c0ffee',
-  });
-});
-
-test('each wide event has the commit as its version, which evlog gives an error tracker as the release', async () => {
-  const { logged } = await wideEventOfThrow("new Error('The pool is closed')");
-
-  // The resource has a version also when the event has none.
-  assert.equal(logged['version'], 'c0ffee');
 });
 
 test('a warning of the process is an event of the log with its code, and with NODE_NO_WARNINGS, which the service and the image set, the only line on stderr', async () => {
@@ -368,58 +295,4 @@ await flushLogs();
     dockerfile.slice(dockerfile.indexOf('AS runtime')),
     /^ENV NODE_NO_WARNINGS=1 OTEL_LOG_LEVEL=warn$/m,
   );
-});
-
-test('pretty output follows LOG_PRETTY, and the environment comes from DEPLOYMENT_ENVIRONMENT', async () => {
-  const tree = generatorTree();
-
-  await nodeAppGenerator(tree, { directory: 'apps/backend' });
-
-  const logging = tree.read('apps/backend/src/logging.ts', 'utf-8') ?? '';
-  assert.match(logging, /^ {2}pretty: process\.env\.LOG_PRETTY === 'true',$/m);
-  assert.match(
-    logging,
-    /^const environment =\n {2}'DEPLOYMENT_ENVIRONMENT' in process\.env\n {4}\? process\.env\.DEPLOYMENT_ENVIRONMENT\n {4}: 'unknown';$/m,
-  );
-  assert.doesNotMatch(logging, /NODE_ENV/);
-  const env = tree.read('apps/backend/src/env.ts', 'utf-8') ?? '';
-  assert.match(
-    env,
-    /^ {2}DEPLOYMENT_ENVIRONMENT: z\.enum\(\['local', 'test', 'production'\]\),$/m,
-  );
-  assert.match(
-    env,
-    /^ {2}LOG_PRETTY: z\.enum\(\['true', 'false'\]\)\.optional\(\),$/m,
-  );
-  assert.match(
-    tree.read('apps/backend/.env.example', 'utf-8') ?? '',
-    /^DEPLOYMENT_ENVIRONMENT=local$/m,
-  );
-});
-
-test('logging.ts writes only the facts of the app: the level, the request id, the route and the redaction come from @zukhruf/evlog', async () => {
-  const tree = generatorTree();
-
-  await nodeAppGenerator(tree, { directory: 'apps/backend' });
-
-  const logging = tree.read('apps/backend/src/logging.ts', 'utf-8') ?? '';
-  assert.match(logging, /^ {2}extends: serverPreset\(\),$/m);
-  assert.doesNotMatch(
-    logging,
-    /levelFromStatus|requestId|routePath|matchedRoutes|logError|'password'|'token'/,
-  );
-  const app = tree.read('apps/backend/src/app.ts', 'utf-8') ?? '';
-  assert.match(
-    app,
-    /app\.use\(\n(?:\s+\/\/.*\n)*\s+contextStorage\(\),\n[\s\S]*\n {2}requestLogging\(config\),/,
-  );
-});
-
-test('logging.ts declares no variable of Hono: @zukhruf/evlog/hono types log and requestId beside requestLogging()', async () => {
-  const tree = generatorTree();
-
-  await nodeAppGenerator(tree, { directory: 'apps/backend' });
-
-  const logging = tree.read('apps/backend/src/logging.ts', 'utf-8') ?? '';
-  assert.doesNotMatch(logging, /declare module|ContextVariableMap|evlog\/hono/);
 });

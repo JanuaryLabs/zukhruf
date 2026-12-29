@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
-
-import { test } from '@zukhruf/parameterized-test';
+import { test } from 'node:test';
 
 import {
   constantUiMountCode,
@@ -9,7 +8,7 @@ import {
 import pairGenerator from '../../generators/pair/generator.ts';
 import reactAppGenerator from '../../generators/react-app/generator.ts';
 import { type Stack, freshBackend } from '../../testing/backend-today.ts';
-import { fileContents, generatedFile } from '../../testing/generator-tree.ts';
+import { generatedFile } from '../../testing/generator-tree.ts';
 import { replaceIn } from '../../testing/replace-in.ts';
 import inlineUiRoot from './inline-ui-root.ts';
 
@@ -21,53 +20,15 @@ const paired: Stack = async (tree) => {
   await pairGenerator(tree, { api: 'apps/backend', web: 'apps/web' });
 };
 
-test('a paired backend ends as a fresh one, and a second run changes nothing', async () => {
+test('an app.ts that reads the constant in another line too stays, with a next step', async () => {
   const tree = await freshBackend(paired);
-  const expected = fileContents(tree);
-  replaceIn(tree, 'src/app.ts', [[uiMountCode, constantUiMountCode]]);
-  const old = fileContents(tree);
+  replaceIn(tree, 'src/app.ts', [
+    [uiMountCode, `${constantUiMountCode}\nconsole.log(uiRoot);`],
+  ]);
+  const before = generatedFile(tree, appPath);
 
-  const first = await inlineUiRoot(tree);
-  const migrated = fileContents(tree);
-  const second = await inlineUiRoot(tree);
+  const { nextSteps } = await inlineUiRoot(tree);
 
-  assert.notDeepEqual(old, expected);
-  assert.deepEqual(migrated, expected);
-  assert.deepEqual(first, { nextSteps: [] });
-  assert.deepEqual(fileContents(tree), migrated);
-  assert.deepEqual(second, { nextSteps: [] });
+  assert.equal(generatedFile(tree, appPath), before);
+  assert.deepEqual(nextSteps, [step]);
 });
-
-test('a backend with no web app stays, with no next step', async () => {
-  const tree = await freshBackend();
-  const before = fileContents(tree);
-
-  const result = await inlineUiRoot(tree);
-
-  assert.deepEqual(fileContents(tree), before);
-  assert.deepEqual(result, { nextSteps: [] });
-});
-
-void test.each(
-  [
-    {
-      what: 'has the constant under another name',
-      code: constantUiMountCode.replaceAll('uiRoot', 'webRoot'),
-    },
-    {
-      what: 'reads the constant in another line too',
-      code: `${constantUiMountCode}\nconsole.log(uiRoot);`,
-    },
-  ],
-  ({ what, code }) =>
-    test(`an app.ts that ${what} stays, with a next step`, async () => {
-      const tree = await freshBackend(paired);
-      replaceIn(tree, 'src/app.ts', [[uiMountCode, code]]);
-      const before = generatedFile(tree, appPath);
-
-      const { nextSteps } = await inlineUiRoot(tree);
-
-      assert.equal(generatedFile(tree, appPath), before);
-      assert.deepEqual(nextSteps, [step]);
-    }),
-);

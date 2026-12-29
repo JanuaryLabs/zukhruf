@@ -1,5 +1,7 @@
 # The sdk-it client depends on its backend and runs after the builds of the backend's dependencies
 
+Tests changed on 2026-12-30 (#11966): of the test of decision 7, only "a change of packages/db/schema.prisma affects the client and the web" stays. The parts that `@acme/db:generate` is upstream of the `sdk` task, that the plan of that task holds the generated client, and that a change of a backend file affects the client and the web are deleted. `baselines.test.ts` still fails when the `sdk` target loses `^build-deps` or the hash of the generated files (both broken in memory on that day).
+
 Amended on 2026-12-29 (#5280, [ADR 0047](./0047-the-sdk-it-generator-writes-the-client-of-a-backend-and-node-app-writes-none.md)) for decision 3: the generator `sdk-it` writes the client, and gives the backend `build-deps` when it is missing. `node-app` writes `build-deps` only with `--bundler=esbuild`, for the stage `watch` of the Dockerfile.
 
 Status: Accepted 2026-11-22 by the owner (#5102), who picked `implicitDependencies` with `^build-deps`. The first pick was a `dependsOn` that names the backend's `build-deps`. The owner picked again after the review showed that `nx affected` does not reach the client.

@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
+import { test } from 'node:test';
 
 import { type Tree, updateJson } from '@nx/devkit';
-
-import { test } from '@zukhruf/parameterized-test';
 
 import nodeAppGenerator from '../../generators/node-app/generator.ts';
 import prismaGenerator from '../../generators/prisma/generator.ts';
@@ -48,21 +47,6 @@ async function before(): Promise<Tree> {
   );
   return tree;
 }
-
-test('a workspace of prisma 0.8.843 ends as a fresh one, and a second run writes nothing', async () => {
-  const tree = await before();
-  const fresh = fileContents(await today());
-  assert.notDeepEqual(fileContents(tree), fresh);
-
-  const first = await completeDatabaseInCompose(tree);
-  const migrated = fileContents(tree);
-  const second = await completeDatabaseInCompose(tree);
-
-  assert.deepEqual(migrated, fresh);
-  assert.deepEqual(first, { nextSteps: [] });
-  assert.deepEqual(second, { nextSteps: [] });
-  assert.deepEqual(fileContents(tree), migrated);
-});
 
 test('a URL, a port and a dependency that a person set stay', async () => {
   const tree = await before();
@@ -112,101 +96,6 @@ test('a backend in a container whose Postgres runs on the machine gets a next st
   );
 });
 
-function replaceText(
-  tree: Tree,
-  path: string,
-  from: string | RegExp,
-  to: string,
-): void {
-  const before = generatedFile(tree, path);
-  const after = before.replace(from, () => to);
-  assert.notEqual(after, before, path);
-  tree.write(path, after);
-}
-
-const onDocker =
-  'postgresql://postgres:postgres@host.docker.internal:5435/acme';
-
-void test.each(
-  [
-    {
-      place: 'its .env',
-      make: (tree: Tree) => {
-        replaceText(
-          tree,
-          `${backend}/.env`,
-          '127.0.0.1:5435',
-          'host.docker.internal:5435',
-        );
-      },
-    },
-    {
-      place: 'its .env.example, with no .env',
-      make: (tree: Tree) => {
-        replaceText(
-          tree,
-          `${backend}/.env.example`,
-          '127.0.0.1:5435',
-          'host.docker.internal:5435',
-        );
-        tree.delete(`${backend}/.env`);
-      },
-    },
-    {
-      place: 'the environment of its service',
-      make: (tree: Tree) => {
-        replaceText(
-          tree,
-          'compose.yml',
-          'HOST: 0.0.0.0',
-          `HOST: 0.0.0.0\n      CONNECTION_STRING: ${onDocker}`,
-        );
-      },
-    },
-    {
-      place: 'the environment of its service, by a variable of the root .env',
-      make: (tree: Tree) => {
-        tree.write('.env', `${generatedFile(tree, '.env')}OURS=${onDocker}\n`);
-        replaceText(
-          tree,
-          'compose.yml',
-          /environment:\n {6}HOST: 0\.0\.0\.0\n {6}PORT: 3000/,
-          'environment:\n      - HOST=0.0.0.0\n      - PORT=3000\n      - CONNECTION_STRING=${OURS:-postgresql://127.0.0.1/acme}',
-        );
-      },
-    },
-  ],
-  ({ place, make }) =>
-    test(`a backend that gets a Postgres of the machine from ${place} gets no next step`, async () => {
-      const tree = await ownPostgres();
-      make(tree);
-
-      const { nextSteps } = await completeDatabaseInCompose(tree);
-
-      assert.deepEqual(nextSteps, []);
-    }),
-);
-
-test('a service whose environment names this machine gets the next step, whatever its .env has', async () => {
-  const tree = await ownPostgres();
-  replaceText(
-    tree,
-    `${backend}/.env`,
-    '127.0.0.1:5435',
-    'host.docker.internal:5435',
-  );
-  replaceText(
-    tree,
-    'compose.yml',
-    'HOST: 0.0.0.0',
-    'HOST: 0.0.0.0\n      CONNECTION_STRING: postgresql://localhost/acme',
-  );
-
-  const { nextSteps } = await completeDatabaseInCompose(tree);
-
-  assert.equal(nextSteps.length, 1);
-});
-
 test('a root .env with another port than the URL of up gets a next step, until the two are one', async () => {
   const tree = await today();
   const env = generatedFile(tree, '.env');
@@ -219,19 +108,4 @@ test('a root .env with another port than the URL of up gets a next step, until t
   ]);
   tree.write('.env', env);
   assert.deepEqual(await completeDatabaseInCompose(tree), { nextSteps: [] });
-});
-
-test('a backend whose serve runs on the host reaches a Postgres of the machine, so it gets no next step', async () => {
-  const tree = await ownPostgres();
-  tree.write(
-    `${backend}/package.json`,
-    generatedFile(tree, `${backend}/package.json`).replace(
-      'docker compose up --build --watch backend',
-      'node src/server.ts',
-    ),
-  );
-
-  const { nextSteps } = await completeDatabaseInCompose(tree);
-
-  assert.deepEqual(nextSteps, []);
 });

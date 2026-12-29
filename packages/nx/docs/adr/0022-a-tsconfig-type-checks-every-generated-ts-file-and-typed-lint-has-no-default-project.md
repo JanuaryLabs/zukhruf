@@ -1,5 +1,7 @@
 # A tsconfig type-checks every generated .ts file, and typed lint has no default project
 
+Tests changed on 2026-12-30 (#11966): the tests of `init`, `node-app` and `prisma` that the Confirmation names, and the ESLint run on each config file, are deleted. Of `generated-sources.test.ts`, the type error in `sdk-it.config.ts` and in `.husky/pre-push.ts` stays, and the one in `prisma.config.ts` is deleted. Of `type-check-config-files.test.ts`, only "a tsconfig.scripts.json written by hand stays, and the block of its project goes because it covers the file" stays.
+
 Amended on 2026-12-29 (#5280, [ADR 0047](./0047-the-sdk-it-generator-writes-the-client-of-a-backend-and-node-app-writes-none.md)) for decision 2: the generator `sdk-it` writes the `tsconfig.scripts.json` of a backend, with its two config files. `node-app` writes none.
 
 Status: Accepted 2026-11-25 (backlog #5649).

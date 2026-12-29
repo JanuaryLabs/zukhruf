@@ -1,5 +1,7 @@
 # The sdk-it generator writes the client of a backend, and node-app writes none
 
+Tests changed on 2026-12-30 (#11966): the tests that a new backend has no `sdk-it`, and that `node-app` run again gives no client to a backend that has none, are deleted. In the test of `sdk-it`, the second run stays for `--bundler=none` only, and one pair of orders stays: `sdk-it` first, and `sdk-it` last. The others stay.
+
 Status: Accepted 2026-12-29 (backlog #5280).
 
 Decision-makers: Ezz, on 2026-12-29. He chose to take the client out of `node-app`, asked for a generator of its own in place of a part of `pair`, and gave it the name `sdk-it`.

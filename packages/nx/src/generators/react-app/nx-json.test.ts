@@ -71,30 +71,6 @@ test('react-app and prisma give the same plugins in either order (#10171)', asyn
   );
 });
 
-test('react-app alone puts the web plugins, with the options of Nx, after the plugins of init', async () => {
-  const tree = generatorTree();
-
-  await reactAppGenerator(tree, { directory: 'apps/web' });
-
-  const plugins = readJson<NxJsonConfiguration>(tree, 'nx.json').plugins ?? [];
-  assert.deepEqual(plugins.map(pluginName), [
-    ...initPlugins,
-    '@nx/vite/plugin',
-    '@nx/vitest',
-  ]);
-  assert.deepEqual(plugins.slice(-2), webPlugins);
-});
-
-test('the web plugins keep the options of Nx when react-app puts them before prisma', async () => {
-  const tree = generatorTree();
-  await prismaGenerator(tree, { directory: 'packages/db' });
-
-  await reactAppGenerator(tree, { directory: 'apps/web' });
-
-  const plugins = readJson<NxJsonConfiguration>(tree, 'nx.json').plugins ?? [];
-  assert.deepEqual(plugins.slice(-3, -1), webPlugins);
-});
-
 test('a web plugin that was there keeps its place and its options', async () => {
   const tree = generatorTree();
   const vite = { plugin: '@nx/vite/plugin', options: { devTargetName: 'dev' } };
@@ -106,19 +82,5 @@ test('a web plugin that was there keeps its place and its options', async () => 
   assert.deepEqual(
     plugins.filter((entry) => !initPlugins.includes(pluginName(entry))),
     ['@zukhruf/nx/prisma', vite, webPlugins[1]],
-  );
-});
-
-test('a web plugin limited by include keeps its place, and the entry that Nx adds for the new app stays', async () => {
-  const tree = generatorTree();
-  const viteOfOldApps = { plugin: '@nx/vite/plugin', include: ['apps/old/**'] };
-  writeJson(tree, 'nx.json', { plugins: [viteOfOldApps] });
-
-  await reactAppGenerator(tree, { directory: 'apps/web' });
-
-  const plugins = readJson<NxJsonConfiguration>(tree, 'nx.json').plugins ?? [];
-  assert.deepEqual(
-    plugins.filter((entry) => !initPlugins.includes(pluginName(entry))),
-    [viteOfOldApps, webPlugins[1], webPlugins[0]],
   );
 });

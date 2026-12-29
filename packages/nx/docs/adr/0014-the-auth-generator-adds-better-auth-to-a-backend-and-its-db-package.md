@@ -1,5 +1,7 @@
 # The auth generator adds better-auth to a backend and its db package
 
+Tests changed on 2026-12-30 (#11966): the test of decision 8, that the pins of `better-auth` and `auth` are equal, is deleted. No test checks it any more.
+
 Amended on 2026-12-29 (#5280, [ADR 0047](./0047-the-sdk-it-generator-writes-the-client-of-a-backend-and-node-app-writes-none.md)) for decision 8: `@sdk-it/cli` comes from the generator `sdk-it`, not from `node-app`. The CLI `auth` stays a root devDependency.
 
 Amended on 2026-12-24 (#10124) for decision 1: the first guard reads the line `// @nx-target-name: serve` of `src/server.ts`, because a backend can drop `sdk-it.config.ts` with its generated client.

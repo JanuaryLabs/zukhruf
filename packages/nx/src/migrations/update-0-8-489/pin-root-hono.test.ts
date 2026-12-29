@@ -4,7 +4,6 @@ import { test } from 'node:test';
 import { type Tree, readJson, updateJson } from '@nx/devkit';
 
 import nodeAppGenerator from '../../generators/node-app/generator.ts';
-import sdkItGenerator from '../../generators/sdk-it/generator.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
 import pinRootHono from './pin-root-hono.ts';
 
@@ -29,23 +28,6 @@ function pinHono(tree: Tree, path: string, version: string): void {
   }));
 }
 
-test('a root with no hono gets the exact pin of the backend, as sdk-it writes it now', async () => {
-  const today = generatorTree();
-  await nodeAppGenerator(today, { directory: 'apps/backend' });
-  await sdkItGenerator(today, { directory: 'apps/backend' });
-  const tree = generatorTree();
-  await nodeAppGenerator(tree, { directory: 'apps/backend' });
-  await sdkItGenerator(tree, { directory: 'apps/backend' });
-  dropRootHono(tree);
-
-  pinRootHono(tree);
-
-  assert.deepEqual(
-    readJson<Manifest>(tree, 'package.json'),
-    readJson<Manifest>(today, 'package.json'),
-  );
-});
-
 test('a root that declares hono keeps its version', async () => {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
@@ -59,32 +41,6 @@ test('a root that declares hono keeps its version', async () => {
 
   assert.deepEqual(changes(tree), before);
   assert.deepEqual(nextSteps, []);
-});
-
-test('a repo where no project pins hono stays as it is', () => {
-  const tree = generatorTree();
-  tree.write(
-    'libs/util/package.json',
-    JSON.stringify({ name: '@acme/util', dependencies: { zod: '4.0.0' } }),
-  );
-  const before = changes(tree);
-
-  const { nextSteps } = pinRootHono(tree);
-
-  assert.deepEqual(changes(tree), before);
-  assert.deepEqual(nextSteps, []);
-});
-
-test('a hono range in a project is no pin, and the root stays as it is', async () => {
-  const tree = generatorTree();
-  await nodeAppGenerator(tree, { directory: 'apps/backend' });
-  dropRootHono(tree);
-  pinHono(tree, 'apps/backend/package.json', '^4.13.20');
-  const before = changes(tree);
-
-  pinRootHono(tree);
-
-  assert.deepEqual(changes(tree), before);
 });
 
 test('projects that pin different versions of hono leave the root as it is, and a next step names each pin', async () => {

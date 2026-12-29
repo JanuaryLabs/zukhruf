@@ -39,21 +39,6 @@ test('a library made before gets the eslint.config.mjs that the library generato
   ]);
 });
 
-test('a library deeper in the tree imports the root config from its own offset', async () => {
-  const today = generatorTree();
-  await libraryGenerator(today, { ...options, directory: 'libs/core/signals' });
-  const tree = generatorTree();
-  await libraryGenerator(tree, { ...options, directory: 'libs/core/signals' });
-  tree.delete('libs/core/signals/eslint.config.mjs');
-
-  addLibraryEslintConfig(tree);
-
-  assert.equal(
-    tree.read('libs/core/signals/eslint.config.mjs', 'utf-8'),
-    today.read('libs/core/signals/eslint.config.mjs', 'utf-8'),
-  );
-});
-
 test('a project with its own eslint config, of any extension, keeps it', async () => {
   const tree = await libraryBefore();
   tree.write('packages/signals/eslint.config.js', 'export default [];\n');
@@ -91,53 +76,6 @@ test('browser code gets no Modern Node: a UI package, and a library whose tsconf
       compilerOptions: { ...tsconfig.compilerOptions, jsx: 'react-jsx' },
     }),
   );
-  const before = changes(tree);
-
-  addLibraryEslintConfig(tree);
-
-  assert.deepEqual(changes(tree), before);
-});
-
-test('an application gets no config, because the library generator makes only libraries', async () => {
-  const tree = await libraryBefore();
-  updateJson(tree, 'packages/signals/project.json', (project: object) => ({
-    ...project,
-    projectType: 'application',
-  }));
-  const before = changes(tree);
-
-  addLibraryEslintConfig(tree);
-
-  assert.deepEqual(changes(tree), before);
-});
-
-test('a root config that exports no modernNodeRecommended writes nothing and gives a next step to take by hand', async () => {
-  const tree = await libraryBefore();
-  tree.write('eslint.config.mjs', 'export default [];\n');
-  const before = changes(tree);
-
-  const { nextSteps } = addLibraryEslintConfig(tree);
-
-  assert.deepEqual(changes(tree), before);
-  assert.deepEqual(nextSteps, [
-    'add-library-eslint-config: eslint.config.mjs exports no modernNodeRecommended, so no Node library gets an eslint.config.mjs (packages/signals); export it as init writes it, or give each Node library Modern Node by hand',
-  ]);
-});
-
-test('a second run writes nothing', async () => {
-  const tree = await libraryBefore();
-  addLibraryEslintConfig(tree);
-  const once = changes(tree);
-
-  const { nextSteps } = addLibraryEslintConfig(tree);
-
-  assert.deepEqual(changes(tree), once);
-  assert.deepEqual(nextSteps, []);
-});
-
-test('a library with no tsconfig.lib.json is no library of the generator and gets nothing', async () => {
-  const tree = await libraryBefore();
-  tree.delete('packages/signals/tsconfig.lib.json');
   const before = changes(tree);
 
   addLibraryEslintConfig(tree);

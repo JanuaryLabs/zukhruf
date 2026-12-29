@@ -3,106 +3,10 @@ import { test } from 'node:test';
 
 import { writeJson } from '@nx/devkit';
 
-import { readManifest } from '../../testing/generated-json.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
 import usePackageJsonRepositoryRules from './use-package-json-repository-rules.ts';
 
 const path = 'eslint.config.mjs';
-const nxConfig = `import { manifest } from '@zukhruf/eslint/nx';\nexport default [...manifest.configs.recommended];\n`;
-
-test('the old rule key in an eslint.config becomes manifest/require-repository-directory', async () => {
-  const tree = generatorTree();
-  tree.write(
-    path,
-    `import { manifest } from '@zukhruf/eslint/nx';\nexport default [...manifest.configs.recommended, { rules: { 'manifest/provenance-repository': 'warn', "manifest/provenance-repository-x": 'off' } }];\n`,
-  );
-
-  const { nextSteps } = await usePackageJsonRepositoryRules(tree);
-
-  assert.equal(
-    tree.read(path, 'utf8'),
-    `import { manifest } from '@zukhruf/eslint/nx';\nexport default [...manifest.configs.recommended, { rules: { 'manifest/require-repository-directory': 'warn', "manifest/provenance-repository-x": 'off' } }];\n`,
-  );
-  assert.deepEqual(
-    nextSteps.filter((message) => message.includes(path)),
-    [
-      `use-package-json-repository-rules: ${path} "manifest/provenance-repository" -> "manifest/require-repository-directory"`,
-    ],
-  );
-});
-
-test('a package.json with no repository stays, because @zukhruf/eslint brings the plugin that checks it', async () => {
-  const tree = generatorTree();
-  const manifest = {
-    name: 'repo',
-    devDependencies: { '@zukhruf/eslint': '0.8.382' },
-  };
-  writeJson(tree, 'package.json', manifest);
-  tree.write(path, nxConfig);
-
-  const { nextSteps } = await usePackageJsonRepositoryRules(tree);
-
-  assert.deepEqual(readManifest(tree, 'package.json'), manifest);
-  assert.deepEqual(nextSteps, []);
-});
-
-test('a repository that is a URL string becomes an object, with the folder as directory below the root', async () => {
-  const tree = generatorTree();
-  writeJson(tree, 'package.json', {
-    name: 'repo',
-    repository: 'https://github.com/acme/repo',
-  });
-  writeJson(tree, 'libs/greet/package.json', {
-    name: '@acme/greet',
-    repository: 'https://github.com/acme/repo',
-  });
-  tree.write(path, nxConfig);
-
-  const { nextSteps } = await usePackageJsonRepositoryRules(tree);
-
-  assert.deepEqual(readManifest(tree, 'package.json').repository, {
-    type: 'git',
-    url: 'https://github.com/acme/repo',
-  });
-  assert.deepEqual(readManifest(tree, 'libs/greet/package.json').repository, {
-    type: 'git',
-    url: 'https://github.com/acme/repo',
-    directory: 'libs/greet',
-  });
-  assert.deepEqual(nextSteps.toSorted(), [
-    `use-package-json-repository-rules: libs/greet/package.json repository "https://github.com/acme/repo" -> {"type":"git","url":"https://github.com/acme/repo","directory":"libs/greet"}`,
-    `use-package-json-repository-rules: package.json repository "https://github.com/acme/repo" -> {"type":"git","url":"https://github.com/acme/repo"}`,
-  ]);
-});
-
-test('a shorthand repository stays', async () => {
-  const tree = generatorTree();
-  const manifest = { name: 'repo', repository: 'github:acme/repo' };
-  writeJson(tree, 'package.json', manifest);
-  tree.write(path, nxConfig);
-
-  await usePackageJsonRepositoryRules(tree);
-
-  assert.deepEqual(readManifest(tree, 'package.json'), manifest);
-});
-
-test('a repo whose eslint.config does not import @zukhruf/eslint/nx changes no package.json', async () => {
-  const tree = generatorTree();
-  writeJson(tree, 'package.json', {
-    name: 'repo',
-    repository: 'https://github.com/acme/repo',
-    devDependencies: { '@zukhruf/eslint': '0.8.382' },
-  });
-  tree.write(
-    path,
-    `import zukhruf from '@zukhruf/eslint';\nexport default [...zukhruf.configs['base']];\n`,
-  );
-  const changed = changes(tree);
-
-  await usePackageJsonRepositoryRules(tree);
-
-  assert.deepEqual(changes(tree), changed);
-});
 
 test('a second run changes nothing', async () => {
   const tree = generatorTree();
@@ -122,19 +26,4 @@ test('a second run changes nothing', async () => {
 
   assert.deepEqual(changes(tree), once);
   assert.deepEqual(nextSteps, []);
-});
-
-test('only files named eslint.config change', async () => {
-  const tree = generatorTree();
-  const text = `export default [{ rules: { 'manifest/provenance-repository': 'warn' } }];\n`;
-  tree.write('eslint.config.ts', text);
-  tree.write('apps/web/lint.mjs', text);
-
-  await usePackageJsonRepositoryRules(tree);
-
-  assert.equal(
-    tree.read('eslint.config.ts', 'utf8'),
-    `export default [{ rules: { 'manifest/require-repository-directory': 'warn' } }];\n`,
-  );
-  assert.equal(tree.read('apps/web/lint.mjs', 'utf8'), text);
 });

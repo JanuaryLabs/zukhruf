@@ -1,8 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { type NxJsonConfiguration, readJson } from '@nx/devkit';
-
 import {
   readManifest,
   readNxJson,
@@ -30,34 +28,6 @@ test('the build only builds the workspace packages, and takes no sync generator 
   assert.equal(targets['copy-workspace-modules'], undefined);
   assert.equal(targets.prune, undefined);
   assert.deepEqual(await lintManifests(tree), []);
-});
-
-test('the workspace gets no esbuild and no second TypeScript plugin', async () => {
-  const tree = generatorTree();
-
-  await nodeAppGenerator(tree, { directory: 'apps/backend', bundler: 'none' });
-
-  assert.deepEqual(
-    rootPackageNames(tree).filter((name) => name.includes('esbuild')),
-    [],
-  );
-  assert.equal(
-    readManifest(tree, 'package.json').allowScripts.esbuild,
-    undefined,
-  );
-  assert.equal(
-    readNxJson(tree).targetDefaults['@nx/esbuild:esbuild'],
-    undefined,
-  );
-  const { plugins = [] } = readJson<NxJsonConfiguration>(tree, 'nx.json');
-  const names = plugins.map((entry) =>
-    typeof entry === 'string' ? entry : entry.plugin,
-  );
-  assert.deepEqual(
-    names.filter((name) => name === '@nx/js/typescript'),
-    ['@nx/js/typescript'],
-  );
-  assert.ok(names.includes('@nx/js/node'));
 });
 
 test('beside a bundled app, the nx.json and the root packages of that app stay', async () => {

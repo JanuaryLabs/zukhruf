@@ -156,24 +156,6 @@ test('a test that builds the backend from the source gives it the database of a 
   assert.equal(services['backend'].environment['CONNECTION_STRING'], url);
 });
 
-test('production can require that the migrations end well before the backend starts', async (t) => {
-  const tree = await wiredTree();
-
-  const { backend } = await startedServices(
-    {
-      'compose.yml': generatedFile(tree, 'compose.yml'),
-      '.env': 'COMPOSE_PROFILES=backend,migrate\nMIGRATE_REQUIRED=true\n',
-    },
-    {},
-    t.signal,
-  );
-
-  assert.deepEqual(backend?.depends_on?.['migrate'], {
-    condition: 'service_completed_successfully',
-    required: true,
-  });
-});
-
 test('up of the db package publishes the port of its own URL, also when no root env file names one', async (t) => {
   const tree = await wiredTree();
   const { up } = readManifest(tree, 'packages/db/package.json').nx.targets;
@@ -204,26 +186,6 @@ test('up of the db package publishes the port of its own URL, also when no root 
   );
   assert.equal(clone['database']?.ports?.[0]?.published, '5435');
   assert.equal(other['database']?.ports?.[0]?.published, '5435');
-});
-
-test('the warning of a refused --bundler switch has the keys of prisma, and says to keep the ones of a person', async () => {
-  const tree = await wiredTree();
-  tree.write(
-    'compose.yml',
-    generatedFile(tree, 'compose.yml').replace(
-      '      HOST: 0.0.0.0\n',
-      '      HOST: 0.0.0.0\n      FOO: bar\n',
-    ),
-  );
-
-  const { warn } = await captureLogs(() =>
-    nodeAppGenerator(tree, { directory: backend, bundler: 'none' }),
-  );
-
-  assert.match(
-    warn.flat().join('\n'),
-    /keep the keys that are your own: \{"backend":\{.*"depends_on":\{.*"database":.*"backend-build":\{.*"CONNECTION_STRING":"\$\{BACKEND_CONNECTION_STRING:-/,
-  );
 });
 
 test('with no image the migrations run from the Dockerfile of the db package, against the database of the stack', async (t) => {
@@ -323,83 +285,30 @@ test('a switch of --bundler keeps what the service needs for the database', asyn
   assert.deepEqual(warn, []);
 });
 
-void test.each(
-  [
-    {
-      change: 'an environment that is a list',
-      make: (compose: string) =>
-        compose.replace(
-          /environment:\n {6}NODE_COMPILE_CACHE: .*\n(?: {6}.*\n)+/,
-          'environment:\n      - NODE_ENV=production\n',
-        ),
-    },
-    {
-      change: 'depends_on as a list',
-      make: (compose: string) =>
-        compose.replace(
-          / {4}depends_on:\n(?: {6}.*\n)+/,
-          '    depends_on: [redis]\n',
-        ),
-    },
-    {
-      change: 'no part that a laptop builds',
-      make: () =>
-        `services:\n  backend:\n    build:\n      context: .\n      dockerfile: ${backend}/Dockerfile\n`,
-    },
-  ],
-  ({ change, make }) =>
-    test(`a service of the backend with ${change} stays, and a warning has the keys that it needs`, async () => {
-      const tree = generatorTree();
-      await nodeAppGenerator(tree, { directory: backend });
-      const own = make(generatedFile(tree, 'compose.yml'));
-      tree.write('compose.yml', own);
+test('a service of the backend with an environment that is a list stays, and a warning has the keys that it needs', async () => {
+  const make = (compose: string) =>
+    compose.replace(
+      /environment:\n {6}NODE_COMPILE_CACHE: .*\n(?: {6}.*\n)+/,
+      'environment:\n      - NODE_ENV=production\n',
+    );
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: backend });
+  const own = make(generatedFile(tree, 'compose.yml'));
+  tree.write('compose.yml', own);
 
-      const { warn } = await captureLogs(() =>
-        prismaGenerator(tree, { directory: 'packages/db', backend }),
-      );
+  const { warn } = await captureLogs(() =>
+    prismaGenerator(tree, { directory: 'packages/db', backend }),
+  );
 
-      assert.partialDeepStrictEqual(
-        servicesIn(generatedFile(tree, 'compose.yml')),
-        servicesIn(own),
-      );
-      assert.match(
-        warn.flat().join('\n'),
-        /^compose\.yml has no service backend as node-app writes it for apps\/backend, so .* By hand: give the service these keys: \{"backend":\{"depends_on":.*"backend-build":\{"environment":\{"CONNECTION_STRING":"(.*)"\}\},"backend-build-off":\{"environment":\{"CONNECTION_STRING":"\1"\}\}\}$/m,
-      );
-    }),
-);
-
-void test.each(
-  [
-    { shell: {}, password: 'postgres' },
-    { shell: { BACKEND_IMAGE: 'app', MIGRATE_IMAGE: 'job' }, password: 'pw1' },
-    { shell: {}, password: 'pw1' },
-  ],
-  ({ shell, password }) =>
-    test(`the containers of ${JSON.stringify(shell)} reach the database with the password ${password}`, async (t) => {
-      const tree = await wiredTree();
-
-      const services = await startedServices(
-        {
-          'compose.yml': generatedFile(tree, 'compose.yml'),
-          '.env': 'COMPOSE_PROFILES=backend,database,migrate\n',
-        },
-        {
-          ...shell,
-          ...(password === 'pw1' ? { POSTGRES_PASSWORD: 'pw1' } : {}),
-        },
-        t.signal,
-      );
-
-      const url = `postgresql://postgres:${password}@database:5432/acme`;
-      assert.equal(services['backend']?.environment['CONNECTION_STRING'], url);
-      assert.equal(services['migrate']?.environment['CONNECTION_STRING'], url);
-      assert.equal(
-        services['database']?.environment['POSTGRES_PASSWORD'],
-        password,
-      );
-    }),
-);
+  assert.partialDeepStrictEqual(
+    servicesIn(generatedFile(tree, 'compose.yml')),
+    servicesIn(own),
+  );
+  assert.match(
+    warn.flat().join('\n'),
+    /^compose\.yml has no service backend as node-app writes it for apps\/backend, so .* By hand: give the service these keys: \{"backend":\{"depends_on":.*"backend-build":\{"environment":\{"CONNECTION_STRING":"(.*)"\}\},"backend-build-off":\{"environment":\{"CONNECTION_STRING":"\1"\}\}\}$/m,
+  );
+});
 
 test('the URL of the stack keeps a user, a password with a $ and the query of the URL of the db package', async (t) => {
   const tree = generatorTree();

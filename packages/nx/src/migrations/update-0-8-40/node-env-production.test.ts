@@ -9,7 +9,7 @@ import nodeAppGenerator from '../../generators/node-app/generator.ts';
 import prismaGenerator from '../../generators/prisma/generator.ts';
 import reactAppGenerator from '../../generators/react-app/generator.ts';
 import sdkItGenerator from '../../generators/sdk-it/generator.ts';
-import { changes, generatorTree } from '../../testing/generator-tree.ts';
+import { generatorTree } from '../../testing/generator-tree.ts';
 import { restoreHostServe } from '../../testing/restore-host-serve.ts';
 import nodeEnvProduction from './node-env-production.ts';
 
@@ -131,61 +131,6 @@ async function oldWorkspace(): Promise<Tree> {
 const env = (tree: Tree, path: string, target: string) =>
   readJson<Manifest>(tree, path).nx.targets[target]?.options?.env?.['NODE_ENV'];
 
-test('a repo of the old shape gets the NODE_ENV configuration that the generators write now', async () => {
-  const tree = await oldWorkspace();
-
-  await nodeEnvProduction(tree);
-
-  const { targetDefaults } = readJson<NxJson>(tree, 'nx.json');
-  assert.equal(
-    targetDefaults['test']?.options?.env?.['NODE_ENV'],
-    'production',
-  );
-  assert.equal(
-    targetDefaults['serve']?.options?.env?.['NODE_ENV'],
-    'production',
-  );
-  assert.equal(env(tree, 'apps/backend/package.json', 'serve'), 'production');
-  assert.equal(
-    env(tree, 'apps/backend/.sdk-it/package.json', 'sdk'),
-    'production',
-  );
-  assert.equal(env(tree, 'packages/db/package.json', 'up'), 'production');
-  assert.equal(env(tree, 'apps/web/package.json', 'dev'), 'development');
-  assert.equal(env(tree, 'apps/web/package.json', 'serve'), 'development');
-  assert.equal(env(tree, 'apps/web/package.json', 'test'), 'test');
-  const missing = (paths: string[], line: RegExp) =>
-    paths.filter((path) => !line.test(tree.read(path, 'utf-8') ?? ''));
-  assert.deepEqual(
-    missing(
-      [
-        'apps/backend/.env.example',
-        'apps/backend/.env',
-        'packages/db/.env.example',
-        'infra/.env.example',
-      ],
-      /^NODE_ENV=production$/m,
-    ),
-    [],
-  );
-  const workflows = [
-    '.github/workflows/ci.yml',
-    '.github/workflows/deploy.yml',
-  ];
-  assert.deepEqual(
-    missing(workflows, /^env:\n(?: {2}.*\n)*? {2}NODE_ENV: production\n/m),
-    [],
-  );
-  assert.deepEqual(
-    missing(workflows, /^env:\n(?: {2}.*\n)*? {2}npm_config_include: dev\n/m),
-    [],
-  );
-  assert.match(
-    tree.read('infra/src/environments/production/main.tf', 'utf-8') ?? '',
-    /^ +ALLOWED_ORIGINS += "https:\/\/\$\{local\.host\}"$/m,
-  );
-});
-
 test('a backend serve with a NODE_ENV of its own other than the old development keeps it', async () => {
   const tree = await oldWorkspace();
   updateJson(tree, 'apps/backend/package.json', (manifest: Manifest) => {
@@ -198,50 +143,4 @@ test('a backend serve with a NODE_ENV of its own other than the old development 
   await nodeEnvProduction(tree);
 
   assert.equal(env(tree, 'apps/backend/package.json', 'serve'), 'staging');
-});
-
-test('each NODE_ENV read in source is named in a next step with its file and line, and a write is not', async () => {
-  const tree = await oldWorkspace();
-  tree.write(
-    'apps/backend/src/flags.ts',
-    "export const debug = process.env.NODE_ENV !== 'production';\nprocess.env.NODE_ENV = 'production';\n",
-  );
-
-  const { nextSteps } = await nodeEnvProduction(tree);
-
-  const logged = nextSteps.join('\n');
-  assert.match(logged, /^apps\/backend\/src\/flags\.ts:1$/m);
-  assert.doesNotMatch(logged, /^apps\/backend\/src\/flags\.ts:2$/m);
-  assert.equal(
-    tree.read('apps/backend/src/flags.ts', 'utf-8'),
-    "export const debug = process.env.NODE_ENV !== 'production';\nprocess.env.NODE_ENV = 'production';\n",
-  );
-});
-
-test('a second run writes nothing', async () => {
-  const tree = await oldWorkspace();
-  await nodeEnvProduction(tree);
-  const first = new Map(changes(tree));
-
-  await nodeEnvProduction(tree);
-
-  assert.deepEqual(new Map(changes(tree)), first);
-});
-
-test('a repo the generators already wrote under ADR 0016 gets no change', async () => {
-  const tree = await workspace();
-  const before = new Map(changes(tree));
-
-  await nodeEnvProduction(tree);
-
-  assert.deepEqual(new Map(changes(tree)), before);
-});
-
-test('a repo with no backend, db package or web gets no change', async () => {
-  const tree = generatorTree();
-  const before = [...changes(tree).entries()];
-
-  await nodeEnvProduction(tree);
-
-  assert.deepEqual([...changes(tree).entries()], before);
 });

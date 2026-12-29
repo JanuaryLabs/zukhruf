@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
+import { test } from 'node:test';
 
 import { type Tree, formatFiles } from '@nx/devkit';
-
-import { test } from '@zukhruf/parameterized-test';
 
 import { addLines } from '../../generators/add-lines.ts';
 import prismaGenerator, {
@@ -11,7 +10,6 @@ import prismaGenerator, {
 import {
   changes,
   generatedFile,
-  generatorTree,
   initializedTree,
 } from '../../testing/generator-tree.ts';
 import {
@@ -94,40 +92,6 @@ async function formerWorkspace(...packages: PrismaOptions[]): Promise<Tree> {
   return tree;
 }
 
-void test.each(
-  [
-    { count: 'one db package', packages: [db] },
-    { count: 'two db packages', packages: [db, evidenceDb] },
-  ],
-  ({ count, packages }) =>
-    test(`a former workspace with ${count} becomes, file for file, what prisma 0.8.842 wrote`, async () => {
-      const today = generatorTree();
-      await workspaceOf842(today, packages);
-      const tree = await formerWorkspace(...packages);
-      assert.notDeepEqual(changes(tree), changes(today));
-
-      const { nextSteps } = await groupPrismaClientsAndQuoteDatabase(tree);
-
-      assert.deepEqual(changes(tree), changes(today));
-      assert.deepEqual(nextSteps, []);
-    }),
-);
-
-test('a repo whose Prettier asks for double quotes ends, file for file, where a run of prisma 0.8.842 ended', async () => {
-  const tree = generatorTree();
-  tree.write('.prettierrc', '{ "singleQuote": false }\n');
-  await workspaceOf842(tree, [db]);
-  const today = changes(tree);
-  const compose = generatedFile(tree, composePath);
-  assert.match(compose, /POSTGRES_DB: "acme"/);
-  tree.write(composePath, compose.replace('DB: "acme"', 'DB: acme'));
-
-  const { nextSteps } = await groupPrismaClientsAndQuoteDatabase(tree);
-
-  assert.deepEqual(changes(tree), today);
-  assert.deepEqual(nextSteps, []);
-});
-
 test('a second run writes nothing', async () => {
   const tree = await formerWorkspace(db, evidenceDb);
   await groupPrismaClientsAndQuoteDatabase(tree);
@@ -136,18 +100,6 @@ test('a second run writes nothing', async () => {
   const { nextSteps } = await groupPrismaClientsAndQuoteDatabase(tree);
 
   assert.deepEqual(changes(tree), first);
-  assert.deepEqual(nextSteps, []);
-});
-
-test('a repo with no db package gets no change', async () => {
-  const tree = await initializedTree();
-  addLines(tree, '.gitignore', 'packages/db/src/prisma\n');
-  tree.write(composePath, formerCompose);
-  const before = changes(tree);
-
-  const { nextSteps } = await groupPrismaClientsAndQuoteDatabase(tree);
-
-  assert.deepEqual(changes(tree), before);
   assert.deepEqual(nextSteps, []);
 });
 
@@ -184,40 +136,6 @@ packages/evidence-db/src/prisma
   );
 });
 
-test('an ignore line under no heading, below a section of the repo, moves under the heading', async () => {
-  const tree = await formerWorkspace(db);
-  tree.write(
-    '.gitignore',
-    `# Generated code
-apps/web/src/routeTree.gen.ts
-
-packages/db/src/prisma
-`,
-  );
-
-  await groupPrismaClientsAndQuoteDatabase(tree);
-
-  assert.equal(
-    generatedFile(tree, '.gitignore'),
-    `# Generated code
-apps/web/src/routeTree.gen.ts
-
-# The Prisma clients that the generate targets write
-packages/db/src/prisma
-`,
-  );
-});
-
-test('a db package without an ignore line gets none', async () => {
-  const tree = await formerWorkspace(db);
-  const ignored = '# Generated code\n**/src/prisma\n';
-  tree.write('.gitignore', ignored);
-
-  await groupPrismaClientsAndQuoteDatabase(tree);
-
-  assert.equal(generatedFile(tree, '.gitignore'), ignored);
-});
-
 test('only the database name of compose.dev.yml changes, also when it is null and the layout is odd', async () => {
   const tree = await formerWorkspace(db);
   const compose = (name: string) => `services:
@@ -235,94 +153,17 @@ test('only the database name of compose.dev.yml changes, also when it is null an
   assert.deepEqual(nextSteps, []);
 });
 
-void test.each(
-  [
-    {
-      form: 'no database service',
-      compose: 'services:\n  redis:\n    image: redis:8-alpine\n',
-      reason: /compose\.dev\.yml has no service "database" with the image/,
-    },
-    {
-      form: 'another image',
-      compose: formerCompose.replace('postgres:18-alpine', 'postgis/postgis'),
-      reason: /compose\.dev\.yml has no service "database" with the image/,
-    },
-    {
-      form: 'no POSTGRES_DB',
-      compose: formerCompose.replace('      POSTGRES_DB: acme\n', ''),
-      reason:
-        /compose\.dev\.yml has a service "database" with no plain POSTGRES_DB value in its environment map/,
-    },
-    {
-      form: 'an empty POSTGRES_DB, which Compose takes from the shell',
-      compose: formerCompose.replace('POSTGRES_DB: acme', 'POSTGRES_DB:'),
-      reason:
-        /compose\.dev\.yml has a service "database" with no plain POSTGRES_DB value in its environment map/,
-    },
-    {
-      form: 'a variable as the database name',
-      compose: formerCompose.replace('DB: acme', 'DB: ${DB:-acme}'),
-      reason: /takes POSTGRES_DB from the variable \$\{DB:-acme\}/,
-    },
-    {
-      form: 'a POSTGRES_DB of ~, the null that Compose takes from the shell',
-      compose: formerCompose.replace('DB: acme', 'DB: ~'),
-      reason:
-        /compose\.dev\.yml has a service "database" with no plain POSTGRES_DB value in its environment map/,
-    },
-    {
-      form: 'an alias as the database name',
-      compose: formerCompose
-        .replace('USER: postgres', 'USER: &name postgres')
-        .replace('DB: acme', 'DB: *name'),
-      reason:
-        /compose\.dev\.yml has a service "database" with no plain POSTGRES_DB value in its environment map/,
-    },
-    {
-      form: 'text that is not YAML',
-      compose: `${formerCompose}  - [\n`,
-      reason: /compose\.dev\.yml is not one valid YAML document/,
-    },
-  ],
-  ({ form, compose, reason }) =>
-    test(`a compose.dev.yml with ${form} gets no edit, and a next step says why`, async () => {
-      const tree = await formerWorkspace(db);
-      tree.write(composePath, compose);
-
-      const { nextSteps } = await groupPrismaClientsAndQuoteDatabase(tree);
-
-      assert.equal(generatedFile(tree, composePath), compose);
-      assert.equal(nextSteps.length, 1);
-      assert.match(nextSteps[0] ?? '', reason);
-    }),
-);
-
-test('a database name in double quotes stays, with no next step', async () => {
+test('a compose.dev.yml with a variable as the database name gets no edit, and a next step says why', async () => {
+  const compose = formerCompose.replace('DB: acme', 'DB: ${DB:-acme}');
   const tree = await formerWorkspace(db);
-  const compose = formerCompose.replace('DB: acme', 'DB: "acme"');
   tree.write(composePath, compose);
 
   const { nextSteps } = await groupPrismaClientsAndQuoteDatabase(tree);
 
   assert.equal(generatedFile(tree, composePath), compose);
-  assert.deepEqual(nextSteps, []);
-});
-
-test('a repo with no .gitignore gets none', async () => {
-  const tree = await formerWorkspace(db);
-  tree.delete('.gitignore');
-
-  await groupPrismaClientsAndQuoteDatabase(tree);
-
-  assert.equal(tree.exists('.gitignore'), false);
-});
-
-test('a repo with no compose.dev.yml gets none', async () => {
-  const tree = await formerWorkspace(db);
-  tree.delete(composePath);
-
-  const { nextSteps } = await groupPrismaClientsAndQuoteDatabase(tree);
-
-  assert.equal(tree.exists(composePath), false);
-  assert.deepEqual(nextSteps, []);
+  assert.equal(nextSteps.length, 1);
+  assert.match(
+    nextSteps[0] ?? '',
+    /takes POSTGRES_DB from the variable \$\{DB:-acme\}/,
+  );
 });

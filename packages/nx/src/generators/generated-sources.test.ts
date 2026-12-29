@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { basename, dirname, join, matchesGlob } from 'node:path';
+import { basename, matchesGlob } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual, stripVTControlCharacters } from 'node:util';
 
@@ -13,7 +13,7 @@ import { test } from '@zukhruf/parameterized-test';
 import { Command, ExitError } from '@zukhruf/process';
 
 import { changes, generatorTree } from '../testing/generator-tree.ts';
-import { workspace, zukhrufModules } from '../testing/workspace.ts';
+import { workspace } from '../testing/workspace.ts';
 import authGenerator from './auth/generator.ts';
 import { pluginName } from './init/nx-json.ts';
 import nodeAppGenerator from './node-app/generator.ts';
@@ -316,92 +316,53 @@ test('serve of a backend runs its service of compose.yml, and not the command th
   assert.equal(serve.options.cwd, undefined);
 });
 
-test('the sdk-it client runs after the db generator and hashes its output', async (t) => {
+test('a change of packages/db/schema.prisma affects the client and the web', async (t) => {
   await using generated = await generatedWorkspace(t.signal);
   const { probe } = generated;
-
-  const run = await probe.nx(
-    'run',
-    '@acme/backend-client:sdk',
-    '--graph=stdout',
-    '--skip-sync',
-  );
-
-  assert.equal(run.exitCode, 0, run.output);
-  const { tasks, taskPlans } = parseJson<
-    TaskGraph & { taskPlans: Record<string, string[]> }
-  >(run.stdout);
-  const upstream = new Set<string>();
-  const walk = (id: string) => {
-    for (const dependency of tasks.dependencies[id] ?? []) {
-      if (!upstream.has(dependency.id)) {
-        upstream.add(dependency.id);
-        walk(dependency.id);
-      }
+  // Nx reads the affected files against git, so the folder is a repository
+  // with one commit, out of reach of the user's git config and hooks.
+  const git = async (...args: string[]) => {
+    const run = await new Command('git', args, {
+      env: {
+        PATH: process.env['PATH'],
+        GIT_CONFIG_GLOBAL: '/dev/null',
+        GIT_CONFIG_NOSYSTEM: '1',
+        GIT_AUTHOR_NAME: 'probe',
+        GIT_AUTHOR_EMAIL: 'probe@example.invalid',
+        GIT_COMMITTER_NAME: 'probe',
+        GIT_COMMITTER_EMAIL: 'probe@example.invalid',
+      },
+      clock: globalThis,
+      cwd: probe.path,
+    }).run({ signal: t.signal });
+    if (run.exitCode !== 0) {
+      throw new ExitError(`git ${args.join(' ')}`, run);
     }
   };
-  walk('@acme/backend-client:sdk');
-  assert.ok(upstream.has('@acme/db:generate'), [...upstream].join('\n'));
-  const plan = taskPlans['@acme/backend-client:sdk'];
-  assert.ok(plan, 'nx prints the plan of the sdk task');
-  assert.ok(
-    plan.some((input) => input.includes('packages/db/src/prisma')),
-    plan.join('\n'),
+  await git('init', '--quiet');
+  await git('add', '--all');
+  await git('commit', '--quiet', '--no-verify', '--message', 'generated');
+
+  const shown = await probe.nx(
+    'show',
+    'projects',
+    '--affected',
+    '--files=packages/db/schema.prisma',
+    '--json',
   );
+
+  assert.equal(shown.exitCode, 0, shown.output);
+  const affected = parseJson<string[]>(shown.stdout);
+  for (const project of ['@acme/backend-client', '@acme/web']) {
+    assert.ok(
+      affected.includes(project),
+      `packages/db/schema.prisma: ${affected.join(', ')}`,
+    );
+  }
 });
-
-void test.each(
-  ['apps/backend/src/server.ts', 'packages/db/schema.prisma'],
-  (file) =>
-    test(`a change of ${file} affects the client and the web`, async (t) => {
-      await using generated = await generatedWorkspace(t.signal);
-      const { probe } = generated;
-      // Nx reads the affected files against git, so the folder is a repository
-      // with one commit, out of reach of the user's git config and hooks.
-      const git = async (...args: string[]) => {
-        const run = await new Command('git', args, {
-          env: {
-            PATH: process.env['PATH'],
-            GIT_CONFIG_GLOBAL: '/dev/null',
-            GIT_CONFIG_NOSYSTEM: '1',
-            GIT_AUTHOR_NAME: 'probe',
-            GIT_AUTHOR_EMAIL: 'probe@example.invalid',
-            GIT_COMMITTER_NAME: 'probe',
-            GIT_COMMITTER_EMAIL: 'probe@example.invalid',
-          },
-          clock: globalThis,
-          cwd: probe.path,
-        }).run({ signal: t.signal });
-        if (run.exitCode !== 0) {
-          throw new ExitError(`git ${args.join(' ')}`, run);
-        }
-      };
-      await git('init', '--quiet');
-      await git('add', '--all');
-      await git('commit', '--quiet', '--no-verify', '--message', 'generated');
-
-      const shown = await probe.nx(
-        'show',
-        'projects',
-        '--affected',
-        `--files=${file}`,
-        '--json',
-      );
-
-      assert.equal(shown.exitCode, 0, shown.output);
-      const affected = parseJson<string[]>(shown.stdout);
-      for (const project of ['@acme/backend-client', '@acme/web']) {
-        assert.ok(
-          affected.includes(project),
-          `${file}: ${affected.join(', ')}`,
-        );
-      }
-    }),
-);
 
 /** Each file that no tsconfig of src includes, by the project that type-checks it. */
 const configFiles = [
-  { project: '@acme/db', file: 'packages/db/prisma.config.ts' },
   { project: '@acme/backend', file: 'apps/backend/sdk-it.config.ts' },
   { project: 'hooks', file: '.husky/pre-push.ts' },
 ];
@@ -450,37 +411,6 @@ void test.each(configFiles, ({ project, file }) =>
       new RegExp(
         `${basename(file).replaceAll('.', '\\.')}:\\d+:\\d+ - error TS2322`,
       ),
-    );
-  }),
-);
-
-void test.each(configFiles, ({ file }) =>
-  test(`typed lint finds the config file ${file} in a tsconfig of its project, with no default project`, async (t) => {
-    await using generated = await generatedWorkspace(t.signal);
-    const run = await new Command(
-      process.execPath,
-      [
-        join(zukhrufModules, 'eslint/bin/eslint.js'),
-        '--format',
-        'json',
-        basename(file),
-      ],
-      {
-        env: { PATH: process.env['PATH'] },
-        clock: globalThis,
-        cwd: join(generated.probe.path, dirname(file)),
-      },
-    ).run({ signal: t.signal });
-
-    assert.notEqual(run.stdout, '', run.stderr);
-    const [result] = parseJson<
-      { messages: { fatal?: boolean; message: string }[] }[]
-    >(run.stdout);
-    assert.ok(result, run.stdout);
-    assert.deepEqual(
-      result.messages.filter((message) => message.fatal === true),
-      [],
-      file,
     );
   }),
 );

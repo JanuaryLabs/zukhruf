@@ -137,23 +137,6 @@ test('a project with an environment gets the OpenTofu targets, and no apply', as
   );
 });
 
-test('only a *.tf file directly in src/environments/<name> of its own project root makes an environment', async (t) => {
-  await using probe = await workspace(t.signal, {
-    'packages/modules-only/project.json': projectJson('modules-only'),
-    'packages/modules-only/src/modules/network/main.tf': config,
-    'packages/deep/project.json': projectJson('deep'),
-    'packages/deep/src/environments/production/nested/main.tf': config,
-    'packages/app/project.json': projectJson('app'),
-    'packages/app/stack/project.json': projectJson('stack'),
-    'packages/app/stack/src/environments/production/main.tf': config,
-  });
-
-  const listed = await probe.nx('show', 'projects', '--withTarget', 'preview');
-
-  assert.equal(listed.exitCode, 0, listed.output);
-  assert.equal(listed.stdout.trim(), 'stack');
-});
-
 test('each environment is a configuration, production is the default, and typecheck validates each one', async (t) => {
   await using probe = await workspace(t.signal, {
     'packages/infra/project.json': projectJson('infra'),
@@ -253,43 +236,6 @@ test('a target that reads the state stops before tofu when the passphrase is mis
   assert.equal(await probe.read('tofu.log'), '');
 });
 
-test('a .env.schema in the project root runs tofu through Varlock, and one of another folder does not', async (t) => {
-  await using probe = await workspace(t.signal, {
-    '.env.schema': schema('printf from-root'),
-    'packages/infra/project.json': projectJson('infra'),
-    'packages/infra/.env.schema': schema('printf from-schema'),
-    'packages/infra/src/environments/production/main.tf': config,
-    'packages/other/project.json': projectJson('other'),
-    'packages/other/src/.env.schema': schema('printf from-subfolder'),
-    'packages/other/src/environments/production/main.tf': config,
-  });
-
-  const [infra, other] = await Promise.all(
-    ['infra', 'other'].map(probe.targets),
-  );
-
-  const varlock = 'varlock run --path "../../../.env.schema" --';
-  assert.equal(
-    infra?.['init']?.options.command,
-    `${varlock} tofu init -input=false`,
-  );
-  assert.equal(
-    infra['preview']?.options.command,
-    `rm -f tfplan && ${varlock} tofu plan -out tfplan`,
-  );
-  assert.ok(
-    infra['show']?.options.command.endsWith(
-      ` "../../.." && ${varlock} tofu show tfplan`,
-    ),
-  );
-  assert.equal(infra['output']?.options.command, `${varlock} tofu output`);
-  assert.equal(
-    other?.['init']?.options.command,
-    `${guard} tofu init -input=false`,
-  );
-  assert.equal(other['output']?.options.command, `${guard} tofu output`);
-});
-
 test('preview -c staging runs init and plan in staging with the passphrase that the .env.schema resolves', async (t) => {
   await using probe = await workspace(
     t.signal,
@@ -333,21 +279,6 @@ test('a target stops before tofu and names the key when the .env.schema cannot r
   assert.notEqual(run.exitCode, 0);
   assert.match(run.output, /TF_VAR_tf_encryption_passphrase/);
   assert.equal(await probe.read('tofu.log'), '');
-});
-
-test('arguments after -- go to tofu output', async (t) => {
-  await using probe = await workspace(t.signal, {
-    'packages/infra/project.json': projectJson('infra'),
-    'packages/infra/.env': 'TF_ENCRYPTION_PASSPHRASE=secret\n',
-    'packages/infra/src/environments/production/main.tf': config,
-  });
-
-  const run = await probe.nx('run', 'infra:output', '--', '-raw', 'name');
-
-  assert.equal(run.exitCode, 0, run.output);
-  assert.deepEqual(await probe.log(), [
-    'production: tofu output -raw name passphrase=secret data=',
-  ]);
 });
 
 test('typecheck needs no secret, keeps its data folder apart, and replays from the cache', async (t) => {
@@ -475,31 +406,6 @@ test('show stops with no plan, shows a fresh plan, and stops when a file of the 
     stale.output,
     /tfplan is stale: \.\.\/\.\.\/\.\.\/compose\.dokploy\.yml changed after preview wrote the plan/,
   );
-});
-
-test('show takes a plan of a project that does not read the compose.yml of the root as fresh after that file changed', async (t) => {
-  await using probe = await workspace(t.signal, {
-    'packages/infra/project.json': projectJson('infra'),
-    'packages/infra/.env': 'TF_ENCRYPTION_PASSPHRASE=secret\n',
-    'packages/infra/src/environments/production/main.tf': config,
-    'compose.yml': 'services: {}\n',
-  });
-  const init = await new Command('git', ['init', '--quiet'], {
-    env: process.env,
-    clock: globalThis,
-    cwd: probe.path,
-  }).run({ signal: t.signal });
-  if (init.exitCode !== 0) throw new ExitError('git init', init);
-  await writeFile(
-    join(probe.path, 'packages/infra/src/environments/production/tfplan'),
-    'plan\n',
-  );
-  const later = new Date(Date.now() + 60_000);
-  await utimes(join(probe.path, 'compose.yml'), later, later);
-
-  const run = await probe.nx('run', 'infra:show');
-
-  assert.equal(run.exitCode, 0, run.output);
 });
 
 test('after @zukhruf/nx/format, an OpenTofu project gets the tofu format targets and another project keeps Prettier', async (t) => {

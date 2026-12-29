@@ -1,5 +1,7 @@
 # A test compares the migrated workspace of an old release with a fresh one, and the generators keep one order of plugins
 
+Tests changed on 2026-12-30 (#11966): `src/testing/baseline.test.ts` and the `nx-json.test.ts` of `dokploy` are deleted, so no test holds the rules of the comparison or refuses a baseline newer than 0.8.854. Many tests of single migrations that compared the whole text with a fresh workspace are deleted too, because `baselines.test.ts` makes that comparison.
+
 Amended on 2026-12-29 (#5280, [ADR 0047](./0047-the-sdk-it-generator-writes-the-client-of-a-backend-and-node-app-writes-none.md)): the comments of `app.ts` and the ignore lines of `init` that name sdk-it are accepted rows, because no migration takes them from a repo. The fresh side of an app gets its client from `pair`.
 
 Amended on 2026-12-27 (#11629) for decision 3: `compose.yml` is compared by its values, and by how often it has each comment, and `COMPOSE_PROFILES` of an env file as a set. The services stand in the order in which the generators and the migrations ran, and that order means nothing to Compose. So a comment that moves to another service passes; the test of each migration compares the whole text.

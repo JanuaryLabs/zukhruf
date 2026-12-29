@@ -1,5 +1,7 @@
 # A test file runs on a permit of the machine that its run lends it
 
+Tests changed on 2026-12-30 (#11966): the test of two runs that together run `os.availableParallelism()` files at once is deleted. The other tests that the Confirmation names stay.
+
 Amended on 2026-12-07 (#7597, #7277): a file holds its permit until its process ends, and a handle that a test leaves open kept a process alive after its last test with no limit: on 2026-12-07 three files of ssh, docker and testing held their permits for about 85 minutes after a test timed out at 300 s, and every run of the machine waited. The preload now subscribes to Node's `tracing:node.test:start` and `tracing:node.test:end` channels. Each time the root test of the file ends, it starts an unref'd timer of 10 s, Vitest's `teardownTimeout`; a test that starts cancels it. When it fires, the file writes `process.getActiveResourcesInfo()` to stderr (the reporter's failed-file line names the file) and exits with code 1, so the run fails that file and the permit comes back. `--test-force-exit` stays off: it would end the process too, but it hides the leak and skips `finally` blocks (#6631, #7229). The test "a test file whose process stays alive after its tests fails the run, and the failure names the file and its open handle" of `run.test.ts` proves it.
 
 Status: Accepted 2026-12-05 (backlog #6828).

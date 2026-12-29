@@ -1,5 +1,7 @@
 # The test target is cached, keyed by the Node version, the platform, the CPU type and the Docker engine
 
+Tests changed on 2026-12-30 (#11966): of the four tests that the Confirmation names, only "a project that owns test files gets the test target …, cached and keyed by …" stays. "a repeat run with a seed of its own runs the tests again, and a run with the same seed replays them" still shows a replay.
+
 Status: Accepted 2026-11-30 (backlog #6677).
 
 Amended on 2026-12-15 (#6687, Ezz chose weekly): the bound for a floating image tag that moves while the project's files stay is a full CI run each Monday at 04:43 UTC, with every project and no cached result ([root ADR 0015](../../../../docs/adr/0015-a-ci-run-started-by-hand-tests-every-project-with-no-cached-result.md)). A moved tag is tested within a week. The SQL Server image no longer floats: it is pinned by digest (testing ADR 0051).

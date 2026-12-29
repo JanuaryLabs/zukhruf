@@ -2,6 +2,8 @@
 
 # A host config cannot weaken a preset rule: a check compares each file's config with the preset's
 
+Tests changed on 2026-12-30 (#11966): the test of the inferred target `lint:overrides`, with its `--project {projectName}` and its cache, is deleted from `packages/nx/src/lint/plugin.test.ts`. "lint:overrides runs again when a file that targetDefaults gives lint changes" stays.
+
 Superseded in part on 2026-12-24 (#9837) for the rule `no-short-test-timeout`. It is `tests/no-own-test-timeout` now, and it reports each `timeout` option of a test, so it reads no limit from `nx.json`. It still takes no options, and it still acts only in a workspace whose `nx.json` has the `@zukhruf/nx/test` entry ([ADR 0032](./0032-a-test-sets-no-time-limit-of-its-own.md)).
 
 Amended on 2026-12-16: agent-backlog's CLI took a noun–verb grammar, so `show <id>` is now `items inspect <id>`. The citation `agent-backlog show 7445` below is kept as written; the item prints with `agent-backlog items inspect 7445`.

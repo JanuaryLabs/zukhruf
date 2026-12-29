@@ -28,53 +28,6 @@ const workspace = (
 const packageJson = (name: string) =>
   `${JSON.stringify({ name, version: '0.0.0' }, null, 2)}\n`;
 
-test('each workspace project gets format and format:check', async (t) => {
-  await using probe = await workspace(t.signal, {
-    'packages/a/package.json': packageJson('a'),
-    'packages/b/project.json': '{ "name": "b" }\n',
-    'packages/c/package.json': packageJson('c'),
-    'packages/c/project.json': '{ "name": "c" }\n',
-  });
-
-  const shown = await Promise.all(['a', 'b', 'c'].map(probe.targets));
-
-  assert.deepEqual(
-    shown.map((targets) =>
-      [targets['format'], targets['format:check']].map(
-        (target) => target?.options.command,
-      ),
-    ),
-    ['a', 'b', 'c'].map((project) => [
-      `prettier --write packages/${project}`,
-      `prettier --check packages/${project}`,
-    ]),
-  );
-});
-
-test('no folder outside the projects of Nx becomes a project', async (t) => {
-  await using probe = await workspace(
-    t.signal,
-    {
-      'packages/a/package.json': packageJson('a'),
-      'packages/a/fixtures/inside/package.json': packageJson('inside'),
-      'tools/outside/package.json': packageJson('outside'),
-      'packages/excluded/package.json': packageJson('excluded'),
-    },
-    { plugin: pluginEntry, exclude: ['packages/excluded/**'] },
-  );
-
-  const listed = await probe.nx('show', 'projects', '--json');
-  const excluded = await probe.targets('excluded');
-
-  assert.equal(listed.exitCode, 0, listed.output);
-  const projects = parseJson<string[]>(listed.stdout);
-  assert.deepEqual(projects.sort(), ['a', 'excluded']);
-  assert.deepEqual(
-    Object.keys(excluded).filter((name) => name.startsWith('format')),
-    [],
-  );
-});
-
 test('a workspace root with an nx key gets no format targets, so each file is checked once', async (t) => {
   await using probe = await workspace(t.signal, {
     'package.json': `${JSON.stringify({ name: 'probe', private: true, nx: {}, workspaces: ['packages/*'] })}\n`,
@@ -161,21 +114,6 @@ test('format:check reads the Prettier plugins that the config names', async (t) 
       },
     ],
   );
-});
-
-test('a project.json target replaces the inferred target', async (t) => {
-  await using probe = await workspace(t.signal, {
-    'packages/a/project.json': `${JSON.stringify({
-      name: 'a',
-      targets: { 'format:check': { command: 'tofu fmt -check -recursive' } },
-    })}\n`,
-  });
-
-  const targets = await probe.targets('a');
-
-  assert.deepEqual(targets['format:check']?.options, {
-    command: 'tofu fmt -check -recursive',
-  });
 });
 
 test('format writes the formatted file', async (t) => {

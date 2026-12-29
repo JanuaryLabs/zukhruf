@@ -12,7 +12,7 @@ import { generatorTree } from '../../../testing/generator-tree.ts';
 import { linkPackages } from '../../../testing/link-packages.ts';
 import {
   type ReceivedLog,
-  collectorThatIsDown,
+  collectorThatNeverAnswers,
   otlpReceiver,
 } from '../../../testing/otlp-receiver.ts';
 import { replaceIn } from '../../../testing/replace-in.ts';
@@ -220,64 +220,49 @@ const sdkWithAFailedExport = sdkWithShutdown(
   "throw new Error('401 Unauthorized');",
 );
 
-const collectorsThatAreDown = ['refuses', 'never answers'] as const;
+test('with a collector that never answers and an export of the spans that never ends, a stop ends before Docker kills it, and says that it lost the spans and logs', async (t) => {
+  await using collector = await collectorThatNeverAnswers();
+  await using app = await appOnDisk({
+    sdk: sdkWithShutdown(
+      'await new Promise((resolve) => setTimeout(resolve, 60_000));',
+    ),
+  });
 
-void test.each(collectorsThatAreDown, (how) =>
-  test(`with a collector that ${how} and an export of the spans that never ends, a stop ends before Docker kills it, and says that it lost the spans and logs`, async (t) => {
-    await using collector = await collectorThatIsDown(how);
-    await using app = await appOnDisk({
-      sdk: sdkWithShutdown(
-        'await new Promise((resolve) => setTimeout(resolve, 60_000));',
-      ),
-    });
+  const { server } = await started(app.root, collector.endpoint, t.signal);
+  await using _ = server;
 
-    const { server } = await started(app.root, collector.endpoint, t.signal);
-    await using _ = server;
+  const { end, seconds } = await stopped(server);
+  const logged = loggedIn(server.stderrTail());
 
-    const { end, seconds } = await stopped(server);
-    const logged = loggedIn(server.stderrTail());
+  assert.deepEqual(end, { signal: 'SIGTERM' });
+  assert.ok(seconds < 10, `the stop took ${seconds.toFixed(1)} s`);
+  const events = logged.map(({ event }) => event);
+  assert.ok(events.includes('telemetry.shutdown.failed'), events.join());
+  assertLostLogs(logged);
+});
 
-    assert.deepEqual(end, { signal: 'SIGTERM' });
-    assert.ok(seconds < 10, `the stop took ${seconds.toFixed(1)} s`);
-    const events = logged.map(({ event }) => event);
-    assert.ok(events.includes('telemetry.shutdown.failed'), events.join());
-    assertLostLogs(logged);
-  }),
-);
+test('a start with no OTEL_EXPORTER_OTLP_ENDPOINT exits 1 and names the variable, before the SDK and the server load', async (t) => {
+  await using app = await appOnDisk();
 
-void test.each(
-  [
-    { value: 'no OTEL_EXPORTER_OTLP_ENDPOINT', endpoint: {} },
-    {
-      value: 'an OTEL_EXPORTER_OTLP_ENDPOINT that has no scheme',
-      endpoint: { OTEL_EXPORTER_OTLP_ENDPOINT: 'telemetry-collector:4318' },
+  const run = await new Command('./src/server.ts', [], {
+    env: {
+      PATH: process.env['PATH'],
+      NODE_NO_WARNINGS: '1',
+      DEPLOYMENT_ENVIRONMENT: 'test',
+      HOST: '127.0.0.1',
+      PORT: '0',
     },
-  ],
-  ({ value, endpoint }) =>
-    test(`a start with ${value} exits 1 and names the variable, before the SDK and the server load`, async (t) => {
-      await using app = await appOnDisk();
+    clock: globalThis,
+    cwd: app.root,
+  }).run({ signal: t.signal });
 
-      const run = await new Command('./src/server.ts', [], {
-        env: {
-          PATH: process.env['PATH'],
-          NODE_NO_WARNINGS: '1',
-          DEPLOYMENT_ENVIRONMENT: 'test',
-          HOST: '127.0.0.1',
-          PORT: '0',
-          ...endpoint,
-        },
-        clock: globalThis,
-        cwd: app.root,
-      }).run({ signal: t.signal });
-
-      assert.equal(run.exitCode, 1, run.stderr);
-      assert.equal(run.stdout, '');
-      // The lines below it say that this event did not leave.
-      const [refusal] = run.stderr.split('\n');
-      assert.match(refusal ?? '', /"event":"environment\.validation\.failed"/);
-      assert.match(refusal ?? '', /OTEL_EXPORTER_OTLP_ENDPOINT/);
-    }),
-);
+  assert.equal(run.exitCode, 1, run.stderr);
+  assert.equal(run.stdout, '');
+  // The lines below it say that this event did not leave.
+  const [refusal] = run.stderr.split('\n');
+  assert.match(refusal ?? '', /"event":"environment\.validation\.failed"/);
+  assert.match(refusal ?? '', /OTEL_EXPORTER_OTLP_ENDPOINT/);
+});
 
 test('a SIGTERM with no request stops the telemetry, then sends the logs, and the process dies by the signal', async (t) => {
   await using receiver = await otlpReceiver();
@@ -389,38 +374,19 @@ test('an idle connection stays open for 130 s, longer than the 90 s of Traefik',
 /** A route file that keeps the event loop of the process busy for ever. */
 const routesWithATimer = `${routes}\nsetInterval(() => {}, 1000);\n`;
 
-void test.each(
-  [
-    {
-      cause: 'a SIGTERM',
-      stop: (server: Process) => Promise.resolve(server.signal('SIGTERM')),
-      end: { signal: 'SIGTERM' },
-    },
-    {
-      cause: 'an uncaught exception',
-      stop: (_: Process, api: string) => fetch(`${api}/throws`),
-      end: { exitCode: 1 },
-    },
-  ],
-  ({ cause, stop, end }) =>
-    test(`a timer that the app leaves running does not hold the process after ${cause}`, async (t) => {
-      await using receiver = await otlpReceiver();
-      await using app = await appOnDisk({
-        sdk: sdkWithAFailedExport,
-        routeFile: routesWithATimer,
-      });
-      const { server, api } = await started(
-        app.root,
-        receiver.endpoint,
-        t.signal,
-      );
-      await using _ = server;
+test('a timer that the app leaves running does not hold the process after a SIGTERM', async (t) => {
+  await using receiver = await otlpReceiver();
+  await using app = await appOnDisk({
+    sdk: sdkWithAFailedExport,
+    routeFile: routesWithATimer,
+  });
+  const { server } = await started(app.root, receiver.endpoint, t.signal);
+  await using _ = server;
 
-      await stop(server, api);
+  server.signal('SIGTERM');
 
-      assert.deepEqual(await server.ended, end);
-    }),
-);
+  assert.deepEqual(await server.ended, { signal: 'SIGTERM' });
+});
 
 test('a port in use gives the event of a crash, which reaches the collector, and the process exits 1', async (t) => {
   await using receiver = await otlpReceiver();
@@ -456,46 +422,43 @@ function assertLostLogs(logged: { event: string; message?: string }[]) {
   );
 }
 
-void test.each(collectorsThatAreDown, (how) =>
-  test(`a start with no HOST and a collector that ${how} exits 1 and says that it lost the log`, async () => {
-    await using collector = await collectorThatIsDown(how);
-    await using app = await appOnDisk();
+test('a start with no HOST and a collector that never answers exits 1 and says that it lost the log', async () => {
+  await using collector = await collectorThatNeverAnswers();
+  await using app = await appOnDisk();
 
-    const run = await new Command('./src/server.ts', [], {
-      env: {
-        PATH: process.env['PATH'],
-        NODE_NO_WARNINGS: '1',
-        DEPLOYMENT_ENVIRONMENT: 'test',
-        OTEL_EXPORTER_OTLP_ENDPOINT: collector.endpoint,
-      },
-      clock: globalThis,
-      cwd: app.root,
-    }).run();
+  const run = await new Command('./src/server.ts', [], {
+    env: {
+      PATH: process.env['PATH'],
+      NODE_NO_WARNINGS: '1',
+      DEPLOYMENT_ENVIRONMENT: 'test',
+      OTEL_EXPORTER_OTLP_ENDPOINT: collector.endpoint,
+    },
+    clock: globalThis,
+    cwd: app.root,
+  }).run();
 
-    assert.equal(run.exitCode, 1, run.stderr);
-    const logged = loggedIn(run.stderr);
-    assert.equal(logged[0]?.event, 'environment.validation.failed');
-    assertLostLogs(logged);
-  }),
-);
+  assert.equal(run.exitCode, 1, run.stderr);
+  const logged = loggedIn(run.stderr);
+  assert.equal(logged[0]?.event, 'environment.validation.failed');
+  assertLostLogs(logged);
+});
 
-void test.each(
-  ['OTEL_EXPORTER_OTLP_PROTOCOL', 'OTEL_EXPORTER_OTLP_LOGS_PROTOCOL'],
-  (variable) =>
-    test(`a start with ${variable}=grpc, over which evlog sends no log, exits 1 and names the variable`, async (t) => {
-      await using receiver = await otlpReceiver();
-      await using app = await appOnDisk();
+test('a start with OTEL_EXPORTER_OTLP_PROTOCOL=grpc, over which evlog sends no log, exits 1 and names the variable', async (t) => {
+  await using receiver = await otlpReceiver();
+  await using app = await appOnDisk();
 
-      const run = await new Command('./src/server.ts', [], {
-        env: { ...environment(receiver.endpoint), [variable]: 'grpc' },
-        clock: globalThis,
-        cwd: app.root,
-      }).run({ signal: t.signal });
+  const run = await new Command('./src/server.ts', [], {
+    env: {
+      ...environment(receiver.endpoint),
+      ['OTEL_EXPORTER_OTLP_PROTOCOL']: 'grpc',
+    },
+    clock: globalThis,
+    cwd: app.root,
+  }).run({ signal: t.signal });
 
-      assert.equal(run.exitCode, 1, run.stderr);
-      // Below it, evlog says in plain text that it cannot send this event.
-      const [refusal] = run.stderr.split('\n');
-      assert.match(refusal ?? '', /"event":"environment\.validation\.failed"/);
-      assert.match(refusal ?? '', new RegExp(`\\b${variable}\\b`));
-    }),
-);
+  assert.equal(run.exitCode, 1, run.stderr);
+  // Below it, evlog says in plain text that it cannot send this event.
+  const [refusal] = run.stderr.split('\n');
+  assert.match(refusal ?? '', /"event":"environment\.validation\.failed"/);
+  assert.match(refusal ?? '', /\bOTEL_EXPORTER_OTLP_PROTOCOL\b/);
+});

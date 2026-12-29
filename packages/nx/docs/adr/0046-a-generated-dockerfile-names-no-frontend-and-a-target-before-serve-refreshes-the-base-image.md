@@ -1,5 +1,7 @@
 # A generated Dockerfile names no frontend, and a target before serve refreshes the base image
 
+Tests changed on 2026-12-30 (#11966): the test that the target pulls the image of the Dockerfile stays for `--bundler=esbuild` only. Of `pull-base-image-in-serve.test.ts`, these are deleted: the backends that end as fresh ones, the second run, and the runtime image that the target does not pull. The directive of a person stays.
+
 Status: Accepted 2026-12-28 (backlog #11736).
 
 Decision-makers: Ezz, on 2026-12-28, on two splits, each in a dialog. On the syntax line he chose "remove the line, and serve pulls". On a registry that does not answer he chose "try, then go on". The semantic-layer session of 2026-12-28 decided the rest from the probes below.

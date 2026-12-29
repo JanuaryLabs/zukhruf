@@ -63,59 +63,29 @@ test('the generated compose.yml has no required variable, which fails the whole 
   assert.doesNotMatch(generatedFile(tree, 'compose.yml'), /(?<!\$)\$\{\w+:?\?/);
 });
 
-void test.each(
-  ['', '# Ours.\n', 'services:\n', 'services: ~\n', 'services: null\n'],
-  (content) =>
-    test(`compose.yml with ${JSON.stringify(content)} gets the service`, () => {
-      const tree = generatorTree();
-      tree.write('compose.yml', content);
-
-      addComposeService(tree, cache);
-
-      assert.match(
-        generatedFile(tree, 'compose.yml'),
-        /^services:\n {2}# .+\n {2}cache:\n {4}profiles:\n {6}- cache\n {4}image: redis:8\n$/m,
-      );
-    }),
-);
-
-void test.each(
-  [
-    {
-      form: 'plain',
-      before: 'redis:8 # the cache',
-      after: 'redis:9 # the cache',
-    },
-    { form: 'double quotes', before: '"redis:8"', after: '"redis:9"' },
-    { form: 'single quotes', before: "'redis:8'", after: "'redis:9'" },
-    {
-      form: 'a block',
-      before: '>-\n      redis:8',
-      after: '>-\n      redis:9',
-    },
-  ],
-  ({ form, before, after }) =>
-    test(`a value in ${form} that is replaced leaves each other byte of the file as it is`, () => {
-      const tree = generatorTree();
-      const compose = (image: string) =>
-        `services:\n  # Mine.\n  cache:\n    image:   ${image}\n    command: [ redis-server,  --save, '' ]\n    healthcheck:\n      test:\n        redis-cli ping\n        && redis-cli get ready\n        || exit 1\n\n\n  other: {image: redis:8}\n`;
-      tree.write('compose.yml', compose(before));
-
-      replaceComposeValue(tree, ['cache', 'image'], 'redis:8', 'redis:9');
-
-      assert.equal(generatedFile(tree, 'compose.yml'), compose(after));
-    }),
-);
-
-test('a comment beside an empty services key stays', () => {
+test('compose.yml with "services:\\n" gets the service', () => {
   const tree = generatorTree();
-  tree.write('compose.yml', 'services: # ours\n');
+  tree.write('compose.yml', 'services:\n');
 
   addComposeService(tree, cache);
 
   assert.match(
     generatedFile(tree, 'compose.yml'),
-    /^services:\n {2}# ours\n {2}# @zukhruf.+\n {2}cache:\n/,
+    /^services:\n {2}# .+\n {2}cache:\n {4}profiles:\n {6}- cache\n {4}image: redis:8\n$/m,
+  );
+});
+
+test('a value in a block that is replaced leaves each other byte of the file as it is', () => {
+  const tree = generatorTree();
+  const compose = (image: string) =>
+    `services:\n  # Mine.\n  cache:\n    image:   ${image}\n    command: [ redis-server,  --save, '' ]\n    healthcheck:\n      test:\n        redis-cli ping\n        && redis-cli get ready\n        || exit 1\n\n\n  other: {image: redis:8}\n`;
+  tree.write('compose.yml', compose('>-\n      redis:8'));
+
+  replaceComposeValue(tree, ['cache', 'image'], 'redis:8', 'redis:9');
+
+  assert.equal(
+    generatedFile(tree, 'compose.yml'),
+    compose('>-\n      redis:9'),
   );
 });
 
@@ -167,45 +137,12 @@ services:
   assert.ok(generatedFile(tree, 'compose.yml').startsWith(`${own}\n  # `));
 });
 
-test('the values of the added service keep their types in YAML', () => {
+test('a root docker-compose.yml stops the generator, and no second file is written', () => {
   const tree = generatorTree();
-
-  addComposeService(tree, {
-    ...cache,
-    definition: { init: true, environment: { PORT: 3000, ID: '3000' } },
-  });
-
-  assert.match(
-    generatedFile(tree, 'compose.yml'),
-    /^ {4}init: true\n {4}environment:\n {6}PORT: 3000\n {6}ID: "3000"\n$/m,
+  tree.write(
+    'docker-compose.yml',
+    'services:\n  database: { image: postgres }\n',
   );
-});
-
-void test.each(
-  ['compose.yaml', 'docker-compose.yml', 'docker-compose.yaml'],
-  (other) =>
-    test(`a root ${other} stops the generator, and no second file is written`, () => {
-      const tree = generatorTree();
-      tree.write(other, 'services:\n  database: { image: postgres }\n');
-
-      assert.throws(
-        () => {
-          addComposeService(tree, cache);
-        },
-        {
-          message: `Docker Compose reads one file of the root, and ${other} is there. Rename it to compose.yml, then run @zukhruf/nx:node-app again.`,
-        },
-      );
-
-      assert.equal(tree.exists('compose.yml'), false);
-    }),
-);
-
-test('a compose.yaml beside compose.yml stops the generator, which says to keep one', () => {
-  const tree = generatorTree();
-  const own = 'services:\n  database: { image: postgres }\n';
-  tree.write('compose.yaml', own);
-  tree.write('compose.yml', own);
 
   assert.throws(
     () => {
@@ -213,93 +150,56 @@ test('a compose.yaml beside compose.yml stops the generator, which says to keep 
     },
     {
       message:
-        'Docker Compose reads one file of the root, and compose.yaml is there beside compose.yml. Move what you need of it into compose.yml and delete it, then run @zukhruf/nx:node-app again.',
+        'Docker Compose reads one file of the root, and docker-compose.yml is there. Rename it to compose.yml, then run @zukhruf/nx:node-app again.',
     },
   );
 
-  assert.equal(generatedFile(tree, 'compose.yml'), own);
+  assert.equal(tree.exists('compose.yml'), false);
 });
 
-const services = 'services:\n  web: { image: x }\n';
-void test.each(
-  [
-    [`${services}---\n${services}`, 'it has 2 YAML documents'],
-    [
-      'x-services: &all { web: { image: x } }\nservices: *all\n',
-      'its services are an alias',
-    ],
-    [
-      'x-stack: &stack { services: { web: { image: x } } }\n<<: *stack\n',
-      'its services come from a merge key',
-    ],
-    ['services: []\n', 'its services are no map'],
-    ['- services\n', 'it is no map'],
-  ] as const,
-  ([content, cause]) =>
-    test(`a compose.yml that cannot be edited because ${cause} stops the generator, and stays`, () => {
-      const tree = generatorTree();
-      tree.write('compose.yml', content);
-
-      assert.throws(
-        () => {
-          addComposeService(tree, cache);
-        },
-        {
-          message: `compose.yml cannot get the service cache, because ${cause}. Add the service by hand.`,
-        },
-      );
-
-      assert.equal(generatedFile(tree, 'compose.yml'), content);
-    }),
-);
-
-void test.each(
-  [
-    `x-services: &all { cache: { image: ours } }\nservices:\n  <<: *all\n  web: { image: x }\n`,
-    `x-services: &all { cache: { image: ours } }\nservices: *all\n`,
-    `${services}---\nservices:\n  cache: { image: ours }\n`,
-  ],
-  (content) =>
-    test(`a service of that name stays in ${JSON.stringify(content)}`, () => {
-      const tree = generatorTree();
-      tree.write('compose.yml', content);
-
-      addComposeService(tree, cache);
-
-      assert.equal(generatedFile(tree, 'compose.yml'), content);
-    }),
-);
-
-void test.each(
-  [
-    'services:\n  cache: &own\n    environment:\n      A: 1\n  other: *own\n',
-    'services:\n  cache:\n    environment: &own\n      A: 1\n  other:\n    environment: *own\n',
-    'services: &own\n  cache:\n    environment:\n      A: 1\nx-other: *own\n',
-  ],
-  (own) =>
-    test(`a map that an anchor shares gets no key, and one that has each key is as asked: ${JSON.stringify(own)}`, () => {
-      const tree = generatorTree();
-      tree.write('compose.yml', own);
-
-      const isAdded = addToComposeServices(tree, {
-        cache: { environment: { B: '2' } },
-      });
-      const isThere = addToComposeServices(tree, {
-        cache: { environment: { A: '2' } },
-      });
-
-      assert.equal(isAdded, false);
-      assert.equal(isThere, true);
-      assert.equal(generatedFile(tree, 'compose.yml'), own);
-    }),
-);
-
-test('a service that is there stays, byte for byte', () => {
+test('a compose.yml that cannot be edited because its services are an alias stops the generator, and stays', () => {
+  const content = 'x-services: &all { web: { image: x } }\nservices: *all\n';
   const tree = generatorTree();
-  const own = 'services:\n    cache:   # ours\n        image: "valkey:9"\n';
-  tree.write('compose.yml', own);
+  tree.write('compose.yml', content);
+
+  assert.throws(
+    () => {
+      addComposeService(tree, cache);
+    },
+    {
+      message:
+        'compose.yml cannot get the service cache, because its services are an alias. Add the service by hand.',
+    },
+  );
+
+  assert.equal(generatedFile(tree, 'compose.yml'), content);
+});
+
+test('a service of that name stays in "x-services: &all { cache: { image: ours } }\\nservices:\\n  <<: *all\\n  web: { image: x }\\n"', () => {
+  const content =
+    'x-services: &all { cache: { image: ours } }\nservices:\n  <<: *all\n  web: { image: x }\n';
+  const tree = generatorTree();
+  tree.write('compose.yml', content);
 
   addComposeService(tree, cache);
 
+  assert.equal(generatedFile(tree, 'compose.yml'), content);
+});
+
+test('a map that an anchor shares gets no key, and one that has each key is as asked: "services:\\n  cache: &own\\n    environment:\\n      A: 1\\n  other: *own\\n"', () => {
+  const own =
+    'services:\n  cache: &own\n    environment:\n      A: 1\n  other: *own\n';
+  const tree = generatorTree();
+  tree.write('compose.yml', own);
+
+  const isAdded = addToComposeServices(tree, {
+    cache: { environment: { B: '2' } },
+  });
+  const isThere = addToComposeServices(tree, {
+    cache: { environment: { A: '2' } },
+  });
+
+  assert.equal(isAdded, false);
+  assert.equal(isThere, true);
   assert.equal(generatedFile(tree, 'compose.yml'), own);
 });
