@@ -105,7 +105,7 @@ The Node script of the `opentofu` area that `show` runs first. It stops when the
 _Avoid_: Stale check, plan guard
 
 **Passphrase guard**:
-The start of each OpenTofu target that reads the encrypted state: it stops when `TF_ENCRYPTION_PASSPHRASE` is empty or not set, then gives the value as `TF_VAR_tf_encryption_passphrase`. The checks have no guard.
+The start of each OpenTofu target that reads the encrypted state, in a project with no `.env.schema` in its root: it stops when `TF_ENCRYPTION_PASSPHRASE` is empty or not set, then gives the value as `TF_VAR_tf_encryption_passphrase`. With a `.env.schema`, the target runs `tofu` through Varlock and has no guard. The checks have no guard.
 _Avoid_: Secret check, env check
 
 **Generate target**:

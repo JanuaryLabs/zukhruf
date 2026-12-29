@@ -32,11 +32,12 @@ const passphrase =
 /**
  * Gives the OpenTofu targets to each project root with environments: folders
  * `src/environments/<name>` with `*.tf` files. The checks need no secret; the
- * targets that read the encrypted state guard the passphrase. No `apply`: CI
+ * targets that read the encrypted state run through Varlock when the project
+ * root holds a `.env.schema`, else they guard the passphrase. No `apply`: CI
  * applies.
  */
 export const createNodes: CreateNodes = [
-  '{package.json,**/package.json,project.json,**/project.json,**/src/**/*.tf}',
+  '{package.json,**/package.json,project.json,**/project.json,**/src/**/*.tf,**/.env.schema}',
   (files, options, context) => {
     const rootFiles = projectRootFiles(
       files.filter((file) =>
@@ -45,6 +46,11 @@ export const createNodes: CreateNodes = [
       context.workspaceRoot,
     );
     const roots = new Set(rootFiles.map((file) => dirname(file)));
+    const schemaRoots = new Set(
+      files
+        .filter((file) => basename(file) === '.env.schema')
+        .map((file) => dirname(file)),
+    );
     const environments = new Map<string, Set<string>>();
     const readers = new Set<string>();
     for (const file of files.filter((file) => file.endsWith('.tf'))) {
@@ -76,6 +82,7 @@ export const createNodes: CreateNodes = [
                     [first, ...rest],
                     context.workspaceRoot,
                     readers.has(root),
+                    schemaRoots.has(root),
                   ),
                 },
               },
@@ -109,6 +116,7 @@ function targets(
   environments: [string, ...string[]],
   workspaceRoot: string,
   readsCompose: boolean,
+  hasSchema: boolean,
 ): Record<string, TargetConfiguration> {
   const inputs = [
     '{projectRoot}/src/**/*.tf',
@@ -146,6 +154,9 @@ function targets(
   const projectRoot = normalizePath(
     relative(environmentFolder, join(workspaceRoot, root)),
   );
+  const secrets = hasSchema
+    ? `varlock run --path "${projectRoot}/.env.schema" --`
+    : passphrase;
   const compose = readsCompose
     ? ` "${normalizePath(relative(environmentFolder, join(workspaceRoot, 'compose.yml')))}"`
     : '';
@@ -184,14 +195,13 @@ function targets(
         ...(readsCompose ? ['{workspaceRoot}/compose.yml'] : []),
       ],
     },
-    init: inEnvironment(`${passphrase} tofu init -input=false`),
-    preview: inEnvironment(
-      `rm -f tfplan && ${passphrase} tofu plan -out tfplan`,
-      ['init'],
-    ),
+    init: inEnvironment(`${secrets} tofu init -input=false`),
+    preview: inEnvironment(`rm -f tfplan && ${secrets} tofu plan -out tfplan`, [
+      'init',
+    ]),
     show: inEnvironment(
-      `node "${check}" "${projectRoot}"${compose} && ${passphrase} tofu show tfplan`,
+      `node "${check}" "${projectRoot}"${compose} && ${secrets} tofu show tfplan`,
     ),
-    output: inEnvironment(`${passphrase} tofu output`),
+    output: inEnvironment(`${secrets} tofu output`),
   };
 }

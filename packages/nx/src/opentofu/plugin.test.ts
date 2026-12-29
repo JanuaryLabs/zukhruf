@@ -39,6 +39,7 @@ async function workspace(
   signal: AbortSignal,
   files: Record<string, string>,
   plugins: (string | object)[] = [pluginEntry],
+  links: string[] = [],
 ) {
   const probe = await temporaryWorkspace<Target>({
     files: {
@@ -46,7 +47,7 @@ async function workspace(
       '.gitignore': 'node_modules\n.nx\n.terraform\ntfplan\n.env\ntofu.log\n',
     },
     plugins,
-    links: ['nx', 'prettier'],
+    links: ['nx', 'prettier', ...links],
     packages: {},
     signal,
   });
@@ -65,6 +66,13 @@ const readsRootCompose = `locals {
 `;
 const guard =
   ': "${TF_ENCRYPTION_PASSPHRASE:?TF_ENCRYPTION_PASSPHRASE missing: set it in the environment or in the .env file of the project}" && TF_VAR_tf_encryption_passphrase="$TF_ENCRYPTION_PASSPHRASE"';
+
+// A `.env.schema` whose passphrase is the output of a shell command.
+const schema = (command: string) => `# @defaultRequired=true
+# ---
+# @sensitive
+TF_VAR_tf_encryption_passphrase=exec(\`${command}\`)
+`;
 
 test('a project with an environment gets the OpenTofu targets, and no apply', async (t) => {
   await using probe = await workspace(t.signal, {
@@ -242,6 +250,88 @@ test('a target that reads the state stops before tofu when the passphrase is mis
 
   assert.notEqual(run.exitCode, 0);
   assert.match(run.output, /TF_ENCRYPTION_PASSPHRASE missing/);
+  assert.equal(await probe.read('tofu.log'), '');
+});
+
+test('a .env.schema in the project root runs tofu through Varlock, and one of another folder does not', async (t) => {
+  await using probe = await workspace(t.signal, {
+    '.env.schema': schema('printf from-root'),
+    'packages/infra/project.json': projectJson('infra'),
+    'packages/infra/.env.schema': schema('printf from-schema'),
+    'packages/infra/src/environments/production/main.tf': config,
+    'packages/other/project.json': projectJson('other'),
+    'packages/other/src/.env.schema': schema('printf from-subfolder'),
+    'packages/other/src/environments/production/main.tf': config,
+  });
+
+  const [infra, other] = await Promise.all(
+    ['infra', 'other'].map(probe.targets),
+  );
+
+  const varlock = 'varlock run --path "../../../.env.schema" --';
+  assert.equal(
+    infra?.['init']?.options.command,
+    `${varlock} tofu init -input=false`,
+  );
+  assert.equal(
+    infra['preview']?.options.command,
+    `rm -f tfplan && ${varlock} tofu plan -out tfplan`,
+  );
+  assert.ok(
+    infra['show']?.options.command.endsWith(
+      ` "../../.." && ${varlock} tofu show tfplan`,
+    ),
+  );
+  assert.equal(infra['output']?.options.command, `${varlock} tofu output`);
+  assert.equal(
+    other?.['init']?.options.command,
+    `${guard} tofu init -input=false`,
+  );
+  assert.equal(other['output']?.options.command, `${guard} tofu output`);
+});
+
+test('preview -c staging runs init and plan in staging with the passphrase that the .env.schema resolves', async (t) => {
+  await using probe = await workspace(
+    t.signal,
+    {
+      // Nx loads the .env of the root for each task.
+      '.env': 'VARLOCK_TELEMETRY_DISABLED=1\n',
+      'packages/infra/project.json': projectJson('infra'),
+      'packages/infra/.env.schema': schema('printf from-schema'),
+      'packages/infra/src/environments/staging/main.tf': config,
+      'packages/infra/src/environments/production/main.tf': config,
+    },
+    [pluginEntry],
+    ['varlock'],
+  );
+
+  const run = await probe.nx('run', 'infra:preview', '-c', 'staging');
+
+  assert.equal(run.exitCode, 0, run.output);
+  assert.deepEqual(await probe.log(), [
+    'staging: tofu init -input=false passphrase=from-schema data=',
+    'staging: tofu plan -out tfplan passphrase=from-schema data=',
+  ]);
+});
+
+test('a target stops before tofu and names the key when the .env.schema cannot resolve it', async (t) => {
+  await using probe = await workspace(
+    t.signal,
+    {
+      '.env': 'VARLOCK_TELEMETRY_DISABLED=1\n',
+      'packages/infra/project.json': projectJson('infra'),
+      'packages/infra/.env.schema': schema('exit 1'),
+      'packages/infra/src/environments/production/main.tf': config,
+      'tofu.log': '',
+    },
+    [pluginEntry],
+    ['varlock'],
+  );
+
+  const run = await probe.nx('run', 'infra:output');
+
+  assert.notEqual(run.exitCode, 0);
+  assert.match(run.output, /TF_VAR_tf_encryption_passphrase/);
   assert.equal(await probe.read('tofu.log'), '');
 });
 

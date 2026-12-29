@@ -810,9 +810,12 @@ The plugin gives no `apply` target, on purpose. CI applies: main is the wanted s
 
 ### Give the secrets
 
-The state and the saved plans are encrypted. Each project reads the passphrase from the variable `tf_encryption_passphrase`. `init`, `preview`, `show` and `output` thus start with a guard. It stops the target when `TF_ENCRYPTION_PASSPHRASE` is empty or not set. Then the target gives the value to OpenTofu as `TF_VAR_tf_encryption_passphrase`.
+The state and the saved plans are encrypted. Each project reads the passphrase from the variable `tf_encryption_passphrase`. `init`, `preview`, `show` and `output` need it, and get it in one of two ways:
 
-The plugin sets no `envFile`. Nx already loads the `.env` file of the project root for each task, and `.env.<configuration>` for a task with a configuration (`nx/dist/src/tasks-runner/task-env-paths.js`). A variable that the environment already sets wins. Thus put the secrets in `<projectRoot>/.env`, and keep that file out of Git. With no `.env` file, the target reads the environment only. An `envFile` that does not exist stops the task with an error (`nx/dist/src/executors/run-commands/running-tasks.js:553-558`).
+- With a `.env.schema` in the project root, they run `tofu` through [Varlock](https://varlock.dev), for example `varlock run --path "../../../.env.schema" -- tofu output`. The schema names `TF_VAR_tf_encryption_passphrase` and each other secret under the name that OpenTofu or the provider reads. Varlock stops the target and names the key when a required one is missing. Install `varlock` in the workspace. Nx does not list a file that Git ignores, so a `.gitignore` with `.env*` needs the line `!.env.schema`; without it the targets keep the guard. A schema in another folder does not count.
+- Without one, they start with a guard. It stops the target when `TF_ENCRYPTION_PASSPHRASE` is empty or not set. Then the target gives the value to OpenTofu as `TF_VAR_tf_encryption_passphrase`.
+
+The plugin sets no `envFile`. Nx already loads the `.env` file of the project root for each task, and `.env.<configuration>` for a task with a configuration (`nx/dist/src/tasks-runner/task-env-paths.js`). A variable that the environment already sets wins. Thus a project without a `.env.schema` puts the secrets in `<projectRoot>/.env`, and keeps that file out of Git. With no `.env` file, the target reads the environment only. An `envFile` that does not exist stops the task with an error (`nx/dist/src/executors/run-commands/running-tasks.js:553-558`).
 
 The other secrets are different in each project, so the plugin does not check them. OpenTofu reads each variable `<name>` from `TF_VAR_<name>`, and each provider reads its own token, for example `HCLOUD_TOKEN`. Give a variable with a different name in `.env`. Nx expands `${NAME}` in the file (`dotenv-expand`):
 
