@@ -29,9 +29,11 @@ const outputLine = /^\s*output\s*=\s*"([^"]+)"/m;
  * Prisma packages, and its outputs are the `output` folders of the generator
  * blocks. `migrate:check` is cached on the schema files and the migrations.
  * It does not change `typecheck` or `build` (ADR 0001).
+ * The targets that connect to the database of the project run through Varlock
+ * when the project root holds a `.env.schema`.
  */
 export const createNodes: CreateNodes = [
-  '{package.json,**/package.json,project.json,**/project.json,prisma.config.ts,**/prisma.config.ts,**/*.prisma}',
+  '{package.json,**/package.json,project.json,**/project.json,prisma.config.ts,**/prisma.config.ts,**/*.prisma,**/.env.schema}',
   (files, options, context) => {
     const rootFiles = projectRootFiles(
       files.filter((file) =>
@@ -43,6 +45,11 @@ export const createNodes: CreateNodes = [
     const configured = new Set(
       files
         .filter((file) => basename(file) === 'prisma.config.ts')
+        .map((file) => dirname(file)),
+    );
+    const envSchemaRoots = new Set(
+      files
+        .filter((file) => basename(file) === '.env.schema')
         .map((file) => dirname(file)),
     );
     const schemas = new Map<string, string[]>();
@@ -68,6 +75,7 @@ export const createNodes: CreateNodes = [
                       context.workspaceRoot,
                       schemas.get(root) ?? [],
                     ),
+                    envSchemaRoots.has(root),
                   ),
                 },
               },
@@ -103,12 +111,14 @@ function targets(
   root: string,
   script: string,
   outputs: (string | undefined)[],
+  hasEnvSchema: boolean,
 ): Record<string, TargetConfiguration> {
   const command = (line: string, dependsOn: string[] = []) => ({
     executor: 'nx:run-commands',
     options: { command: line, cwd: '{projectRoot}' },
     ...(dependsOn.length > 0 ? { dependsOn } : {}),
   });
+  const secrets = hasEnvSchema ? 'varlock run -- ' : '';
   const folders = outputs.filter((output) => output !== undefined);
   return {
     generate: {
@@ -130,9 +140,10 @@ function targets(
           }
         : { cache: false }),
     },
-    migrate: command('prisma migrate dev', ['generate']),
+    migrate: command(`${secrets}prisma migrate dev`, ['generate']),
     // Both diff the migrations on a shadow database that the script makes
-    // (ADR 0018). The check only reads, so it is cached.
+    // (ADR 0018). The check only reads, so it is cached. Neither needs a
+    // secret, and CI runs the check with no key, so neither uses Varlock.
     'migrate:check': {
       ...command(`node "${script}" check`),
       cache: true,
@@ -144,8 +155,8 @@ function targets(
       ],
     },
     'migrate:create': command(`node "${script}" create`),
-    deploy: command('prisma migrate deploy'),
-    reset: command('prisma migrate reset'),
-    pull: command('prisma db pull'),
+    deploy: command(`${secrets}prisma migrate deploy`),
+    reset: command(`${secrets}prisma migrate reset`),
+    pull: command(`${secrets}prisma db pull`),
   };
 }

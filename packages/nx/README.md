@@ -774,7 +774,7 @@ The plugin takes no options. The commands are the same in each of the 5 copies. 
 
 An **environment** is a folder `src/environments/<name>` of a project root, with at least one `*.tf` file directly in it. Each environment is one OpenTofu root module, with its own state and its own saved plan. A project root gets the OpenTofu targets when it has at least one environment. The project roots are the same as for the other areas (see [ADR 0003](./docs/adr/0003-which-roots-get-targets.md)). A `*.tf` file belongs to its nearest project root.
 
-The plugin adds `**/src/**/*.tf` to the files that it reads. Thus Nx runs the plugin again when an environment is added or removed, or when a `.tf` file starts or stops reading the `compose.yml` of the workspace root.
+The plugin adds `**/src/**/*.tf` and `**/.env.schema` to the files that it reads. Thus Nx runs the plugin again when an environment or a schema is added or removed, or when a `.tf` file starts or stops reading the `compose.yml` of the workspace root.
 
 Each target that works on one environment has one configuration for each environment. The options select the **default environment**: `production` when it exists, else the first environment in name order. Select another environment with `-c`:
 
@@ -941,6 +941,7 @@ Each target runs in `{projectRoot}`.
 - When a `generator` block has no `output`, Prisma writes into `node_modules`. The plugin then gives `generate` with no cache, because Nx cannot restore that folder.
 - `migrate`, `reset` and `pull` change the database or the schema. Run them on purpose. No target depends on them.
 - Prisma reads the connection string. `prisma.config.ts` reads it from the environment, and Nx loads the `.env` file of the project root for each task.
+- With a `.env.schema` in the project root, `migrate`, `deploy`, `reset` and `pull` run `prisma` through [Varlock](https://varlock.dev), for example `varlock run -- prisma migrate deploy`. The schema names `CONNECTION_STRING`, and Varlock stops the target and names the key when a required one is missing. Install `varlock` in the workspace. Nx does not list a file that Git ignores, so a `.gitignore` with `.env*` needs the line `!.env.schema`; without it the commands have no prefix. A schema in another folder does not count. `generate`, `migrate:check` and `migrate:create` need no secret and never use Varlock.
 
 text2sql also has a target `prisma` that runs the Prisma CLI with the arguments that you give. It stays in each project that wants it.
 

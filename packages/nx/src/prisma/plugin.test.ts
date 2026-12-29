@@ -22,11 +22,13 @@ interface Target {
 
 // A `prisma` on the PATH of the tasks that logs each call to `prisma.log` in
 // the workspace root, and for `migrate diff` the shadow database URL that
-// prisma.config.ts reads; `generate` writes a client into `src/prisma`, as
+// prisma.config.ts reads, and for `migrate deploy` the database URL;
+// `generate` writes a client into `src/prisma`, as
 // the generator block of `schema` below says.
 const fakePrisma = (root: string) => `#!/bin/sh
 echo "prisma $*" >> "${root}/prisma.log"
 if [ "$1 $2" = "migrate diff" ]; then echo "SHADOW_CONNECTION_STRING=\${SHADOW_CONNECTION_STRING-unset}" >> "${root}/prisma.log"; fi
+if [ "$1 $2" = "migrate deploy" ]; then echo "CONNECTION_STRING=\${CONNECTION_STRING-unset}" >> "${root}/prisma.log"; fi
 if [ "$1" = generate ]; then mkdir -p src/prisma && echo client > src/prisma/client.ts; fi
 `;
 
@@ -41,11 +43,12 @@ async function workspace(
   signal: AbortSignal,
   files: Record<string, string>,
   plugin: string = pluginEntry,
+  links: string[] = [],
 ) {
   const probe = await temporaryWorkspace<Target>({
     files,
     plugins: [plugin],
-    links: ['nx'],
+    links: ['nx', ...links],
     packages: installed,
     signal,
   });
@@ -59,6 +62,11 @@ const prismaConfig =
 const schema = (output?: string) =>
   `generator client {\n  provider = "prisma-client"\n${output === undefined ? '' : `  output   = "${output}"\n`}}\n\ndatasource db {\n  provider = "postgresql"\n}\n`;
 const model = 'model User {\n  id Int @id\n}\n';
+const envSchema = `# @defaultRequired=true
+# ---
+# @sensitive
+CONNECTION_STRING=exec(\`printf postgres://from-schema\`)
+`;
 
 test('a project with prisma.config.ts gets generate, migrate, migrate:check, migrate:create, deploy, reset and pull', async (t) => {
   await using probe = await workspace(t.signal, {
@@ -248,6 +256,70 @@ test('migrate runs generate first, in the project root', async (t) => {
   assert.equal(
     await probe.read('packages/db/src/prisma/client.ts'),
     'client\n',
+  );
+});
+
+test('a .env.schema in the project root runs the targets that connect to the database through Varlock, and one of another folder does not', async (t) => {
+  await using probe = await workspace(t.signal, {
+    '.env.schema': envSchema,
+    'packages/db/project.json': projectJson('db'),
+    'packages/db/prisma.config.ts': prismaConfig,
+    'packages/db/schema.prisma': schema('src/prisma'),
+    'packages/db/.env.schema': envSchema,
+    'packages/other/project.json': projectJson('other'),
+    'packages/other/prisma.config.ts': prismaConfig,
+    'packages/other/schema.prisma': schema('src/prisma'),
+    'packages/other/src/.env.schema': envSchema,
+  });
+
+  const [db, other] = await Promise.all(['db', 'other'].map(probe.targets));
+
+  const commands = (targets: Record<string, Target> | undefined) =>
+    Object.fromEntries(
+      ['generate', 'migrate', 'deploy', 'reset', 'pull'].map((name) => [
+        name,
+        targets?.[name]?.options.command,
+      ]),
+    );
+  assert.deepEqual(commands(db), {
+    generate: 'prisma generate',
+    migrate: 'varlock run -- prisma migrate dev',
+    deploy: 'varlock run -- prisma migrate deploy',
+    reset: 'varlock run -- prisma migrate reset',
+    pull: 'varlock run -- prisma db pull',
+  });
+  assert.deepEqual(commands(other), {
+    generate: 'prisma generate',
+    migrate: 'prisma migrate dev',
+    deploy: 'prisma migrate deploy',
+    reset: 'prisma migrate reset',
+    pull: 'prisma db pull',
+  });
+  assert.match(db?.['migrate:check']?.options.command ?? '', /^node "/);
+  assert.match(db?.['migrate:create']?.options.command ?? '', /^node "/);
+});
+
+test('deploy gives Prisma the CONNECTION_STRING that the .env.schema resolves', async (t) => {
+  await using probe = await workspace(
+    t.signal,
+    {
+      // Nx loads the .env of the root for each task.
+      '.env': 'VARLOCK_TELEMETRY_DISABLED=1\n',
+      'packages/db/project.json': projectJson('db'),
+      'packages/db/prisma.config.ts': prismaConfig,
+      'packages/db/schema.prisma': schema('src/prisma'),
+      'packages/db/.env.schema': envSchema,
+    },
+    pluginEntry,
+    ['varlock'],
+  );
+
+  const run = await probe.nx('run', 'db:deploy');
+
+  assert.equal(run.exitCode, 0, run.output);
+  assert.equal(
+    await probe.read('prisma.log'),
+    'prisma migrate deploy\nCONNECTION_STRING=postgres://from-schema\n',
   );
 });
 
