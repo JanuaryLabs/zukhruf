@@ -20,12 +20,13 @@ BACKEND_PORT=8080
 # Any value, also false, runs the source and restarts it at each save.
 BACKEND_WATCH=true
 TELEMETRY_MCP_PORT=<drawn>
+TELEMETRY_UI_PORT=<drawn>
 `;
 
-/** A root env file, without the number that the generator drew for the MCP server. */
+/** A root env file, without the numbers that the generator drew for the telemetry. */
 const readSwitches = (tree: Tree, path: string) =>
   generatedFile(tree, path).replace(
-    /^(TELEMETRY_MCP_PORT=)2\d{4}$/m,
+    /^(TELEMETRY_(?:MCP|UI)_PORT=)2\d{4}$/gm,
     '$1<drawn>',
   );
 
@@ -123,7 +124,7 @@ void test.each(
 
       assert.equal(
         first,
-        `BACKEND_PORT=9999\nBACKEND_WATCH=\n${expected}\nTELEMETRY_MCP_PORT=<drawn>\n`,
+        `BACKEND_PORT=9999\nBACKEND_WATCH=\n${expected}\nTELEMETRY_MCP_PORT=<drawn>\nTELEMETRY_UI_PORT=<drawn>\n`,
       );
       assert.equal(readSwitches(tree, '.env'), first);
     }),
@@ -146,7 +147,7 @@ void test.each(
 
       assert.equal(
         readSwitches(tree, '.env'),
-        `${own}COMPOSE_PROFILES=backend,telemetry\nTELEMETRY_MCP_PORT=<drawn>\n`,
+        `${own}COMPOSE_PROFILES=backend,telemetry\nTELEMETRY_MCP_PORT=<drawn>\nTELEMETRY_UI_PORT=<drawn>\n`,
       );
     }),
 );
@@ -159,7 +160,7 @@ test('a byte order mark before COMPOSE_PROFILES does not hide its value', async 
 
   assert.equal(
     readSwitches(tree, '.env'),
-    '\uFEFFCOMPOSE_PROFILES=database,backend,telemetry\nBACKEND_PORT=4100\nBACKEND_WATCH=true\nTELEMETRY_MCP_PORT=<drawn>\n',
+    '\uFEFFCOMPOSE_PROFILES=database,backend,telemetry\nBACKEND_PORT=4100\nBACKEND_WATCH=true\nTELEMETRY_MCP_PORT=<drawn>\nTELEMETRY_UI_PORT=<drawn>\n',
   );
 });
 

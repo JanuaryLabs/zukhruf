@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { runInNewContext } from 'node:vm';
 
 import { parseJson } from '@nx/devkit';
 import { parse } from 'yaml';
@@ -37,6 +38,34 @@ interface ComposeConfig {
   configs: Record<string, { content: string }>;
 }
 
+interface ViewerSource {
+  id: string;
+  name: string;
+  connection: string;
+  logSourceId?: string;
+  traceSourceId?: string;
+  metricSourceId?: string;
+}
+
+/** What the page of the viewer reads after its script /__ENV.js of the config ran. */
+function viewerSettings(config: string): {
+  connections: { id: string; host: string }[];
+  sources: ViewerSource[];
+} {
+  const script = /<!\[CDATA\[(.*)\]\]>/s.exec(config)?.[1] ?? '';
+  const window: { __ENV?: Record<string, string> } = {};
+  runInNewContext(script, {
+    window,
+    location: { origin: 'http://127.0.0.1:29001' },
+  });
+  const setting = (name: string) =>
+    window.__ENV?.[`NEXT_PUBLIC_HDX_LOCAL_DEFAULT_${name}`] ?? '';
+  return {
+    connections: parseJson(setting('CONNECTIONS')),
+    sources: parseJson(setting('SOURCES')),
+  };
+}
+
 /** What Docker Compose starts from the files, with no variable of the shell. */
 async function composeConfig(
   files: Record<string, string>,
@@ -48,7 +77,10 @@ async function composeConfig(
 
 test('a laptop starts the telemetry, and the backend sends to its collector', async (t) => {
   const tree = generatorTree();
-  tree.write('.env.example', 'TELEMETRY_MCP_PORT=29000\n');
+  tree.write(
+    '.env.example',
+    'TELEMETRY_MCP_PORT=29000\nTELEMETRY_UI_PORT=29001\n',
+  );
   await nodeAppGenerator(tree, { directory });
 
   const { services, configs } = await composeConfig(
@@ -87,7 +119,31 @@ test('a laptop starts the telemetry, and the backend sends to its collector', as
     },
   ]);
 
-  assert.equal(clickhouse?.ports, undefined);
+  assert.partialDeepStrictEqual(clickhouse?.ports, [
+    { host_ip: '127.0.0.1', published: '29001', target: 8123 },
+  ]);
+  assert.deepEqual(clickhouse?.labels, { 'portless.enable': 'false' });
+  const { connections, sources } = viewerSettings(
+    configs['telemetry-clickhouse-viewer']?.content ?? '',
+  );
+  assert.partialDeepStrictEqual(connections, [
+    {
+      host: 'http://127.0.0.1:29001',
+      username: clickhouse.environment['CLICKHOUSE_USER'],
+      password: clickhouse.environment['CLICKHOUSE_PASSWORD'],
+    },
+  ]);
+  assert.deepEqual(
+    sources.map(({ name }) => name),
+    ['Traces', 'Logs', 'Metrics'],
+  );
+  const ids = new Set(sources.map(({ id }) => id));
+  for (const source of sources) {
+    assert.equal(source.connection, connections[0]?.id);
+    const { logSourceId, traceSourceId, metricSourceId } = source;
+    for (const id of [logSourceId, traceSourceId, metricSourceId])
+      if (id !== undefined) assert.ok(ids.has(id), `${source.name}: ${id}`);
+  }
   const collector = services['telemetry-collector'];
   assert.equal(collector?.ports, undefined);
   assert.partialDeepStrictEqual(collector?.environment, {

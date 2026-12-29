@@ -103,7 +103,10 @@ void test.each(['esbuild', 'none'] as const, (bundler) =>
       const trees = [await workspace(options), await workspace(options)];
 
       const ports = trees.flatMap((tree) =>
-        addresses(tree, hasDatabase).map((named) => {
+        [
+          ...addresses(tree, hasDatabase),
+          portsIn(tree, rootEnv, /^TELEMETRY_UI_PORT=(\d+)$/m),
+        ].map((named) => {
           const [port = Number.NaN] = named;
           assert.deepEqual(
             named,
@@ -127,6 +130,7 @@ test('the containers keep the ports of their servers', async () => {
   assert.match(compose, /^ {6}PORT: 3000$/m);
   assert.match(compose, /- 127\.0\.0\.1:\$\{DATABASE_PORT:-0\}:5432$/m);
   assert.match(compose, /- 127\.0\.0\.1:\$\{TELEMETRY_MCP_PORT:-0\}:8000$/m);
+  assert.match(compose, /- 127\.0\.0\.1:\$\{TELEMETRY_UI_PORT:-0\}:8123$/m);
   assert.match(generatedFile(tree, `${backend}/Dockerfile`), /^EXPOSE 3000$/m);
   assert.match(generatedFile(tree, `${backend}/.env.example`), /^PORT=3000$/m);
 });

@@ -42,7 +42,7 @@ export function removeTelemetry(tree: Tree): void {
       path,
       generatedFile(tree, path)
         .replace(/^(COMPOSE_PROFILES=.*),telemetry\b/m, '$1')
-        .replace(/^TELEMETRY_MCP_PORT=.*\n/m, ''),
+        .replace(/^TELEMETRY_(?:MCP|UI)_PORT=.*\n/gm, ''),
     );
   removeCollector(tree);
 }

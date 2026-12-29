@@ -23,6 +23,9 @@ export function restoreDefaultPorts(tree: Tree): void {
         return [String(drawn), String(databasePortBefore)];
       if (owner.startsWith('TELEMETRY_MCP_PORT '))
         return [String(drawn), String(mcpPortBefore(name))];
+      // No release before the draw had it, so each workspace gets one number.
+      if (owner.startsWith('TELEMETRY_UI_PORT '))
+        return [String(drawn), '28123'];
       const port = appPortBefore(apps);
       apps.add(port);
       return [String(drawn), String(port)];

@@ -30,13 +30,16 @@ void test.each(['esbuild', 'none'] as const, (bundler) =>
     const migrated = fileContents(tree);
     const second = await addLocalTelemetry(tree);
 
-    // The migration draw-host-ports then gives the MCP server its port.
+    // The migration draw-host-ports then gives the two servers their ports.
     const fresh = await backendToday(backendAlone, bundler);
     fresh.delete('.mcp.json');
     for (const path of ['.env.example', '.env'])
       fresh.write(
         path,
-        generatedFile(fresh, path).replace(/^TELEMETRY_MCP_PORT=.*\n/m, ''),
+        generatedFile(fresh, path).replace(
+          /^TELEMETRY_(?:MCP|UI)_PORT=.*\n/gm,
+          '',
+        ),
       );
     assert.deepEqual(migrated, fileContents(fresh));
     assert.deepEqual(first, { nextSteps: [] });

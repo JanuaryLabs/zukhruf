@@ -20,6 +20,7 @@ const collector = 'telemetry-collector';
 const mcp = 'telemetry-mcp';
 
 export const mcpPortVariable = 'TELEMETRY_MCP_PORT';
+export const uiPortVariable = 'TELEMETRY_UI_PORT';
 
 /** The OTLP endpoint of the collector for a container of the stack. */
 export const collectorEndpoint = `http://${collector}:4318`;
@@ -68,6 +69,142 @@ const usersConfig = `<clickhouse>
 </clickhouse>
 `;
 
+type SourceId = 'traces' | 'logs' | 'metrics';
+
+/** What ClickStack stores of a source: a column or an SQL expression for each part of a row. */
+interface ViewerSource {
+  name: string;
+  kind: 'trace' | 'log' | 'metric';
+  from: { databaseName: string; tableName: string };
+  logSourceId?: SourceId;
+  traceSourceId?: SourceId;
+  metricSourceId?: SourceId;
+  [setting: string]: unknown;
+}
+
+/** The tables of the collector, as the form of ClickStack saves them. */
+const viewerSources: Record<SourceId, ViewerSource> = {
+  traces: {
+    name: 'Traces',
+    kind: 'trace',
+    from: { databaseName: 'default', tableName: 'otel_traces' },
+    timestampValueExpression: 'Timestamp',
+    displayedTimestampValueExpression: 'Timestamp',
+    implicitColumnExpression: 'SpanName',
+    defaultTableSelectExpression:
+      'Timestamp, ServiceName as service, StatusCode as level, round(Duration / 1e6) as duration, SpanName',
+    eventAttributesExpression: 'SpanAttributes',
+    serviceNameExpression: 'ServiceName',
+    resourceAttributesExpression: 'ResourceAttributes',
+    durationExpression: 'Duration',
+    durationPrecision: 9,
+    parentSpanIdExpression: 'ParentSpanId',
+    spanIdExpression: 'SpanId',
+    spanKindExpression: 'SpanKind',
+    spanNameExpression: 'SpanName',
+    traceIdExpression: 'TraceId',
+    statusCodeExpression: 'StatusCode',
+    statusMessageExpression: 'StatusMessage',
+    spanEventsValueExpression: 'Events',
+    logSourceId: 'logs',
+    metricSourceId: 'metrics',
+  },
+  logs: {
+    name: 'Logs',
+    kind: 'log',
+    from: { databaseName: 'default', tableName: 'otel_logs' },
+    timestampValueExpression: 'Timestamp',
+    displayedTimestampValueExpression: 'Timestamp',
+    implicitColumnExpression: 'Body',
+    defaultTableSelectExpression:
+      'Timestamp, ServiceName as service, SeverityText as level, Body',
+    eventAttributesExpression: 'LogAttributes',
+    serviceNameExpression: 'ServiceName',
+    resourceAttributesExpression: 'ResourceAttributes',
+    bodyExpression: 'Body',
+    severityTextExpression: 'SeverityText',
+    spanIdExpression: 'SpanId',
+    traceIdExpression: 'TraceId',
+    traceSourceId: 'traces',
+    metricSourceId: 'metrics',
+  },
+  metrics: {
+    name: 'Metrics',
+    kind: 'metric',
+    from: { databaseName: 'default', tableName: '' },
+    timestampValueExpression: 'TimeUnix',
+    resourceAttributesExpression: 'ResourceAttributes',
+    metricTables: {
+      gauge: 'otel_metrics_gauge',
+      histogram: 'otel_metrics_histogram',
+      sum: 'otel_metrics_sum',
+      summary: 'otel_metrics_summary',
+      'exponential histogram': '',
+    },
+  },
+};
+
+const viewerConnection = {
+  id: 'local',
+  name: 'Local',
+  username: credentials.CLICKHOUSE_USER,
+  password: credentials.CLICKHOUSE_PASSWORD,
+};
+
+/** The script from which the page of ClickStack reads its settings. */
+const viewerSettings = `window.__ENV = {
+  NEXT_PUBLIC_HDX_LOCAL_DEFAULT_CONNECTIONS: JSON.stringify([
+    { ...${JSON.stringify(viewerConnection)}, host: location.origin },
+  ]),
+  NEXT_PUBLIC_HDX_LOCAL_DEFAULT_SOURCES: JSON.stringify(${JSON.stringify(
+    Object.entries(viewerSources).map(([id, source]) => ({
+      id,
+      connection: viewerConnection.id,
+      ...source,
+    })),
+    null,
+    2,
+  )}),
+};`;
+
+const refusal = (header: string, value: string, answer: string) => `    <rule>
+      <headers><${header}>${value}</${header}></headers>
+      <handler>
+        <type>static</type>
+        <status>403</status>
+        <response_content>${answer}</response_content>
+      </handler>
+    </rule>
+`;
+
+/** ClickHouse takes the first rule that matches. */
+const refusals = [
+  refusal('Sec-Fetch-Site', 'cross-site', 'Another site may not read this.'),
+  // A domain name that leads to 127.0.0.1 is DNS rebinding.
+  refusal(
+    'Host',
+    String.raw`regex:.*([A-Za-z].*\.|\..*[A-Za-z]).*`,
+    'Open it at 127.0.0.1.',
+  ),
+].join('');
+
+/** Compose interpolates a $ in this text. */
+const viewerConfig = `<clickhouse>
+  <http_handlers>
+${refusals}    <rule>
+      <url>/__ENV.js</url>
+      <methods>GET</methods>
+      <handler>
+        <type>static</type>
+        <content_type>application/javascript</content_type>
+        <response_content><![CDATA[${viewerSettings}]]></response_content>
+      </handler>
+    </rule>
+    <defaults/>
+  </http_handlers>
+</clickhouse>
+`;
+
 const healthcheck = (
   test: string[],
   start_interval: string,
@@ -78,25 +215,39 @@ const healthcheck = (
   start_interval,
 });
 
-/** portless compose moves the port of each service that it routes, and .mcp.json names the one of the MCP server. */
+/** portless compose moves the port of each service that it routes, and .mcp.json and the address of the viewer name a fixed one. */
 const notRouted = { 'portless.enable': 'false' };
+
+/** What gives the database of the telemetry its UI. */
+export const viewer = {
+  service: database,
+  comment:
+    'Never lower mem_limit: at 256m ClickHouse loses data while its health check passes. Its password is public, so the port stays on 127.0.0.1, and viewer.xml keeps web pages out.',
+  config: { name: `${database}-viewer`, content: viewerConfig },
+  mount: {
+    source: `${database}-viewer`,
+    target: '/etc/clickhouse-server/config.d/viewer.xml',
+  },
+  port: `127.0.0.1:\${${uiPortVariable}:-0}:8123`,
+  labels: notRouted,
+};
 
 const afterDatabase = {
   depends_on: { [database]: { condition: 'service_healthy' } },
 };
 
-/** ClickStack without its UI (ADR 0043 decision 9): the settings are those of the probe that measured it. */
+/** ClickStack, whose UI ClickHouse serves at /clickstack (ADR 0043 decision 9): the settings are those of the probes that measured it. */
 const services: ComposeService[] = [
   {
     name: database,
     generator: 'node-app',
     profile,
-    comment:
-      'Never lower mem_limit: at 256m ClickHouse loses data while its health check passes.',
+    comment: viewer.comment,
     volumes: [database],
     configs: {
       [`${database}-server`]: serverConfig,
       [`${database}-users`]: usersConfig,
+      [viewer.config.name]: viewer.config.content,
     },
     definition: {
       image: 'clickhouse/clickhouse-server:latest-alpine',
@@ -111,7 +262,10 @@ const services: ComposeService[] = [
           source: `${database}-users`,
           target: '/etc/clickhouse-server/users.d/telemetry.xml',
         },
+        viewer.mount,
       ],
+      ports: [viewer.port],
+      labels: viewer.labels,
       volumes: [`${database}:/var/lib/clickhouse`],
       healthcheck: healthcheck(
         ['wget', '-qO-', 'http://127.0.0.1:8123/ping'],
@@ -185,7 +339,7 @@ export function addTelemetry(tree: Tree): string[] {
   return [];
 }
 
-/** Gives the MCP server its port of this machine, and an agent the entry that names it. Returns what to do by hand. */
+/** Gives the MCP server and the viewer their ports of this machine, and an agent the entry that names the first. Returns what to do by hand. */
 export async function publishTelemetry(tree: Tree): Promise<string[]> {
   const port = await hostPort(tree, {
     variable: mcpPortVariable,
@@ -193,8 +347,17 @@ export async function publishTelemetry(tree: Tree): Promise<string[]> {
     project: 'the MCP server of the telemetry',
   });
   addSwitches(tree, profile, `${mcpPortVariable}=${port}\n`);
+  // After the switch above, because a draw leaves out the ports of the root env files.
+  addSwitches(tree, profile, `${uiPortVariable}=${await viewerPort(tree)}\n`);
   return addMcpEntry(tree, port);
 }
+
+/** The port of this machine that the viewer has or gets. */
+export const viewerPort = (tree: Tree): Promise<number> =>
+  hostPort(tree, {
+    variable: uiPortVariable,
+    project: 'the viewer of the telemetry',
+  });
 
 /** Keeps portless compose off the MCP server that is there. Returns what to do by hand. */
 export function keepMcpPort(tree: Tree): string | undefined {

@@ -22,6 +22,7 @@ import { drawPort, hostPorts } from '../../generators/host-port.ts';
 import {
   mcpPortVariable,
   publishTelemetry,
+  uiPortVariable,
 } from '../../generators/node-app/image/telemetry.ts';
 import { hostPortVariable } from '../../generators/node-app/node-app.ts';
 import { portVariable as databasePortVariable } from '../../generators/prisma/stack.ts';
@@ -106,8 +107,13 @@ export default async function drawHostPorts(
     const own = envEntry(example, variable);
     if (own === undefined && variable === mcpPortVariable) {
       steps.push(...(await publishTelemetry(tree)));
-      moves.push(`${variable} is new`);
-      addVariable(movedVariables, '.env', variable);
+      const added = [variable, uiPortVariable].filter(
+        (key) => envEntry(example, key) === undefined,
+      );
+      for (const key of added) {
+        moves.push(`${key} is new`);
+        addVariable(movedVariables, '.env', key);
+      }
       continue;
     }
     if (own === undefined) continue;

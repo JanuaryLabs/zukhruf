@@ -447,6 +447,10 @@
     "sdk-trace-3-2-0-in-project-manifests": {
       "description": "@opentelemetry/sdk-trace moves to 3.2.0 in each project's package.json that declares it, with the root package.json (#11901).",
       "implementation": "./dist/migrations/update-0-8-70/move-peers-in-project-manifests.js"
+    },
+    "add-trace-viewer": {
+      "description": "The local telemetry serves the UI of ClickStack, where a person reads the traces, the logs and the metrics in a browser (#11951, ADR 0043): http://127.0.0.1:<TELEMETRY_UI_PORT>/clickstack/search?source=traces, with no sign-in, while the profile telemetry runs. In compose.yml, telemetry-clickhouse gets the config telemetry-clickhouse-viewer, a port on 127.0.0.1 and the label portless.enable: 'false', and keeps each other key that you changed. The root .env.example and .env get a drawn TELEMETRY_UI_PORT; Git does not carry a .env, so copy the line into the .env of each other clone, or Docker gives the UI a random port. Start a running stack again. A telemetry-clickhouse with no list of configs, with a port 8123 of its own, with labels that are no map or with an anchor stays, with one next step that gives the keys to add, and then no port is written. A compose.yml with no telemetry-clickhouse, or with the viewer, stays with no step.",
+      "implementation": "./dist/migrations/add-trace-viewer/add-trace-viewer.js"
     }
   },
   "packageJsonUpdates": {

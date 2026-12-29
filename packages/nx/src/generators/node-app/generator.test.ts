@@ -473,7 +473,10 @@ test('--bundler=esbuild gives the files that no option gives', async () => {
   const tree = generatorTree();
   const other = generatorTree();
   for (const each of [tree, other])
-    each.write('.env.example', 'TELEMETRY_MCP_PORT=29000\n');
+    each.write(
+      '.env.example',
+      'TELEMETRY_MCP_PORT=29000\nTELEMETRY_UI_PORT=29001\n',
+    );
 
   await nodeAppGenerator(tree, { directory: 'apps/backend', port: 4100 });
   await nodeAppGenerator(other, {

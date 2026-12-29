@@ -40,6 +40,12 @@ async function before(): Promise<Tree> {
     scope: 'workspace',
     port: 3000,
   });
+  // 0.8.850 wrote no viewer.
+  for (const path of ['.env.example', '.env'])
+    tree.write(
+      path,
+      generatedFile(tree, path).replace(/^TELEMETRY_UI_PORT=.*\n/m, ''),
+    );
   return tree;
 }
 
@@ -483,13 +489,14 @@ test('a telemetry MCP server with no port, as add-local-telemetry writes it, get
   const { nextSteps } = await drawHostPorts(tree);
 
   const port = drawn(tree, 'TELEMETRY_MCP_PORT');
+  assert.notEqual(drawn(tree, 'TELEMETRY_UI_PORT'), port);
   assert.match(
     generatedFile(tree, '.mcp.json'),
     new RegExp(`"url": "http://127\\.0\\.0\\.1:${port}/mcp"`),
   );
   assert.match(
     nextSteps[0] ?? '',
-    /, TELEMETRY_MCP_PORT is new\), .* the root \.env \(BACKEND_PORT, DATABASE_PORT, TELEMETRY_MCP_PORT\)/,
+    /, TELEMETRY_MCP_PORT is new, TELEMETRY_UI_PORT is new\), .* the root \.env \(BACKEND_PORT, DATABASE_PORT, TELEMETRY_MCP_PORT, TELEMETRY_UI_PORT\)/,
   );
 });
 
