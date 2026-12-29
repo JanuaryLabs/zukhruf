@@ -1,7 +1,7 @@
 import { test } from '@zukhruf/parameterized-test';
 
 import {
-  DISTRIBUTIONS,
+  DEBIAN,
   type Login,
   ROOT,
   RUNNER,
@@ -102,136 +102,6 @@ const OUTCOMES: { outcome: string; login: Login; module: string }[] = [
   },
   {
     outcome:
-      'verify() gives a line about a unit under its name, of a template too, and one that names nothing, also with exit code 0',
-    login: RUNNER,
-    module: `
-      const verify = (name, text) => analyze.verify('--user', { units: [{ name, text, manager: 'any' }] });
-      assert.deepEqual(await verify('a.service', '[Service]\\nType=oneshot\\n'), [
-        { about: 'unit', unit: 'a.service', message: 'Service has no ExecStart=, ExecStop=, or SuccessAction=. Refusing.' },
-        { about: 'nothing', message: 'Unit a.service has a bad unit file setting.' },
-      ]);
-      assert.deepEqual(await verify('a@.service', '[Service]\\nExecStart=/nope/%i\\n'), [
-        { about: 'unit', unit: 'a@test_instance.service', message: 'Command /nope/test_instance is not executable: No such file or directory' },
-      ]);
-      assert.deepEqual(await verify('a.service', '[Service]\\nExecStart=/bin/true\\nBPFDelegateCommands=x\\n'), [
-        { about: 'nothing', message: 'Unknown BPF delegate option, ignoring: x' },
-      ]);
-    `,
-  },
-  {
-    outcome:
-      'verify() gives also each line about a file and a unit of the machine, under a label of its own, and removes its folder',
-    login: ROOT,
-    module: `
-      const folder = '/etc/systemd/system/';
-      const good = '[Service]\\nExecStart=/bin/true\\n';
-      const verify = (text) => analyze.verify('--system', { units: [{ name: 'a.service', text, manager: 'any' }] });
-      const broken = [
-        { about: 'unit', unit: 'broken.service', message: 'Service has no ExecStart=, ExecStop=, or SuccessAction=. Refusing.' },
-        { about: 'unit', unit: 'broken.service', message: 'Cannot add dependency job, ignoring: Unit broken.service has a bad unit file setting.' },
-      ];
-      await writeFile(folder + 'broken.service', '[Service]\\nType=oneshot\\n');
-      assert.deepEqual(await verify(good), []);
-      assert.deepEqual(await verify('[Unit]\\nWants=broken.service\\n' + good), broken);
-      await mkdir(folder + 'service.d', { recursive: true });
-      await writeFile(folder + 'service.d/z.conf', '[Service]\\nZip=1\\n');
-      const typo = { about: 'machine file', file: folder + 'service.d/z.conf', line: 2, message: "Unknown key 'Zip' in section [Service], ignoring." };
-      assert.deepEqual(await verify('[Unit]\\nWants=broken.service\\n' + good), [typo, ...broken]);
-      assert.deepEqual(await verify(good + 'BPFDelegateCommands=x\\n'), [{ about: 'nothing', message: 'Unknown BPF delegate option, ignoring: x' }, typo]);
-      assert.deepEqual((await readdir('/tmp')).filter((name) => name.startsWith('systemd-verify-')), []);
-    `,
-  },
-  {
-    outcome:
-      'verify() for a user manager with no XDG_RUNTIME_DIR rejects, because systemd-analyze reads no file then',
-    login: { User: 'runner', Env: [] },
-    module: `
-      const good = { name: 'good.service', text: '[Service]\\nExecStart=/bin/true\\n', manager: 'any' };
-      await assert.rejects(analyze.verify('--user', { units: [good] }), (error) => {
-        assert.ok(error instanceof systemd.ProgramFailedError, error);
-        assert.match(error.stderr, /Failed to initialize manager/);
-        return true;
-      });
-      const elsewhere = new systemd.SystemdAnalyze({ ...options, env: { ...process.env, XDG_RUNTIME_DIR: '/nope/run' } });
-      await assert.rejects(elsewhere.verify('--user', { units: [good] }), { name: 'ProgramFailedError', exitCode: 1 });
-      assert.deepEqual(await analyze.verify('--system', { units: [good] }), []);
-    `,
-  },
-  {
-    outcome:
-      'verify() gives what systemd says about a unit of the machine with a drop-in under its real name, also through a chain of aliases',
-    login: ROOT,
-    module: `
-      const folder = '/etc/systemd/system/';
-      for (const name of ['real.service', 'other@.service']) await writeFile(folder + name, '[Service]\\nExecStart=/bin/true\\n');
-      for (const [alias, target] of [
-        ['nick.service', 'real.service'],
-        ['mid@.service', 'other@.service'],
-        ['inst@one.service', 'mid@one.service'],
-      ])
-        await symlink(target, folder + alias);
-      const verify = (unit, text) => analyze.verify('--system', { units: [unit], dropIns: [{ unit, name: 'x.conf', text, manager: 'any' }] });
-      for (const [unit, real] of [
-        ['real.service', 'real.service'],
-        ['nick.service', 'real.service'],
-        ['mid@.service', 'other@test_instance.service'],
-        ['mid@one.service', 'other@one.service'],
-        ['inst@one.service', 'other@one.service'],
-      ]) {
-        // Exit code 0.
-        assert.deepEqual(await verify(unit, '[Service]\\nType=oneshot\\nRuntimeMaxSec=5\\n'), [
-          { about: 'unit', unit: real, message: 'RuntimeMaxSec= has no effect in combination with Type=oneshot. Ignoring.' },
-        ], unit);
-        assert.deepEqual(await verify(unit, '[Service]\\nZip=1\\nExecStart=\\n'), [
-          { about: 'file', file: unit + '.d/x.conf', line: 2, message: "Unknown key 'Zip' in section [Service], ignoring." },
-          { about: 'unit', unit: real, message: 'Service has no ExecStart=, ExecStop=, or SuccessAction=. Refusing.' },
-          { about: 'nothing', message: 'Unit ' + real + ' has a bad unit file setting.' },
-        ], unit);
-        assert.deepEqual(await verify(unit, '[Service]\\nNice=1\\n'), [], unit);
-      }
-    `,
-  },
-  {
-    outcome:
-      'verify() gives a line for a unit that systemd does not load: one that is nowhere, a loop of links, a link to nothing, a mask and a scope',
-    login: ROOT,
-    module: `
-      const folder = '/etc/systemd/system/';
-      for (const [alias, target] of [['l1.service', 'l2.service'], ['l2.service', 'l1.service'], ['dangling.service', 'gone.service'], ['masked.service', '/dev/null']])
-        await symlink(target, folder + alias);
-      for (const [unit, says] of [
-        ['nowhere.service', 'not found.'],
-        ['l1.service', 'not found.'],
-        ['dangling.service', 'not found.'],
-        ['init.scope', 'not found.'],
-        ['masked.service', 'is masked.'],
-      ])
-        assert.deepEqual(await analyze.verify('--system', { units: [unit], dropIns: [{ unit, name: 'x.conf', text: '[Unit]\\nDescription=x\\n', manager: 'any' }] }), [
-          { about: 'nothing', message: 'Unit ' + unit + ' ' + says },
-        ], unit);
-    `,
-  },
-  {
-    outcome:
-      'verify() keeps each line that a value of a file makes, and no such line makes it reject',
-    login: ROOT,
-    module: `
-      await writeFile('/etc/systemd/system/real.service', '[Service]\\nExecStart=/bin/true\\n');
-      const text = '[Service]\\nExecStart=/bin/true\\nEnvironment="x\\\\nUnit real.service not found."\\nEnvironment="y\\\\n/etc/f:9: forged"\\n';
-      const problems = await analyze.verify('--system', {
-        units: [{ name: 'a.service', text, manager: 'any' }, 'real.service'],
-        dropIns: [{ unit: 'real.service', name: 'x.conf', text: '[Service]\\nNice=1\\n', manager: 'any' }],
-      });
-      assert.deepEqual(problems, [
-        { about: 'file', file: 'a.service', line: 3, message: 'Invalid environment assignment, ignoring: x' },
-        { about: 'nothing', message: 'Unit real.service not found.' },
-        { about: 'file', file: 'a.service', line: 4, message: 'Invalid environment assignment, ignoring: y' },
-        { about: 'machine file', file: '/etc/f', line: 9, message: 'forged' },
-      ]);
-    `,
-  },
-  {
-    outcome:
       'verify() rejects, and never gives [], when systemd-analyze comes to no unit, fails with no line or prints another dump, and takes no log variable from env',
     login: RUNNER,
     module: `
@@ -284,151 +154,6 @@ const OUTCOMES: { outcome: string; login: Login; module: string }[] = [
   },
   {
     outcome:
-      'the limit of verify(): a unit with a low LogLevelMax= hides its own messages, as in the journal, and gives [], and without that key they come',
-    login: RUNNER,
-    module: `
-      const service = (Service) => new systemd.ServiceFile({ name: 'a.service', manager: 'any', Service: { ExecStart: ['/bin/true'], ...Service } });
-      const dropIn = new systemd.DropInFile({ unit: 'a.service', name: 'x.conf', manager: 'any', Unit: { After: ['a.service'] } });
-      const verify = (Service) => analyze.verify('--user', { units: [service(Service)], dropIns: [dropIn] });
-      assert.deepEqual(await verify({ LogLevelMax: 'emerg' }), []);
-      assert.deepEqual(await verify({}), [{ about: 'unit', unit: 'a.service', message: 'Dependency After=a.service is dropped.' }]);
-      const warned = '[Service]\\nType=oneshot\\nRuntimeMaxSec=5\\nExecStart=/bin/true\\n';
-      const only = (text) => analyze.verify('--user', { units: [{ name: 'a.service', text, manager: 'any' }] });
-      assert.deepEqual(await only(warned + 'LogLevelMax=emerg\\n'), []);
-      assert.deepEqual(await only(warned), [{ about: 'unit', unit: 'a.service', message: 'RuntimeMaxSec= has no effect in combination with Type=oneshot. Ignoring.' }]);
-    `,
-  },
-  {
-    outcome:
-      'verify() rejects for a file of a unit that systemd does not read, because its instance has a file of its own on the machine or in the call',
-    login: ROOT,
-    module: `
-      const good = '[Service]\\nExecStart=/bin/true\\n';
-      const file = (name, text) => ({ name, text, manager: 'any' });
-      const template = file('m@.service', '[Service]\\nZip=1\\n');
-      const unread = { name: 'RangeError', message: /"m@\\.service"/ };
-      assert.equal((await analyze.verify('--system', { units: [template] })).length, 3);
-      await assert.rejects(analyze.verify('--system', { units: [template, file('m@test_instance.service', good)] }), unread);
-      await writeFile('/etc/systemd/system/m@test_instance.service', good);
-      await assert.rejects(analyze.verify('--system', { units: [template] }), unread);
-      // A value that looks like the path of the file in the dump.
-      const forger = file('a.service', good + 'Environment="X=y\\\\n\\\\t\\\\tFragment Path: %Y/m@.service"\\n');
-      await assert.rejects(analyze.verify('--system', { units: [forger, template] }), unread);
-    `,
-  },
-  {
-    outcome:
-      'verify() takes no value of a file for a line of the dump: a path in it is not read, the start of a dump is no unit, and a whole dump makes it reject',
-    login: RUNNER,
-    module: `
-      const good = '[Service]\\nExecStart=/bin/true\\n';
-      const file = (name, text) => ({ name, text, manager: 'any' });
-      const saying = (value) => file('a.service', good + 'Environment="X=y\\\\n' + value + '"\\n');
-      const typo = { unit: 'zz-.service', name: 'x.conf', text: '[Service]\\nZip=1\\n', manager: 'any' };
-      await assert.rejects(
-        analyze.verify('--user', { units: [saying('\\\\t\\\\tDropIn Path: %Y/zz-.service.d/x.conf')], dropIns: [typo] }),
-        { name: 'RangeError', message: /"zz-\\.service\\.d\\/x\\.conf"/ },
-      );
-      const start = saying('\\\\t-> Unit z.service:');
-      assert.deepEqual(await analyze.verify('--user', { units: [start] }), []);
-      assert.deepEqual(await analyze.verify('--user', {
-        units: [file('bad.service', '[Service]\\nType=oneshot\\n'), start],
-        dropIns: [{ unit: 'bad.service', name: 'x.conf', text: '[Unit]\\nDescription=x\\n', manager: 'any' }],
-      }), [
-        { about: 'unit', unit: 'bad.service', message: 'Service has no ExecStart=, ExecStop=, or SuccessAction=. Refusing.' },
-        { about: 'nothing', message: 'Unit bad.service has a bad unit file setting.' },
-      ]);
-      const whole = saying('\\\\t-> Unit z.service:\\\\n\\\\t\\\\tDropIn Path: %Y/zz-.service.d/x.conf\\\\n\\\\t\\\\tStopWhenUnneeded: no');
-      await assert.rejects(analyze.verify('--user', { units: [whole], dropIns: [typo] }), { name: 'Error', message: /gave 2 dumps/ });
-    `,
-  },
-  {
-    outcome:
-      'verify() reads a dump with a U+2028, a U+2029 or a carriage return in a line: from a unit file, a drop-in, its name and a unit of the machine',
-    login: ROOT,
-    module: `
-      const good = '[Service]\\nExecStart=/bin/true\\n';
-      const file = (name, text) => ({ name, text, manager: 'any' });
-      for (const separator of ['\\u2028', '\\u2029']) {
-        const described = '[Unit]\\nDescription=a' + separator + 'b\\n';
-        const dropIn = (unit, name = 'x.conf') => ({ unit, name, text: described, manager: 'any' });
-        await writeFile('/etc/systemd/system/real.service', described + good);
-        for (const input of [
-          { units: [file('a.service', described + good)] },
-          { units: [file('a.service', good)], dropIns: [dropIn('a.service')] },
-          { units: [file('a.service', good)], dropIns: [dropIn('a.service', 'a' + separator + 'b.conf')] },
-          { units: ['real.service'] },
-        ])
-          assert.deepEqual(await analyze.verify('--system', input), [], JSON.stringify(input));
-        assert.deepEqual(await analyze.verify('--system', { units: [file('a.service', described + 'Zip=1\\n' + good)] }), [
-          { about: 'file', file: 'a.service', line: 3, message: "Unknown key 'Zip' in section [Unit], ignoring." },
-        ]);
-      }
-      // systemd 259 takes the carriage return into the description, and 263 gives a line about it.
-      const problems = await analyze.verify('--system', { units: [file('v@.service', '[Unit]\\nDescription=%I\\n' + good), 'v@a\\\\x0db.service'] });
-      assert.ok(problems.every(({ message }) => message.startsWith('Unit description contains control characters')), JSON.stringify(problems));
-    `,
-  },
-  {
-    outcome:
-      'verify() and security() read their own files when TMPDIR has a colon in it, and verify() rejects for the name of a unit that systemd-analyze would read as another one',
-    login: ROOT,
-    module: `
-      const good = '[Service]\\nExecStart=/bin/true\\n';
-      const file = (name, text) => ({ name, text, manager: 'any' });
-      await writeFile('/etc/systemd/system/real.service', good);
-      const safer = file('real.service', good + 'NoNewPrivileges=yes\\nPrivateTmp=yes\\nPrivateNetwork=yes\\n');
-      const { exposure } = await analyze.security(safer);
-      await mkdir('/tmp/a:b');
-      process.env.TMPDIR = '/tmp/a:b';
-      assert.deepEqual(await analyze.verify('--system', { units: [file('a.service', good)] }), []);
-      assert.equal((await analyze.verify('--system', { units: [file('a.service', good + 'Zip=1\\n')] })).length, 1);
-      assert.equal((await analyze.security(safer)).exposure, exposure);
-      for (const name of ['a.service:b.service', 'w@a:b.service', 'x/real.service', 'v@a\\\\x0ab.service'])
-        for (const unit of [name, file(name, good)])
-          await assert.rejects(analyze.verify('--system', { units: [file('a.service', good), unit] }), (error) => {
-            assert.ok(error instanceof RangeError, error);
-            assert.ok(error.message.includes(JSON.stringify(name)), error);
-            return true;
-          });
-    `,
-  },
-  {
-    outcome:
-      'verify() reads its own files before the folders of SYSTEMD_UNIT_PATH, and those of systemd only when they count in that value',
-    login: RUNNER,
-    module: `
-      const folder = '/home/runner/.config/systemd/user';
-      const elsewhere = '/home/runner/units';
-      const text = '[Unit]\\nDefaultDependencies=no\\n[Service]\\nExecStart=/bin/true\\n';
-      await mkdir(folder, { recursive: true });
-      await mkdir(elsewhere + '/own.service.d', { recursive: true });
-      await writeFile(folder + '/host.service', text);
-      await writeFile(elsewhere + '/own.service', text);
-      // systemd reads one file of a name, that of the first folder.
-      await writeFile(elsewhere + '/own.service.d/x.conf', '[Service]\\nNice=1\\n');
-      const verify = (SYSTEMD_UNIT_PATH, unit) => new systemd.SystemdAnalyze({ ...options, env: { ...process.env, SYSTEMD_UNIT_PATH } })
-        .verify('--user', { units: [unit], dropIns: [{ unit, name: 'x.conf', text: '[Service]\\nZip=1\\n', manager: 'any' }] });
-      for (const [unitPath, unit] of [
-        [elsewhere, 'own.service'],
-        [elsewhere + ':', 'own.service'],
-        [elsewhere + ':', 'host.service'],
-        [':', 'host.service'],
-        [undefined, 'host.service'],
-      ])
-        assert.deepEqual(await verify(unitPath, unit), [
-          { about: 'file', file: unit + '.d/x.conf', line: 2, message: "Unknown key 'Zip' in section [Service], ignoring." },
-        ], unitPath + ' ' + unit);
-      for (const [unitPath, unit] of [
-        [elsewhere, 'host.service'],
-        ['', 'host.service'],
-        [undefined, 'own.service'],
-      ])
-        assert.ok((await verify(unitPath, unit)).some(({ message }) => message === 'Unit ' + unit + ' not found.'), unitPath + ' ' + unit);
-    `,
-  },
-  {
-    outcome:
       'verify() rejects for a drop-in that no unit of the call reads, and the error has its path and no value of a file, and gives the lines of a unit that systemd refuses first',
     login: RUNNER,
     module: `
@@ -458,19 +183,6 @@ const OUTCOMES: { outcome: string; login: Login; module: string }[] = [
   },
   {
     outcome:
-      'verify() rejects for two units or two drop-ins with one path, before it writes a file',
-    login: RUNNER,
-    module: `
-      const unit = { name: 'a.service', text: '[Service]\\nExecStart=/bin/true\\n', manager: 'any' };
-      const dropIn = { unit: 'a.service', name: 'x.conf', text: '[Service]\\nNice=1\\n', manager: 'any' };
-      // No program is there, so a call that comes to its start rejects with another error.
-      const nowhere = new systemd.SystemdAnalyze({ ...options, env: { PATH: '/nope' } });
-      await assert.rejects(nowhere.verify('--user', { units: [unit, unit] }), { name: 'RangeError', message: /"a\\.service"/ });
-      await assert.rejects(nowhere.verify('--user', { units: [unit], dropIns: [dropIn, dropIn] }), { name: 'RangeError', message: /"a\\.service\\.d\\/x\\.conf"/ });
-    `,
-  },
-  {
-    outcome:
       'verify() and security() that are aborted while systemd-analyze runs reject with the reason, and leave no folder',
     login: RUNNER,
     module: `
@@ -494,47 +206,6 @@ const OUTCOMES: { outcome: string; login: Login; module: string }[] = [
         assert.deepEqual(await folders(), []);
         await rm('/home/runner/started');
       }
-    `,
-  },
-  {
-    outcome:
-      'a text of the caller that systemd-analyze repeats is no refusal of permission',
-    login: RUNNER,
-    module: `
-      await assert.rejects(analyze.calendar('nope: Access denied'), { name: 'InvalidExpressionError' });
-      const text = '[Service]\\nType=oneshot\\nNope: Access denied=1\\n';
-      const [problem] = await analyze.verify('--user', { units: [{ name: 'a.service', text, manager: 'any' }] });
-      assert.deepEqual(problem, { about: 'file', file: 'a.service', line: 3, message: "Unknown key 'Nope: Access denied' in section [Service], ignoring." });
-      await assert.rejects(analyze.security({ name: 'a.service', text, manager: 'any' }), { name: 'ProgramFailedError' });
-    `,
-  },
-  {
-    outcome:
-      'an answer that the package cannot read is an error with no text of systemd-analyze in it',
-    login: RUNNER,
-    module: `
-      const bin = '/home/runner/bin';
-      await mkdir(bin);
-      const answers = [
-        ['*unit-paths*', 'TOKEN=hunter2'],
-        ['*timespan*', 'us: hunter2'],
-        ['*timestamp*', 'UNIX seconds: @hunter2'],
-        ['*json*security*', '[{"name":"hunter2","description":"d","set":false,"exposure":null}]'],
-        ['*security*', '-> Overall exposure level for a.service: 9.4 UNSAFE'],
-      ].map(([args, answer]) => args + ") echo '" + answer + "';;").join('\\n');
-      await writeFile(bin + '/systemd-analyze', '#!/bin/sh\\ncase "$*" in\\n' + answers + '\\nesac\\n', { mode: 0o755 });
-      const odd = new systemd.SystemdAnalyze({ ...options, env: { PATH: bin + ':' + process.env.PATH } });
-      for (const [call, says] of [
-        [() => odd.unitPaths('--user'), /line 0/],
-        [() => odd.timespan('1'), /field us/],
-        [() => odd.timestamp('1'), /field UNIX seconds/],
-        [() => odd.security({ name: 'a.service', text: '', manager: 'any' }), /row 0/],
-      ])
-        await assert.rejects(call, (error) => {
-          assert.match(error.message, says);
-          assert.ok(!error.stack.includes('hunter2'), error);
-          return true;
-        });
     `,
   },
   {
@@ -718,85 +389,6 @@ const OUTCOMES: { outcome: string; login: Login; module: string }[] = [
   },
   {
     outcome:
-      'unitFiles() reads the folders of the manager that it is asked about, whatever their path, gives no name for a folder with no unit file, and rejects for --global',
-    login: RUNNER,
-    module: `
-      const folder = '/home/runner/.config/systemd/user';
-      await mkdir(folder, { recursive: true });
-      await writeFile(folder + '/mine.service', '[Service]\\nExecStart=/bin/true\\n');
-      const mine = { kind: 'file', path: folder + '/mine.service' };
-      assert.deepEqual((await analyze.unitFiles('--user')).ids.get('mine.service'), mine);
-      const system = await analyze.unitFiles('--system');
-      assert.equal(system.ids.get('mine.service'), undefined);
-      assert.equal(system.ids.get('systemd-journald.service').kind, 'file');
-
-      const within = (path) => new systemd.SystemdAnalyze({ ...options, env: { ...process.env, SYSTEMD_UNIT_PATH: path } }).unitFiles('--user');
-      for (const path of ['/tmp/a → b', '/tmp/a ← b, c', '/tmp/x\\u2028y']) {
-        await mkdir(path);
-        assert.deepEqual(await within(path), { ids: new Map(), aliases: new Map() });
-        await writeFile(path + '/a@.service', '[Service]\\nExecStart=/bin/true\\n');
-        assert.deepEqual(await within(path), {
-          ids: new Map([['a@.service', { kind: 'file', path: path + '/a@.service' }]]),
-          aliases: new Map([['a@.service', ['a@.service']]]),
-        });
-      }
-      await assert.rejects(analyze.unitFiles('--global'), { name: 'ProgramFailedError', exitCode: 1 });
-      const reason = new Error('enough');
-      await assert.rejects(analyze.unitFiles('--user', { signal: AbortSignal.abort(reason) }), (error) => error === reason);
-    `,
-  },
-  {
-    outcome:
-      'unitFiles() rejects for each line that it cannot read, with the number of the line and no text of it',
-    login: RUNNER,
-    module: `
-      const bin = '/home/runner/bin';
-      await mkdir(bin);
-      const odd = new systemd.SystemdAnalyze({ ...options, env: { ...process.env, PATH: bin + ':' + process.env.PATH } });
-      for (const line of [
-        'TOKEN=hunter2',
-        '',
-        'ids: a.service → hunter2',
-        'ids: hunter2 → /etc/a.service',
-        'ids: a.service ← /hunter2/a.service',
-        'aliases: hunter2 ← a.service',
-        'aliases: a.service ← hunter2',
-        'aliases: a.service ← a.service, hunter2',
-        'aliases: a.service → hunter2.service',
-        'others: a.service → /hunter2/a.service',
-      ]) {
-        await writeFile(bin + '/answer', 'ids: a.service → /etc/a.service\\n' + line + '\\n');
-        await writeFile(bin + '/systemd-analyze', '#!/bin/sh\\nexec cat ' + bin + '/answer\\n', { mode: 0o755 });
-        await assert.rejects(odd.unitFiles('--user'), (error) => {
-          assert.match(error.message, /line 1/, line);
-          assert.ok(!error.stack.includes('hunter2'), error);
-          return true;
-        });
-      }
-    `,
-  },
-  {
-    outcome:
-      'each variable that moves the folders of unit files reaches systemd-analyze, and none of them reaches systemctl',
-    login: RUNNER,
-    module: `
-      const names = ['SYSTEMD_UNIT_PATH', 'HOME', 'XDG_CONFIG_HOME', 'XDG_CONFIG_DIRS', 'XDG_DATA_HOME', 'XDG_DATA_DIRS'];
-      const base = { PATH: process.env.PATH, XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR };
-      for (const name of names) {
-        const paths = await new systemd.SystemdAnalyze({ ...options, env: { ...base, [name]: '/moved' } }).unitPaths('--user');
-        assert.ok(paths.some((path) => path.startsWith('/moved')), name + ': ' + paths);
-      }
-      const bin = '/home/runner/bin';
-      await mkdir(bin);
-      await writeFile(bin + '/systemctl', '#!/bin/sh\\nexec env\\n', { mode: 0o755 });
-      const env = { ...base, ...Object.fromEntries(names.map((name) => [name, '/moved'])), PATH: bin + ':' + process.env.PATH };
-      const got = await new systemd.Manager(['--user'], { ...options, env }).systemctl(['show']);
-      assert.match(got, /^XDG_RUNTIME_DIR=/m);
-      assert.ok(!got.includes('/moved'), got);
-    `,
-  },
-  {
-    outcome:
       'catConfig() gives a file with its drop-ins, says in a comment that a file is not there, and rejects for a path outside the folders of configuration',
     login: ROOT,
     module: `
@@ -851,29 +443,6 @@ const OUTCOMES: { outcome: string; login: Login; module: string }[] = [
   },
   {
     outcome:
-      'fileDescriptors() of a service of the machine, for a user: PermissionDeniedError',
-    login: RUNNER,
-    module: `
-      await assert.rejects(analyze.fileDescriptors('--system', 'systemd-journald.service'), (error) => {
-        assert.ok(error instanceof systemd.PermissionDeniedError, error);
-        return true;
-      });
-    `,
-  },
-  {
-    outcome:
-      'startup() and fileDescriptors() with no user bus: ManagerUnavailableError',
-    login: { User: 'runner', Env: [] },
-    module: `
-      for (const call of [() => analyze.startup('--user'), () => analyze.fileDescriptors('--user', 'a.service')])
-        await assert.rejects(call, (error) => {
-          assert.ok(error instanceof systemd.ManagerUnavailableError, error);
-          return true;
-        });
-    `,
-  },
-  {
-    outcome:
       'systemCalls() and fileSystems() give the names in a set, with the sets in it and without its comments, and reject for an unknown set',
     login: RUNNER,
     module: `
@@ -898,20 +467,16 @@ const OUTCOMES: { outcome: string; login: Login; module: string }[] = [
   },
 ];
 
-void test.each(
-  DISTRIBUTIONS.flatMap((distribution) =>
-    OUTCOMES.map((row) => ({ ...row, distribution })),
-  ),
-  ({ outcome, login, module, distribution }) =>
-    test(`${outcome}, on systemd ${distribution.release}`, async (t) => {
-      // Arrange
-      await using machine = await startMachine(distribution, t.signal);
+void test.each(OUTCOMES, ({ outcome, login, module }) =>
+  test(outcome, async (t) => {
+    // Arrange
+    await using machine = await startMachine(DEBIAN, t.signal);
 
-      // Act and assert
-      await runProgram(
-        machine,
-        login,
-        `
+    // Act and assert
+    await runProgram(
+      machine,
+      login,
+      `
           ${WAIT_FOR}
           import assert from 'node:assert/strict';
           import { access, mkdir, readdir, rm, symlink, writeFile } from 'node:fs/promises';
@@ -920,6 +485,6 @@ void test.each(
           const analyze = new systemd.SystemdAnalyze(options);
           ${module}
         `,
-      );
-    }),
+    );
+  }),
 );

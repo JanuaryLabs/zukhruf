@@ -1,5 +1,7 @@
 # The class `Manager` knows no unit type, and a handle's type says which connection it has
 
+Tests changed on 2026-12-29 (#11961): of the tests that this document names, these stay: "setProperties() changes a service that runs, and a reload keeps each value and each reset, with `runtime` and without it" in `src/unit.test.ts`; "the verbs of a scope reach its processes, and state() says how it is" in `src/scope.test.ts`; "state() gives the next time of a monotonic timer on CLOCK_MONOTONIC, also after more than a year, and both times of a timer with both" in `src/timer.test.ts`; and "a start and a reload that the system manager refuses to a user: PermissionDeniedError, with exit code 4 and 1 in its cause" in `src/systemctl.test.ts`. The others are deleted. No test shows any more what a handle does not have, or what does not compile.
+
 Status: Accepted 2026-12-25 (backlog #10186).
 
 Decision-makers: Ezz, who asked that the design be composable, extensible and pluggable (2026-12-24: "make sure to comply with house roubles and make sure the design is composabpe and estensiple and plugable"); the session of #10186, on the classes and types that do it.

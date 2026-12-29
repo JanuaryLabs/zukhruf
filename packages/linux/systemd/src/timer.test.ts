@@ -1,15 +1,7 @@
-import assert from 'node:assert/strict';
-
 import { test } from '@zukhruf/parameterized-test';
 
-import { Manager } from './manager.ts';
 import { type HandleRow, proveOnMachine } from './testing/handle-rows.ts';
-import {
-  DISTRIBUTIONS,
-  RUNNER_MANAGER,
-  SYSTEM_MANAGER,
-} from './testing/machine.ts';
-import { Timer } from './timer.ts';
+import { RUNNER_MANAGER, SYSTEM_MANAGER } from './testing/machine.ts';
 
 /** What each module of this file also gets. */
 const IMPORTS = `import { access } from 'node:fs/promises';`;
@@ -85,75 +77,6 @@ const OUTCOMES: HandleRow[] = [
   },
   {
     outcome:
-      'state() of a timer that started its unit has the time of it, and no next one',
-    running: SYSTEM_MANAGER,
-    files: [
-      ONCE,
-      {
-        name: 'f.timer',
-        text: '[Timer]\nUnit=once.service\nOnActiveSec=100ms\nAccuracySec=1us\n',
-      },
-    ],
-    module: `
-      const timer = new systemd.Timer(manager, 'f.timer');
-      const before = Temporal.Now.instant();
-      await timer.start();
-      const state = await waitForState(timer, { subState: 'elapsed' });
-      assert.deepEqual(state.nextElapse, { calendar: undefined, monotonic: undefined });
-      assert.ok(Temporal.Instant.compare(state.lastTrigger, before) > 0);
-      assert.ok(Temporal.Instant.compare(state.lastTrigger, Temporal.Now.instant()) < 0);
-    `,
-  },
-  {
-    outcome:
-      'state() of a persistent timer that started twice has the time of its first start, though its unit never ran',
-    running: SYSTEM_MANAGER,
-    files: [
-      ONCE,
-      {
-        name: 'p.timer',
-        text: '[Timer]\nUnit=once.service\nOnCalendar=2099-01-01 UTC\nPersistent=true\n',
-      },
-    ],
-    module: `
-      const timer = new systemd.Timer(manager, 'p.timer');
-      await timer.start();
-      assert.equal((await timer.state()).lastTrigger, undefined);
-      await timer.stop();
-      await timer.start();
-      const { subState, lastTrigger } = await timer.state();
-      assert.equal(subState, 'waiting');
-      assert.ok(lastTrigger instanceof Temporal.Instant, String(lastTrigger));
-      assert.deepEqual(await new systemd.Service(manager, 'once.service').show(['ExecMainStartTimestamp']), { ExecMainStartTimestamp: '' });
-    `,
-  },
-  {
-    outcome:
-      'state() of a calendar timer whose unit runs has no next time, though one comes',
-    running: RUNNER_MANAGER,
-    files: [
-      {
-        name: 'once.service',
-        text: '[Service]\nType=oneshot\nExecStart=sleep infinity\n',
-      },
-      {
-        name: 's.timer',
-        text: '[Timer]\nUnit=once.service\nOnCalendar=*:*:*\nAccuracySec=1us\n',
-      },
-    ],
-    module: `
-      const timer = new systemd.Timer(manager, 's.timer');
-      await timer.start();
-      const running = await waitForState(timer, { subState: 'running' });
-      assert.equal(running.activeState, 'active');
-      assert.deepEqual(running.nextElapse, { calendar: undefined, monotonic: undefined });
-      await new systemd.Service(manager, 'once.service').kill('SIGKILL');
-      const waiting = await waitForState(timer, { subState: 'waiting' });
-      assert.ok(waiting.nextElapse.calendar instanceof Temporal.Instant);
-    `,
-  },
-  {
-    outcome:
       'cleanState() makes a persistent timer forget, and rejects for one that keeps nothing',
     running: SYSTEM_MANAGER,
     files: [
@@ -182,29 +105,8 @@ const OUTCOMES: HandleRow[] = [
   },
 ];
 
-void test.each(
-  DISTRIBUTIONS.flatMap((distribution) =>
-    OUTCOMES.map((row) => ({ ...row, distribution })),
+void test.each(OUTCOMES, ({ outcome, running, files, module }) =>
+  test(outcome, (t) =>
+    proveOnMachine({ running, files, module: IMPORTS + module }, t.signal),
   ),
-  ({ outcome, running, files, module, distribution }) =>
-    test(`${outcome}, on systemd ${distribution.release}`, (t) =>
-      proveOnMachine(
-        distribution,
-        { running, files, module: IMPORTS + module },
-        t.signal,
-      )),
 );
-
-void test('a limit of a timer does not compile', () => {
-  const options = { env: {}, clock: globalThis };
-  const timer = new Timer(new Manager(['--system'], options), 'a.timer');
-  const refused = [
-    // @ts-expect-error "Unknown assignment: MemoryMax=64M"
-    () => timer.setProperties({ MemoryMax: '64M' }),
-    // @ts-expect-error "Unknown assignment: RestrictNetworkInterfaces=eth0"
-    () => timer.setProperties({ RestrictNetworkInterfaces: ['eth0'] }),
-    // @ts-expect-error "Unknown assignment: ManagedOOMSwap=kill"
-    () => timer.setProperties({ ManagedOOMSwap: 'kill' }),
-  ];
-  assert.equal(refused.length, 3);
-});

@@ -1,5 +1,7 @@
 # `state()` with `wait` asks again on the package's clock, because `systemctl --wait` of 259 loses its signal
 
+Tests changed on 2026-12-29 (#11961): of the tests that this document names, these stay: "state() of a manager that starts is `starting`, and with `wait` it resolves when the start is over" in `src/manager-state.test.ts`; and "Manager.state() with `wait` that is aborted between two looks rejects at once with the reason of its signal" in `src/manager.test.ts`. The others are deleted.
+
 Status: Accepted 2026-12-25 (backlog #10186).
 
 Decision-makers: the session of #10186, from the measurement below.

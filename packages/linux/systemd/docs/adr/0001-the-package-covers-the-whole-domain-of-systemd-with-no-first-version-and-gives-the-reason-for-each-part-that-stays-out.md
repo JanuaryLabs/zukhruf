@@ -1,5 +1,7 @@
 # The package covers the whole domain of systemd, with no first version, and gives the reason for each part that stays out
 
+Tests changed on 2026-12-29 (#11961): of the tests that this document names, these stay: "lingering() reads what logind says of the user of the process" in `src/user-manager.test.ts`. The others are deleted. The tests of the generated table are gone: `systemd:test-network` compares the table with the sources of systemd. Most tests run on 263 only.
+
 Amended on 2026-12-26 (#10186) for "The package is not published yet": `package.json` no longer has `"private": true`, so the release workflow publishes the package on npm. The owner chose the time of the first release: "Publish now".
 
 Status: Accepted 2026-12-25 (backlog #10186).

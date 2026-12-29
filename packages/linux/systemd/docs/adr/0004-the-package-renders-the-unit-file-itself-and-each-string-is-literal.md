@@ -1,5 +1,7 @@
 # The package renders the unit file itself, and each string is literal
 
+Tests changed on 2026-12-29 (#11961): of the tests that this document names, these stay: "a program of systemd … gets each word, variable, line of input and credential as it is written", "systemd … reads each value back as it is written", "a service file has its sections in one order, its keys by name, and a line for each value of a list" in `src/render.test.ts`; and "the words of the template keep their specifiers, and each value is literal" in `src/values.test.ts`. The others are deleted. No test gives each key of the table to a real systemd any more.
+
 Status: Accepted 2026-12-25 (backlog #10186).
 
 Decision-makers: the session of #10186, from the source of systemd 263 and 259, tests on both versions, and the source of the tools below.

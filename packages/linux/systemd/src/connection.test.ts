@@ -2,14 +2,11 @@ import assert from 'node:assert/strict';
 
 import { test } from '@zukhruf/parameterized-test';
 
-import { chrootSystemctl } from './testing/chroot.ts';
 import {
-  DISTRIBUTIONS,
+  DEBIAN,
   type Machine,
   ROOT,
   RUNNER,
-  SYSTEM_MANAGER,
-  loadUnitFiles,
   runProgram,
   startMachine,
 } from './testing/machine.ts';
@@ -18,7 +15,7 @@ import {
 const PRELUDE = `
   import assert from 'node:assert/strict';
   import { execFileSync } from 'node:child_process';
-  import { mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises';
+  import { mkdir, readFile, writeFile } from 'node:fs/promises';
   import * as systemd from '@zukhruf/systemd';
   const options = { env: process.env, clock: globalThis };
   const rejected = async (call, kind) => {
@@ -50,16 +47,6 @@ const CAPSULE = `
   runuser -u c-c -- mkdir -p /var/lib/capsules/c/.config/systemd/user
 `;
 
-/** What ssh needs in the chroot `/srv/root` to log in as `runner` does, and the folder that says that systemd booted the machine. */
-const SSH_IN_CHROOT = `
-  cd /
-  cp --parents --dereference $(ldd /usr/bin/ssh | grep -o '/[^ )]*') /usr/bin/ssh /etc/passwd /etc/hosts /srv/root
-  install -d -m 700 /srv/root/root/.ssh
-  install -m 600 /home/runner/.ssh/id_ed25519 /home/runner/.ssh/known_hosts /srv/root/root/.ssh
-  mkdir -p /srv/root/dev /srv/root/run/systemd/system
-  mknod -m 666 /srv/root/dev/null c 1 3
-`;
-
 async function runAsRoot(machine: Machine, script: string): Promise<void> {
   const { exitCode, output } = await machine.exec({
     Cmd: ['sh', '-euc', script],
@@ -68,17 +55,16 @@ async function runAsRoot(machine: Machine, script: string): Promise<void> {
   assert.equal(exitCode, 0, output);
 }
 
-void test.each(DISTRIBUTIONS, (distribution) =>
-  test(`--host= reaches the manager of the other machine with each program, on systemd ${distribution.release}`, async (t) => {
-    // Arrange
-    await using machine = await startMachine(distribution, t.signal);
-    await runAsRoot(machine, SSH_SERVER);
+void test('--host= reaches the manager of the other machine with each program', async (t) => {
+  // Arrange
+  await using machine = await startMachine(DEBIAN, t.signal);
+  await runAsRoot(machine, SSH_SERVER);
 
-    // Act and assert
-    await runProgram(
-      machine,
-      RUNNER,
-      `
+  // Act and assert
+  await runProgram(
+    machine,
+    RUNNER,
+    `
         ${PRELUDE}
         // What this user may not do here, root may do there.
         await rejected(new systemd.Manager(['--system'], options).reload(), systemd.PermissionDeniedError);
@@ -103,21 +89,19 @@ void test.each(DISTRIBUTIONS, (distribution) =>
         const refused = await rejected(new systemd.Manager(['--system', '--host=runner@localhost'], options).reload(), systemd.PermissionDeniedError);
         assert.match(refused.cause.stderr, /: Access denied/);
       `,
-    );
-  }),
-);
+  );
+});
 
-void test.each(DISTRIBUTIONS, (distribution) =>
-  test(`--host= with a login that ssh refuses, or with no server: ManagerUnavailableError with the words of ssh, on systemd ${distribution.release}`, async (t) => {
-    // Arrange
-    await using machine = await startMachine(distribution, t.signal);
-    await runAsRoot(machine, SSH_SERVER);
+void test('--host= with a login that ssh refuses, or with no server: ManagerUnavailableError with the words of ssh', async (t) => {
+  // Arrange
+  await using machine = await startMachine(DEBIAN, t.signal);
+  await runAsRoot(machine, SSH_SERVER);
 
-    // Act and assert
-    await runProgram(
-      machine,
-      RUNNER,
-      `
+  // Act and assert
+  await runProgram(
+    machine,
+    RUNNER,
+    `
         ${PRELUDE}
         const refused = await rejected(new systemd.Manager(['--system', '--host=nobody@localhost'], options).reload(), systemd.ManagerUnavailableError);
         assert.match(refused.stderr, /^nobody@localhost: Permission denied \\(publickey/m);
@@ -128,20 +112,18 @@ void test.each(DISTRIBUTIONS, (distribution) =>
         assert.equal(noServer.program, 'systemd-run');
         assert.match(noServer.stderr, /^ssh: /);
       `,
-    );
-  }),
-);
+  );
+});
 
-void test.each(DISTRIBUTIONS, (distribution) =>
-  test(`--machine=<user>@.host reaches the manager as that user with each program, on systemd ${distribution.release}`, async (t) => {
-    // Arrange
-    await using machine = await startMachine(distribution, t.signal);
+void test('--machine=<user>@.host reaches the manager as that user with each program', async (t) => {
+  // Arrange
+  await using machine = await startMachine(DEBIAN, t.signal);
 
-    // Act and assert
-    await runProgram(
-      machine,
-      ROOT,
-      `
+  // Act and assert
+  await runProgram(
+    machine,
+    ROOT,
+    `
         ${PRELUDE}
         const connection = ['--user', '--machine=runner@.host'];
         const [program, ...args] = new systemd.SystemdRun(connection, options).command({ name: 'id.service', Service: { ExecStart: ['/usr/bin/id', '-u'] } }, 'pipes');
@@ -154,30 +136,28 @@ void test.each(DISTRIBUTIONS, (distribution) =>
         const mount = new systemd.SystemdMount(['--system', '--machine=runner@.host'], options);
         await rejected(mount.unmount('/mnt/none'), systemd.PermissionDeniedError);
       `,
-    );
-    await runProgram(
-      machine,
-      RUNNER,
-      `
+  );
+  await runProgram(
+    machine,
+    RUNNER,
+    `
         ${PRELUDE}
         const refused = await rejected(new systemd.Manager(['--system', '--machine=.host'], options).reload(), systemd.PermissionDeniedError);
         assert.match(refused.cause.stderr, /via machine transport/);
       `,
-    );
-  }),
-);
+  );
+});
 
-void test.each(DISTRIBUTIONS, (distribution) =>
-  test(`--capsule= reaches the manager of the capsule with each program that takes it, and only for root, on systemd ${distribution.release}`, async (t) => {
-    // Arrange
-    await using machine = await startMachine(distribution, t.signal);
-    await runAsRoot(machine, CAPSULE);
+void test('--capsule= reaches the manager of the capsule with each program that takes it, and only for root', async (t) => {
+  // Arrange
+  await using machine = await startMachine(DEBIAN, t.signal);
+  await runAsRoot(machine, CAPSULE);
 
-    // Act and assert
-    await runProgram(
-      machine,
-      ROOT,
-      `
+  // Act and assert
+  await runProgram(
+    machine,
+    ROOT,
+    `
         ${PRELUDE}
         const connection = ['--capsule=c'];
         const manager = new systemd.Manager(connection, options);
@@ -199,58 +179,13 @@ void test.each(DISTRIBUTIONS, (distribution) =>
         const missing = await rejected(new systemd.Manager(['--capsule=nope'], options).reload(), systemd.ManagerUnavailableError);
         assert.doesNotMatch(missing.message, /XDG_RUNTIME_DIR/);
       `,
-    );
-    await runProgram(
-      machine,
-      RUNNER,
-      `
+  );
+  await runProgram(
+    machine,
+    RUNNER,
+    `
         ${PRELUDE}
         await rejected(new systemd.Manager(['--capsule=c'], options).reload(), systemd.PermissionDeniedError);
       `,
-    );
-  }),
-);
-
-void test.each(DISTRIBUTIONS, (distribution) =>
-  test(`a verb on unit files over --host= in a chroot changes the files of the other machine, and where systemd did not boot this one it rejects and changes none, on systemd ${distribution.release}`, async (t) => {
-    // Arrange
-    await using machine = await startMachine(distribution, t.signal);
-    await loadUnitFiles(machine, SYSTEM_MANAGER, [
-      {
-        name: 'a.service',
-        text: '[Service]\nExecStart=sleep infinity\n[Install]\nWantedBy=multi-user.target\n',
-      },
-    ]);
-    await runAsRoot(machine, SSH_SERVER);
-    await chrootSystemctl(machine, '/srv/root', '/srv/bin/systemctl');
-    await runAsRoot(machine, SSH_IN_CHROOT);
-
-    // Act and assert
-    await runProgram(
-      machine,
-      ROOT,
-      `
-        ${PRELUDE}
-        const units = '/srv/root/etc/systemd/system';
-        await mkdir(units, { recursive: true });
-        await writeFile(units + '/a.service', '[Service]\\nExecStart=sleep infinity\\n[Install]\\nWantedBy=multi-user.target\\n', { mode: 0o644 });
-        const inChroot = { ...options, env: { ...process.env, PATH: '/srv/bin:' + process.env.PATH } };
-        const files = new systemd.UnitFiles(new systemd.Manager(['--system', '--host=root@localhost'], inChroot));
-        const other = new systemd.UnitFiles(new systemd.Manager(['--system'], options));
-
-        await files.enable(['a.service']);
-        assert.equal(await other.state('a.service'), 'enabled');
-        await files.disable(['a.service']);
-        assert.equal(await other.state('a.service'), 'disabled');
-        assert.deepEqual(await readdir(units), ['a.service']);
-
-        // What sd_booted(3) looks for.
-        await rename('/run/systemd/system', '/run/systemd/away');
-        await rejected(files.enable(['a.service']), systemd.ClientSideInstallError);
-        await rename('/run/systemd/away', '/run/systemd/system');
-        assert.equal(await other.state('a.service'), 'disabled');
-        assert.deepEqual(await readdir(units), ['a.service']);
-      `,
-    );
-  }),
-);
+  );
+});

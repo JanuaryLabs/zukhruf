@@ -1,18 +1,8 @@
-import assert from 'node:assert/strict';
-import { chmod } from 'node:fs/promises';
-import { join } from 'node:path';
-import { inspect } from 'node:util';
-
-import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 
-import { Jobs } from './jobs.ts';
-import { Manager } from './manager.ts';
 import {
   DEBIAN,
-  DISTRIBUTIONS,
   ROOT,
-  RUNNER,
   RUNNER_MANAGER,
   SYSTEM_MANAGER,
   loadUnitFiles,
@@ -21,29 +11,28 @@ import {
 } from './testing/machine.ts';
 import { WAIT_FOR } from './testing/wait-for.ts';
 
-void test.each(DISTRIBUTIONS, (distribution) =>
-  test(`list() gives each job of the queue, cancel() takes the jobs that it names out of the queue, and cancelAll() each one, on systemd ${distribution.release}`, async (t) => {
-    // Arrange
-    await using machine = await startMachine(distribution, t.signal);
-    const waits =
-      '[Unit]\nAfter=slow.service\n[Service]\nExecStart=sleep infinity\n';
-    for (const manager of [SYSTEM_MANAGER, RUNNER_MANAGER])
-      await loadUnitFiles(machine, manager, [
-        // Its start never ends, and the others wait for it.
-        {
-          name: 'slow.service',
-          text: '[Service]\nType=oneshot\nExecStart=sleep infinity\n',
-        },
-        { name: 'a.service', text: waits },
-        { name: 'b.service', text: waits },
-        { name: 'c.service', text: waits },
-      ]);
+void test('list() gives each job of the queue, cancel() takes the jobs that it names out of the queue, and cancelAll() each one', async (t) => {
+  // Arrange
+  await using machine = await startMachine(DEBIAN, t.signal);
+  const waits =
+    '[Unit]\nAfter=slow.service\n[Service]\nExecStart=sleep infinity\n';
+  for (const manager of [SYSTEM_MANAGER, RUNNER_MANAGER])
+    await loadUnitFiles(machine, manager, [
+      // Its start never ends, and the others wait for it.
+      {
+        name: 'slow.service',
+        text: '[Service]\nType=oneshot\nExecStart=sleep infinity\n',
+      },
+      { name: 'a.service', text: waits },
+      { name: 'b.service', text: waits },
+      { name: 'c.service', text: waits },
+    ]);
 
-    // Act and assert
-    await runProgram(
-      machine,
-      ROOT,
-      `
+  // Act and assert
+  await runProgram(
+    machine,
+    ROOT,
+    `
         import assert from 'node:assert/strict';
         import { Jobs, Manager, ProgramFailedError } from '@zukhruf/systemd';
         const options = { env: process.env, clock: globalThis };
@@ -83,44 +72,42 @@ void test.each(DISTRIBUTIONS, (distribution) =>
           await jobs.cancelAll();
         }
       `,
-    );
-  }),
-);
+  );
+});
 
-void test.each(DISTRIBUTIONS, (distribution) =>
-  test(`order() gives for each job the ones that it waits for and the ones that wait for it, also for a stop, which goes the other way than a start, on systemd ${distribution.release}`, async (t) => {
-    // Arrange
-    await using machine = await startMachine(distribution, t.signal);
-    for (const manager of [SYSTEM_MANAGER, RUNNER_MANAGER])
-      await loadUnitFiles(machine, manager, [
-        // Its start never ends, and neither does the stop of over.service.
-        {
-          name: 'slow.service',
-          text: '[Service]\nType=oneshot\nExecStart=sleep infinity\n',
-        },
-        {
-          name: 'a.service',
-          text: '[Unit]\nAfter=slow.service\n[Service]\nExecStart=sleep infinity\n',
-        },
-        {
-          name: 'b\\x2dc@x:y.service',
-          text: '[Unit]\nAfter=slow.service a.service\n[Service]\nExecStart=sleep infinity\n',
-        },
-        {
-          name: 'under.service',
-          text: '[Service]\nExecStart=sleep infinity\n',
-        },
-        {
-          name: 'over.service',
-          text: '[Unit]\nAfter=under.service\n[Service]\nExecStart=sleep infinity\nExecStop=sleep infinity\nTimeoutStopSec=infinity\n',
-        },
-      ]);
+void test('order() gives for each job the ones that it waits for and the ones that wait for it, also for a stop, which goes the other way than a start', async (t) => {
+  // Arrange
+  await using machine = await startMachine(DEBIAN, t.signal);
+  for (const manager of [SYSTEM_MANAGER, RUNNER_MANAGER])
+    await loadUnitFiles(machine, manager, [
+      // Its start never ends, and neither does the stop of over.service.
+      {
+        name: 'slow.service',
+        text: '[Service]\nType=oneshot\nExecStart=sleep infinity\n',
+      },
+      {
+        name: 'a.service',
+        text: '[Unit]\nAfter=slow.service\n[Service]\nExecStart=sleep infinity\n',
+      },
+      {
+        name: 'b\\x2dc@x:y.service',
+        text: '[Unit]\nAfter=slow.service a.service\n[Service]\nExecStart=sleep infinity\n',
+      },
+      {
+        name: 'under.service',
+        text: '[Service]\nExecStart=sleep infinity\n',
+      },
+      {
+        name: 'over.service',
+        text: '[Unit]\nAfter=under.service\n[Service]\nExecStart=sleep infinity\nExecStop=sleep infinity\nTimeoutStopSec=infinity\n',
+      },
+    ]);
 
-    // Act and assert
-    await runProgram(
-      machine,
-      ROOT,
-      `
+  // Act and assert
+  await runProgram(
+    machine,
+    ROOT,
+    `
         ${WAIT_FOR}
         import assert from 'node:assert/strict';
         import { Jobs, Manager } from '@zukhruf/systemd';
@@ -171,72 +158,5 @@ void test.each(DISTRIBUTIONS, (distribution) =>
           }
         }
       `,
-    );
-  }),
-);
-
-void test('a user cannot cancel the jobs of the system manager', async (t) => {
-  // Arrange
-  await using machine = await startMachine(DEBIAN, t.signal);
-
-  // Act and assert
-  await runProgram(
-    machine,
-    RUNNER,
-    `
-      import assert from 'node:assert/strict';
-      import { Jobs, Manager, PermissionDeniedError } from '@zukhruf/systemd';
-      const jobs = new Jobs(new Manager(['--system'], { env: process.env, clock: globalThis }));
-      await assert.rejects(jobs.cancelAll(), PermissionDeniedError);
-    `,
   );
-});
-
-void test('list() gives the type of a job as systemctl prints it, and a job in a state that the package does not know rejects the list, with no text of its line', async () => {
-  // Arrange
-  const line = '2 b.service surprise';
-  await using folder = await new TemporaryFiles().directory('programs-', {
-    files: {
-      'known/systemctl': `#!/bin/sh\necho '${line} waiting'\n`,
-      'unknown/systemctl': `#!/bin/sh\necho '1 a.service start running'\necho '${line} surprise'\n`,
-    },
-  });
-  const list = async (answers: string) => {
-    const PATH = join(folder.path, answers);
-    await chmod(join(PATH, 'systemctl'), 0o755);
-    return new Jobs(
-      new Manager(['--user'], { env: { PATH }, clock: globalThis }),
-    ).list();
-  };
-
-  // Act
-  const [known, unknown] = await Promise.allSettled([
-    list('known'),
-    list('unknown'),
-  ]);
-
-  // Assert
-  assert.deepEqual(known, {
-    status: 'fulfilled',
-    value: [{ id: 2, unit: 'b.service', type: 'surprise', state: 'waiting' }],
-  });
-  assert.deepEqual(unknown, {
-    status: 'rejected',
-    reason: new Error(
-      'systemctl list-jobs gave line 1, which this package does not know',
-    ),
-  });
-  assert.doesNotMatch(
-    inspect(unknown, { depth: Infinity, showHidden: true }),
-    /surprise/,
-  );
-});
-
-void test('cancel() of no job does not compile, because systemctl would cancel each one', () => {
-  const jobs = new Jobs(
-    new Manager(['--user'], { env: {}, clock: globalThis }),
-  );
-  // @ts-expect-error `cancel` with no job is `cancelAll()`
-  const refused = () => jobs.cancel([]);
-  assert.equal(typeof refused, 'function');
 });

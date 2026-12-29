@@ -1,5 +1,5 @@
 import {
-  type Distribution,
+  DEBIAN,
   type RunningManager,
   type WrittenFile,
   loadUnitFiles,
@@ -24,12 +24,11 @@ export interface HandleRow extends HandleProof {
 
 /** Runs a proof in a machine of its own, and rejects when an assertion of the module fails. */
 export async function proveOnMachine(
-  distribution: Distribution,
   { running, files, module }: HandleProof,
   signal: AbortSignal,
 ): Promise<void> {
   // Arrange
-  await using machine = await startMachine(distribution, signal);
+  await using machine = await startMachine(DEBIAN, signal);
   await loadUnitFiles(machine, running, files);
 
   // Act and assert

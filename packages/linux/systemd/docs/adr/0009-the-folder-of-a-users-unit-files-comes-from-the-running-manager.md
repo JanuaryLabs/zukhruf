@@ -1,5 +1,7 @@
 # The folder of a user's unit files comes from the running manager
 
+Tests changed on 2026-12-29 (#11961): of the tests that this document names, these stay: "folder() follows the running manager, also with signs of the shell in its path", "folder() of a manager with a SYSTEMD_UNIT_PATH of its own rejects when no entry is a folder of a user, and gives /etc/systemd/user when that is the only one" in `src/user-manager.test.ts`; "runtime keeps the file and its links in /run" in `src/local-manager.test.ts`; and "systemctl gets four variables of env where they are set, LC_ALL=C and the switches of its verb, and nothing else", "no XDG_RUNTIME_DIR and no session bus: ManagerUnavailableError with the words of systemctl", "systemctl is not on the PATH: SystemdUnavailableError, whose cause is the ProgramNotFoundError" in `src/systemctl.test.ts`. The others are deleted.
+
 Status: Accepted 2026-12-25 (backlog #10186).
 
 Decision-makers: the session of #10186.

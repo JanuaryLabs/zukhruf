@@ -24,8 +24,8 @@ console.log(Version); // 263-1
 The names are the properties of the manager in org.freedesktop.systemd1(5) of systemd 263. An older systemd does not print a newer name, and the call then rejects.
 
 - **Node.js 26.9 or newer.** `pathUnitName` uses the SipHash of `node:crypto`, which older versions do not have.
-- **systemd 263 and 259.** The tests run on both: 263 in Debian, and 259 in Ubuntu 26.04. `unitByPid()` needs systemd 254, because `systemctl whoami` came with it (systemctl(1)). Where a call needs a newer one, this page says so.
-- A statement on this page about systemd comes from a test in `src/`, from a probe on 263 and 259 (backlog #10186), or from the manual page that it names. A few come only from source code, that of systemd or of this package: the sentence then says "read, not run", and for systemd it names the function or the file. "Not proved" means that no test and no probe showed the statement, so do not build on it. What a container cannot show, such as a mount, ran once in a virtual machine with systemd 261.3, and the page says so there.
+- **systemd 263 and 259.** The tests run on 263, in Debian, and on 259, in Ubuntu 26.04, where 259 does something in another way. `unitByPid()` needs systemd 254, because `systemctl whoami` came with it (systemctl(1)). Where a call needs a newer one, this page says so.
+- A statement on this page about systemd comes from a test in `src/`, from a test or a probe that ran on 263 and 259 and is not kept (backlog #10186), or from the manual page that it names. A few come only from source code, that of systemd or of this package: the sentence then says "read, not run", and for systemd it names the function or the file. "Not proved" means that no test and no probe showed the statement, so do not build on it. What a container cannot show, such as a mount, ran once in a virtual machine with systemd 261.3, and the page says so there.
 
 ## Choose the manager
 
@@ -410,7 +410,7 @@ These compile, and depend on systemd:
 - It uses the `pri=` in the `Options` of a swap, and not the `Priority` beside it (systemd.swap(5)), and says nothing.
 - It refuses a mount of `/proc`, `/sys`, `/dev` or `/sys/fs/cgroup`, and an automount of `/`. `SystemdAnalyze.verify()` gives its words.
 
-The tests run in a container, which starts none of these units: they prove the text, the name, and that systemd loads each file. The start of each one worked in the virtual machine.
+The tests prove the text and the name. A container starts none of these units. In a probe, systemd 263 and 259 loaded each file, and the start of each one worked in the virtual machine.
 
 ## Change a unit of somebody else
 
@@ -472,7 +472,7 @@ instanceName('worker@.service', 'a/b'); // worker@a-b.service
 pathUnitName('/home/me/data', 'mount'); // home-me-data.mount
 ```
 
-`instanceName` names one instance of a template, as `systemd-escape --template=` does. `pathUnitName` names the unit of a path, as systemd does. Neither needs systemd. The tests compare both with systemd 263 and 259.
+`instanceName` names one instance of a template, as `systemd-escape --template=` does. `pathUnitName` names the unit of a path, as systemd does. Neither needs systemd. A test compares both with `systemd-escape` of 263, for 400 generated texts.
 
 - A `/` becomes `-`. ASCII letters, digits, `:`, `_` and `.` stay, except a `.` at the start. Every other character, `-` too, becomes `\x` and two digits for each of its UTF-8 bytes.
 - `pathUnitName` leaves out repeated and trailing slashes, each `.` component, and each `..` that comes before the first folder. The name of `/` is `-`.
@@ -537,11 +537,11 @@ On NixOS, `/etc/systemd/system` is a part of the system that Nix builds, so use 
 ### What an install does with a unit that is there
 
 - What counts is the header `[Install]` in the text of the file, the old one and the new one. `install()` does not see a section that only a drop-in has, and no symlink of `addWants()`: `UnitFiles.enable()` and a start are then yours.
-- **An install can remove a symlink of `addWants()` or `addRequires()`.** When it begins to change a unit whose old file has an `[Install]` section, it runs `systemctl disable`, which removes each symlink to the unit in the folder of the install, whoever made it. An install with a template runs `systemctl reenable` on its enabled instances that have no file of their own, also when no file changed. That removes such a symlink too (systemctl(1), `disable` and `reenable`). Both verbs follow `Also=` to other units. For a symlink of `addWants()`, a test shows the loss for an instance of a template, and it is probed for the unit itself and for a unit that `Also=` names. Call `addWants()` or `addRequires()` again after the install.
+- **An install can remove a symlink of `addWants()` or `addRequires()`.** When it begins to change a unit whose old file has an `[Install]` section, it runs `systemctl disable`, which removes each symlink to the unit in the folder of the install, whoever made it. An install with a template runs `systemctl reenable` on its enabled instances that have no file of their own, also when no file changed. That removes such a symlink too (systemctl(1), `disable` and `reenable`). Both verbs follow `Also=` to other units. For a symlink of `addWants()`, the loss is probed for an instance of a template, for the unit itself and for a unit that `Also=` names. Call `addWants()` or `addRequires()` again after the install.
 - **Its file changed, and the new one has an `[Install]` section:** the unit gets a restart. The restart comes after the reload, so the `ExecStop=` of the old file does not run. A unit that requires it and was active is active again after it, but not a socket whose service runs: the install resolves and the socket is down. When the socket is in the call, the same call again repairs it. Else stop that service and start the socket.
 - **The new file has no `[Install]` section, and the old one had one:** the install stops the unit. A unit that requires it and was active starts again, and brings it back.
 - **Neither file has the section:** the unit goes on running, unless the list `unfinished` of [an install that did not finish](#when-an-install-does-not-finish) has it: then the install stops it. The command that runs ends as it began, and each command after it comes from the new file. When the new file does not have the command that runs, systemd skips the rest of `ExecStart=`, and the result is still `success`.
-- **It refuses a stop,** with `RefuseManualStop=yes`: it goes on running. The command that runs ends as it began, and each command after it comes from the new file (a test shows this for a service with no `[Install]` section; for one that refuses a stop, it comes from `service_deserialize_exec_command()` in `service.c` of systemd: read, not run). `uninstall()` stops it. One with `RefuseManualStart=yes` gets no start and no restart, and is only enabled.
+- **It refuses a stop,** with `RefuseManualStop=yes`: it goes on running. The command that runs ends as it began, and each command after it comes from the new file (probed for a service with no `[Install]` section; for one that refuses a stop, it comes from `service_deserialize_exec_command()` in `service.c` of systemd: read, not run). `uninstall()` stops it. One with `RefuseManualStart=yes` gets no start and no restart, and is only enabled.
 - **A slice or a target** gets a start and no restart. The reload gives a slice its new limits, and the services in it go on. The start of a target starts its new `Wants=`.
 - **A socket whose file changed:** the install stops the socket and its running service in one call and starts the socket again, because systemd starts no socket whose service is active. Clients are refused in between, and the next connection starts the service. With `Accept=yes` in the old and in the new file, the open connections go on. With it only in the new file, the service of the old file stops (probed).
   - A unit that requires the socket or the service, is bound to it or is a part of it, and was active, is active again after it, also one outside the call. These stay down, and the install resolves and [does not name them](#what-an-install-does-not-promise):
@@ -855,7 +855,7 @@ await new UnitFiles(disk).enable(['com.example.report.timer']);
 - It needs root, a loop device and an `os-release` in the image. Without root or a loop device, the error is a `ProgramFailedError`, "Failed to set up loopback device".
 - In an image that is read-only, `enable` says that the unit "does not exist".
 - To put unit files into an image, mount it and use a `UnitFileTree`.
-- The tests run in a container, which has no loop device: they prove the arguments and the refusal. The verbs worked in the virtual machine, on a bare ext4 image and on one with a GPT.
+- The test proves the arguments. It runs on no image, because a container has no loop device. The verbs worked in the virtual machine, on a bare ext4 image and on one with a GPT.
 
 A verb that needs a manager, such as `start`, `show` or `cat`, rejects on a tree and on an image: "cannot be used with --root= or --image=".
 
@@ -1144,7 +1144,7 @@ await new Busctl(['--user'], options).scope({ name, pids: [4321, 4322] });
 - A process that is gone rejects, and the call then moves none. So does a name that is in use, and the name of an instance, such as `a@b.scope`.
 - A scope that is gone after its job counts as moved, because a scope ends with its last process. A scope that never started looks the same: its slice failed, a drop-in for scopes has a condition that does not hold or `CollectMode=inactive-or-failed`, or somebody cancelled the job. On systemd 259 a process that ended after the call leaves an empty scope that runs: stop it.
 - A `0` in `pids` is a `RangeError`: systemd reads it as `busctl` itself. So is a `Description` that is empty or has a newline: systemd ignores the first, and 259 reads the text after the newline as another key at the next reload.
-- The numbers are those of the machine of the manager, so over `--host=` a PID is one of the other machine. The tests move processes with `['--user']`, with `['--system']` and over `--host=`. In a probe, `['--user', '--machine=<user>@.host']` moved a process on both versions, and `['--system', '--machine=.host']` on 263 only: 259 answered "Protocol error".
+- The numbers are those of the machine of the manager, so over `--host=` a PID is one of the other machine. The tests move processes with `['--user']` and over `--host=`. In a probe, `['--system']` and `['--user', '--machine=<user>@.host']` moved a process on both versions, and `['--system', '--machine=.host']` on 263 only: 259 answered "Protocol error".
 - For a limit, call `setProperties()` of the [`Scope`](#start-stop-and-read-one-unit).
 
 ## Ask and drive the manager
@@ -2899,7 +2899,7 @@ class InvalidExpressionError extends SystemdError {
 - The image has an ssh server that does not start at boot, and no key. `src/connection.test.ts` makes the keys in its container and starts the server.
 - `src/directives.generated.ts` has each key of a unit file, with its type and how its value is written. The directives script, [`scripts/directives.ts`](./scripts/directives.ts), reads 25 files of systemd at the tag `v263` and two at `v259`, each pinned by its SHA-256, and what the programs of systemd 263 print in the image of the tests. It stops for a function of systemd that it does not know.
 - [`scripts/kinds.ts`](./scripts/kinds.ts) has the type of each kind of value and how it is written, and is the one part that a person decides. [`scripts/drift.ts`](./scripts/drift.ts) finds the keys that take no `%I`, from the source of systemd that hands them to the service with no escape.
-- A machine with many CPUs needs more inotify instances than Linux gives a user by default. On a machine with 32 CPUs about 250 test containers were alive at once. Each holds 5 inotify instances as root of the host and 3 as the user 1001, because the containers have no user namespace. With `fs.inotify.max_user_instances` at 1024, systemd of a new container failed with "Failed to create control group inotify object: Too many open files", or the container came up `degraded`: 17 of 2,303 tests failed. With 8192 all pass. A GitHub runner with 4 CPUs showed no such failure.
+- A machine with many CPUs needs more inotify instances than Linux gives a user by default. When the suite had 2,303 tests, about 250 test containers were alive at once on a machine with 32 CPUs. Each holds 5 inotify instances as root of the host and 3 as the user 1001, because the containers have no user namespace. With `fs.inotify.max_user_instances` at 1024, systemd of a new container failed with "Failed to create control group inotify object: Too many open files", or the container came up `degraded`: 17 of 2,303 tests failed. With 8192 all pass. A GitHub runner with 4 CPUs showed no such failure.
 - Not proved yet: the tests on a Mac with Docker Desktop, which needs 4.39.0 or newer for that engine; and a test of a refusal by polkit, because the image has no polkitd. The refusals in the tests come from systemd itself.
 
 `src/` has one file for each class: `service-file.ts` writes the file of a service, and `service.ts` is its handle. The files that more than one of them uses:

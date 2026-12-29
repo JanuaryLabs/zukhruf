@@ -307,7 +307,7 @@ function pairs(text: string, pattern: RegExp): [string, string][] {
 }
 
 /** The parser function of each key of the parser table, by section. It throws for a line that names a parser and that it cannot read. */
-export function parsers(table: string): Map<string, Map<string, string>> {
+function parsers(table: string): Map<string, Map<string, string>> {
   const macros = new Map<string, Map<string, string>>();
   const sections = new Map<string, Map<string, string>>();
   // A key has a second line for a systemd that is built without its library, which only warns.
@@ -421,7 +421,7 @@ function stringTable(file: string, code: string, name: string): string[] {
 }
 
 /** The functions of the parser table that ask what a unit type can do. */
-export function unitTypeFields(readers: string): Limits {
+function unitTypeFields(readers: string): Limits {
   const unknown = new Set(
     matches(readers, /unit_vtable\[t\]->(can_\w+)/g),
   ).difference(new Set<string>(LIMITS));
@@ -451,9 +451,7 @@ function secureBits(code: string): string[] {
 }
 
 /** The words of systemd that no interface description has, each from the table or the function that reads them. */
-export function sourceWords(
-  sources: Sources,
-): ReadonlyMap<string, readonly string[]> {
+function sourceWords(sources: Sources): ReadonlyMap<string, readonly string[]> {
   const syslog = held(sources, SYSLOG);
   const coredump = held(sources, COREDUMP);
   // systemd takes a name of architecture.c when it is one of the processor that it was built for, so only the manual has the list.

@@ -39,7 +39,7 @@ export const UBUNTU: Distribution = {
   archive: 'https://snapshot.ubuntu.com/ubuntu/20261218T000000Z',
 };
 
-/** Each systemd that the package supports: a behavior is proved on all of them. */
+/** Each systemd that the package supports. A test runs on both when they do its subject in different ways, and else on DEBIAN. */
 export const DISTRIBUTIONS: readonly Distribution[] = [DEBIAN, UBUNTU];
 
 /** A user of the machine, and the environment of its programs, as Docker's exec takes them. */

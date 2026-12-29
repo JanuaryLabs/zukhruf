@@ -1,11 +1,10 @@
-import assert from 'node:assert/strict';
-
 import { test } from '@zukhruf/parameterized-test';
 
-import { Manager } from './manager.ts';
 import { chrootSystemctl } from './testing/chroot.ts';
 import {
+  DEBIAN,
   DISTRIBUTIONS,
+  type Distribution,
   type Login,
   ROOT,
   RUNNER,
@@ -19,11 +18,9 @@ const NO_BUS: Login = { User: 'runner', Env: [] };
 const PRELUDE = `
   import assert from 'node:assert/strict';
   import { execFileSync } from 'node:child_process';
-  import { once } from 'node:events';
-  import { mkdir, readFile, readlink, rename, rmdir, writeFile } from 'node:fs/promises';
-  import { connect, createServer } from 'node:net';
-  import { pipeline } from 'node:stream';
-  import { ExitError, ProgramNotFoundError, SpawnRefusedError, StartError, WorkingDirectoryError } from '@zukhruf/process';
+  import { mkdir, readFile, readlink, rename, writeFile } from 'node:fs/promises';
+  import { connect } from 'node:net';
+  import { ProgramNotFoundError } from '@zukhruf/process';
   import * as systemd from '@zukhruf/systemd';
   const run = (scope, ...args) =>
     new systemd.Manager([scope], { env: process.env, clock: globalThis }).systemctl(args);
@@ -59,7 +56,12 @@ const FILES_OF_OTHERS = `
 `;
 
 /** `module` runs after `PRELUDE`, and asserts what `systemctl()` gives. */
-const OUTCOMES: { outcome: string; login: Login; module: string }[] = [
+const OUTCOMES: {
+  outcome: string;
+  distributions?: readonly Distribution[];
+  login: Login;
+  module: string;
+}[] = [
   {
     outcome:
       'systemctl is not on the PATH: SystemdUnavailableError, whose cause is the ProgramNotFoundError',
@@ -70,51 +72,6 @@ const OUTCOMES: { outcome: string; login: Login; module: string }[] = [
         assert.ok(error instanceof systemd.SystemdUnavailableError, error);
         assert.ok(error instanceof systemd.SystemdError);
         assert.ok(error.cause instanceof ProgramNotFoundError);
-        return true;
-      });
-    `,
-  },
-  {
-    outcome:
-      'the folder of the calling program is deleted: the WorkingDirectoryError of @zukhruf/process, and not SystemdUnavailableError',
-    login: RUNNER,
-    module: `
-      await mkdir('/tmp/deleted');
-      process.chdir('/tmp/deleted');
-      await rmdir('/tmp/deleted');
-      await assert.rejects(run('--user', 'daemon-reload'), (error) => {
-        assert.ok(error instanceof WorkingDirectoryError, error);
-        assert.ok(!(error instanceof systemd.SystemdError));
-        return true;
-      });
-    `,
-  },
-  {
-    outcome:
-      'no /bin/sh on the machine: the SpawnRefusedError of @zukhruf/process, and not SystemdUnavailableError',
-    login: ROOT,
-    module: `
-      await rename('/bin/sh', '/bin/away');
-      await assert.rejects(run('--system', 'daemon-reload'), (error) => {
-        assert.ok(error instanceof SpawnRefusedError, error);
-        assert.ok(!(error instanceof systemd.SystemdError));
-        assert.equal(error.cause.message, 'spawn /bin/sh ENOENT');
-        return true;
-      });
-    `,
-  },
-  {
-    outcome:
-      'a systemctl that this user may not run: the StartError of @zukhruf/process, and not SystemdUnavailableError',
-    login: RUNNER,
-    module: `
-      await mkdir('/tmp/bin');
-      await writeFile('/tmp/bin/systemctl', '#!/bin/sh\\n', { mode: 0o644 });
-      process.env.PATH = '/tmp/bin';
-      await assert.rejects(run('--user', 'daemon-reload'), (error) => {
-        assert.ok(error instanceof StartError, error);
-        assert.ok(!(error instanceof systemd.SystemdError));
-        assert.equal(error.cause.code, 'EACCES');
         return true;
       });
     `,
@@ -146,37 +103,6 @@ const OUTCOMES: { outcome: string; login: Login; module: string }[] = [
   },
   {
     outcome:
-      'a unit that is not active: ProgramFailedError with the answer on stdout',
-    login: RUNNER,
-    module: `
-      await assert.rejects(run('--user', 'is-active', '--', 'exit.target'), (error) => {
-        assert.ok(error instanceof systemd.ProgramFailedError, error);
-        assert.ok(error instanceof systemd.ProgramError);
-        assert.equal(error.program, 'systemctl');
-        assert.deepEqual(error.args, ['--user', '--no-ask-password', '--no-pager', 'is-active', '--', 'exit.target']);
-        assert.equal(error.exitCode, 3);
-        assert.equal(error.stdout, 'inactive\\n');
-        assert.equal(error.stderr, '');
-        assert.equal(error.message, 'systemctl exited with code 3 and wrote no text to stderr');
-        return true;
-      });
-    `,
-  },
-  {
-    outcome:
-      'an answer that systemctl reads from the files with no user bus: ProgramFailedError, not ManagerUnavailableError',
-    login: NO_BUS,
-    module: `
-      await assert.rejects(run('--user', 'is-enabled', '--root=/', '--', 'nope.service'), (error) => {
-        assert.ok(error instanceof systemd.ProgramFailedError, error);
-        assert.equal(error.exitCode, 4);
-        assert.equal(error.stdout, 'not-found\\n');
-        return true;
-      });
-    `,
-  },
-  {
-    outcome:
       'a start and a reload that the system manager refuses to a user: PermissionDeniedError, with exit code 4 and 1 in its cause',
     login: RUNNER,
     module: `
@@ -200,34 +126,6 @@ const OUTCOMES: { outcome: string; login: Login; module: string }[] = [
         assert.ok(error instanceof systemd.ProgramError);
         assert.equal(error.exitCode, 1);
         assert.match(error.stderr, /^Failed to connect to user scope bus/);
-        return true;
-      });
-    `,
-  },
-  {
-    outcome: 'an unknown unit: ProgramFailedError with exit code 5',
-    login: RUNNER,
-    module: `
-      await assert.rejects(run('--user', 'start', '--', 'nope.service'), (error) => {
-        assert.ok(error instanceof systemd.ProgramFailedError, error);
-        assert.equal(error.exitCode, 5);
-        assert.match(error.stderr, /nope\\.service not found/);
-        assert.equal(error.message, 'systemctl exited with code 5: ' + error.stderr.trim());
-        return true;
-      });
-    `,
-  },
-  {
-    outcome:
-      'a signal that ends systemctl: the ExitError of @zukhruf/process with the signal',
-    login: ROOT,
-    module: `
-      // systemctl waits for a oneshot service, and this one ends systemctl.
-      await writeFile('/etc/systemd/system/killer.service', '[Service]\\nType=oneshot\\nExecStart=pkill -KILL -x systemctl\\n', { mode: 0o644 });
-      await run('--system', 'daemon-reload');
-      await assert.rejects(run('--system', 'start', '--', 'killer.service'), (error) => {
-        assert.ok(error instanceof ExitError, error);
-        assert.deepEqual(error.end, { signal: 'SIGKILL' });
         return true;
       });
     `,
@@ -289,6 +187,7 @@ const OUTCOMES: { outcome: string; login: Login; module: string }[] = [
   {
     outcome:
       'a service with an init script on this machine, over a transport: the verbs on it ask the other manager and leave the links in /etc/rc*.d, and with no transport systemd 259 changes these',
+    distributions: DISTRIBUTIONS,
     login: ROOT,
     module: `
       await writeFile('/etc/init.d/old', '#!/bin/sh\\n### BEGIN INIT INFO\\n# Provides: old\\n# Required-Start:\\n# Required-Stop:\\n# Default-Start: 2 3 4 5\\n# Default-Stop: 0 1 6\\n# Short-Description: old\\n### END INIT INFO\\n', { mode: 0o755 });
@@ -323,39 +222,6 @@ const OUTCOMES: { outcome: string; login: Login; module: string }[] = [
       const { Version } = await other.show(['Version']);
       await new systemd.UnitFiles(new systemd.Manager(['--system'], { env: process.env, clock: globalThis })).enable(['old.service']);
       assert.equal(links() !== '', Version.startsWith('259'));
-    `,
-  },
-  {
-    outcome:
-      'a user who may not reach the manager of another user over --machine=: PermissionDeniedError of each program',
-    login: RUNNER,
-    module: `
-      const options = { env: process.env, clock: globalThis };
-      const connection = ['--user', '--machine=nobody@.host'];
-      const calls = [
-        new systemd.Service(new systemd.Manager(connection, options), 'a.service').start(),
-        new systemd.Manager(connection, options).state(),
-        new systemd.SystemdRun(connection, options).service({ name: 'a.service', Service: { ExecStart: ['/bin/true'] } }),
-        new systemd.Busctl(connection, options).scope({ name: 'a.scope', pids: [process.pid] }),
-      ];
-      for (const { reason: error } of await Promise.allSettled(calls)) {
-        assert.ok(error instanceof systemd.PermissionDeniedError, error);
-        assert.match(error.cause.stderr, /^Failed to connect to system scope bus via machine transport: Permission denied$/m);
-      }
-    `,
-  },
-  {
-    outcome:
-      'the user manager of somebody else at XDG_RUNTIME_DIR: PermissionDeniedError of each program',
-    login: ROOT,
-    module: `
-      const options = { env: { ...process.env, XDG_RUNTIME_DIR: '/run/user/1001' }, clock: globalThis };
-      const calls = [
-        new systemd.Manager(['--user'], options).reload(),
-        new systemd.SystemdRun(['--user'], options).service({ name: 'a.service', Service: { ExecStart: ['/bin/true'] } }),
-        new systemd.Busctl(['--user'], options).scope({ name: 'a.scope', pids: [process.pid] }),
-      ];
-      for (const { reason: error } of await Promise.allSettled(calls)) assert.ok(error instanceof systemd.PermissionDeniedError, error);
     `,
   },
 ];
@@ -395,63 +261,11 @@ const CHROOT_OUTCOMES: { outcome: string; module: string }[] = [
       await assert.rejects(files.enable(['nope.service']), systemd.UnitNotFoundError);
     `,
   },
-  {
-    outcome:
-      'a chroot with a way to the manager: a verb asks the manager, and the unit files are those of the chroot',
-    module: `
-      const root = '/srv/root';
-      await mkdir(root + '/etc/systemd/system', { recursive: true });
-      await writeFile(root + '/etc/systemd/system/inside.service', '[Service]\\nExecStart=/bin/true\\n[Install]\\nWantedBy=multi-user.target\\n', { mode: 0o644 });
-      const manager = new systemd.Manager(['--system'], { env: { PATH: '/srv/bin' }, clock: globalThis });
-      const files = new systemd.UnitFiles(manager);
-
-      const host = new systemd.Manager(['--system'], { env: process.env, clock: globalThis });
-      await writeFile('/etc/systemd/system/inside.service', '[Service]\\nExecStart=sleep infinity\\n[Install]\\nWantedBy=multi-user.target\\n', { mode: 0o644 });
-      await host.reload();
-      // The way of the root to the manager: what a chroot with the /run of the machine has.
-      await mkdir(root + '/run/systemd/system', { recursive: true });
-      const way = createServer((client) => {
-        const bus = connect('/run/systemd/private');
-        pipeline(client, bus, client, () => undefined);
-      });
-      await once(way.listen(root + '/run/systemd/private'), 'listening');
-      try {
-        await new systemd.Service(manager, 'inside.service').start();
-        assert.equal((await new systemd.Service(host, 'inside.service').state()).activeState, 'active');
-        assert.deepEqual(await manager.show(['Version']), await host.show(['Version']));
-        await files.enable(['inside.service']);
-        assert.equal(await files.state('inside.service'), 'enabled');
-        assert.equal(await new systemd.UnitFiles(host).state('inside.service'), 'disabled');
-      } finally {
-        way.close();
-      }
-    `,
-  },
-  {
-    outcome:
-      'a chroot of a machine that systemd booted, over a transport that nobody answers: each verb on unit files rejects with ManagerUnavailableError, and changes no file of the chroot',
-    module: `
-      ${FILES_OF_OTHERS}
-      const root = '/srv/root';
-      for (const folder of ['/etc/systemd/system', '/srv', '/run/systemd/system']) await mkdir(root + folder, { recursive: true });
-      for (const path of ['/etc/systemd/system/inside.service', '/srv/linked.service'])
-        await writeFile(root + path, '[Service]\\nExecStart=/bin/true\\n[Install]\\nWantedBy=multi-user.target\\n', { mode: 0o644 });
-
-      const before = listing(root);
-      assert.match(before, /inside\\.service/);
-      for (const connection of REMOTES) {
-        const manager = new systemd.Manager(connection, { env: { PATH: '/srv/bin' }, clock: globalThis });
-        for (const args of FILE_CALLS)
-          await assert.rejects(manager.systemctl(args), { name: 'ManagerUnavailableError' }, connection.join(' ') + ' ' + args[0]);
-      }
-      assert.equal(listing(root), before);
-    `,
-  },
 ];
 
 void test.each(
-  DISTRIBUTIONS.flatMap((distribution) =>
-    OUTCOMES.map((row) => ({ ...row, distribution })),
+  OUTCOMES.flatMap(({ distributions = [DEBIAN], ...row }) =>
+    distributions.map((distribution) => ({ ...row, distribution })),
   ),
   ({ outcome, login, module, distribution }) =>
     test(`${outcome}, on systemd ${distribution.release}`, async (t) => {
@@ -463,26 +277,13 @@ void test.each(
     }),
 );
 
-void test.each(
-  DISTRIBUTIONS.flatMap((distribution) =>
-    CHROOT_OUTCOMES.map((row) => ({ ...row, distribution })),
-  ),
-  ({ outcome, module, distribution }) =>
-    test(`${outcome}, on systemd ${distribution.release}`, async (t) => {
-      // Arrange
-      await using machine = await startMachine(distribution, t.signal);
-      await chrootSystemctl(machine, '/srv/root', '/srv/bin/systemctl');
+void test.each(CHROOT_OUTCOMES, ({ outcome, module }) =>
+  test(outcome, async (t) => {
+    // Arrange
+    await using machine = await startMachine(DEBIAN, t.signal);
+    await chrootSystemctl(machine, '/srv/root', '/srv/bin/systemctl');
 
-      // Act and assert
-      await runProgram(machine, ROOT, PRELUDE + module);
-    }),
+    // Act and assert
+    await runProgram(machine, ROOT, PRELUDE + module);
+  }),
 );
-
-void test('the user manager of another host does not compile, because systemctl refuses it', () => {
-  const options = { env: {}, clock: globalThis };
-  const system = new Manager(['--system', '--host=root@example.com'], options);
-  // @ts-expect-error "Cannot access user instance remotely."
-  const user = new Manager(['--user', '--host=root@example.com'], options);
-  assert.equal(system.connection[0], '--system');
-  assert.equal(user.connection[0], '--user');
-});

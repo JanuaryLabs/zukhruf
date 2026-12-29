@@ -1,5 +1,7 @@
 # The tables of systemd write the keys, and a person writes one row for each kind of value
 
+Tests changed on 2026-12-29 (#11961): the tests that this document names are deleted. No test reads the generated table any more: `systemd:test-network` compares it with the sources of systemd. `SAMPLES` is gone too, so a new kind needs its row in `scripts/kinds.ts` and no examples.
+
 Status: Accepted 2026-12-25 (backlog #10186).
 
 Decision-makers: the session of #10186.

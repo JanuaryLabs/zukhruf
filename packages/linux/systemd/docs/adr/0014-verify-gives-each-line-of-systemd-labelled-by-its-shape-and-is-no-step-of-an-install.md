@@ -1,5 +1,7 @@
 # `verify()` gives each line of systemd, labelled by its shape, and is no step of an install
 
+Tests changed on 2026-12-29 (#11961): of the tests that this document names, these stay: "verify() gives the file and the line of what systemd ignores, also in a drop-in, once, and [] for good files, whatever the umask", "verify() rejects, and never gives [], when systemd-analyze comes to no unit, fails with no line or prints another dump, and takes no log variable from env", "verify() rejects for a drop-in that no unit of the call reads, and the error has its path and no value of a file, and gives the lines of a unit that systemd refuses first" in `src/systemd-analyze.test.ts`. The others are deleted. No test shows any more the label of a line about a file of the machine.
+
 Status: Accepted 2026-12-25 (backlog #10186).
 
 Decision-makers: the session of #10186, from the probes and the source of systemd, and from the tools that run `systemd-analyze verify`.

@@ -1,5 +1,7 @@
 # `systemctl` is the interface, and `busctl` only moves running processes into a scope
 
+Tests changed on 2026-12-29 (#11961): of the tests that this document names, these stay: "scope() moves processes that run into a scope that ends with the last of them", "scope() waits until its job is over, and a signal ends the wait", "scope() with a process of another user rejects, and the scope is failed with the processes that the manager moved" in `src/busctl.test.ts`; and "start() resolves when the program of a oneshot ended, `noBlock` when the job is in the queue, and `wait` when a service has stopped again", "wait() resolves when the unit has stopped, also when its program failed" in `src/unit.test.ts`. The others are deleted. Most of them run on 263 only.
+
 Status: Accepted 2026-12-25 (backlog #10186).
 
 Decision-makers: the session of #10186, on `systemctl` as the interface; Ezz, on 2026-12-24, on two splits that the evidence did not decide. The session asked "May @zukhruf/systemd call busctl for the one job only D-Bus can do: put running processes into a scope?" and he picked the option "Yes". It asked "Should a caller get each change of a unit pushed to it? That needs a D-Bus client as a dependency." and he picked the option "No".
