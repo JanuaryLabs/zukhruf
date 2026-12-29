@@ -11,14 +11,14 @@ import {
   drainPlugin,
   initLogger,
   toLoggerConfig,
-  toMiddlewareOptions,
 } from 'evlog';
-import { type EvlogVariables, evlog } from 'evlog/hono';
+import type { EvlogVariables } from 'evlog/hono';
 import { Hono } from 'hono';
 import { contextStorage } from 'hono/context-storage';
 
 import { test } from '@zukhruf/parameterized-test';
 
+import { requestLogging } from '../hono/index.ts';
 import { serverPreset } from '../index.ts';
 import { betterAuthLogger, nameAuthOperation } from './index.ts';
 
@@ -37,7 +37,7 @@ function serve(routes: (app: Hono<EvlogVariables>) => void) {
   });
   initLogger(toLoggerConfig(config));
   const app = new Hono<EvlogVariables>();
-  app.use(contextStorage(), evlog(toMiddlewareOptions(config)));
+  app.use(contextStorage(), requestLogging(config));
   routes(app);
   return { app, events };
 }
@@ -78,12 +78,13 @@ describe('nameAuthOperation', () => {
 
       assert.equal(events.length, 1);
       assert.equal(events[0]?.route, '/api/auth/reset-password/:token');
+      assert.doesNotMatch(JSON.stringify(events), /9f86d081884c7d659a2feaa0/);
     } finally {
       initLogger();
     }
   });
 
-  test("a direct auth.api call inside another route leaves that route's event unnamed", async () => {
+  test("a direct auth.api call inside another route leaves that route's name", async () => {
     try {
       const instance = auth();
       const { app, events } = serve((app) => {
@@ -98,7 +99,7 @@ describe('nameAuthOperation', () => {
       await app.request('/me');
 
       assert.equal(events.length, 1);
-      assert.equal(events[0]?.route, undefined);
+      assert.equal(events[0]?.route, '/me');
     } finally {
       initLogger();
     }

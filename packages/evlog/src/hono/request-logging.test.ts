@@ -82,7 +82,7 @@ describe('requestLogging', () => {
       await app.request('/users/42');
 
       assert.partialDeepStrictEqual(events, [
-        { path: '/users/42', route: '/users/:id' },
+        { path: '/users/:id', route: '/users/:id' },
       ]);
     } finally {
       initLogger();
@@ -118,14 +118,39 @@ describe('requestLogging', () => {
 
       assert.equal(response.status, 404);
       assert.equal(events.length, 1);
-      assert.partialDeepStrictEqual(events, [
-        { path: '/nope/123', status: 404 },
-      ]);
+      assert.partialDeepStrictEqual(events, [{ method: 'GET', status: 404 }]);
       assert.equal(events[0]?.route, undefined);
     } finally {
       initLogger();
     }
   });
+
+  void test.each(
+    [
+      ['a route that answers', '/reset/s3cr3t', 200],
+      ['a route that throws', '/broken/s3cr3t', 500],
+      ['no route', '/nope/s3cr3t', 404],
+      ['a query string', '/reset/s3cr3t?token=s3cr3t', 200],
+    ] as const,
+    ([name, address, status]) =>
+      test(`a secret in the address of a request is nowhere on its event: ${name}`, async () => {
+        try {
+          const { app, events } = serve((app) => {
+            app.get('/reset/:token', (c) => c.text('ok'));
+            app.get('/broken/:token', () => {
+              throw new Error('mail server down');
+            });
+          });
+
+          await app.request(address);
+
+          assert.partialDeepStrictEqual(events, [{ status }]);
+          assert.doesNotMatch(JSON.stringify(events), /s3cr3t/);
+        } finally {
+          initLogger();
+        }
+      }),
+  );
 
   test('a route that the handler set is kept', async () => {
     try {
@@ -289,18 +314,19 @@ describe('requestLogging', () => {
           const app = new Hono<EvlogVariables>();
           app.use(contextStorage(), requestLogging(config));
           let lifetime: unknown;
-          app.post('/orders', (c) => {
+          app.post('/orders/:id', (c) => {
             lifetime = c.var.log.fork(operation, work);
             return c.text('ok');
           });
 
-          await app.request('/orders', { method: 'POST' });
+          await app.request('/orders/ORDER-42', { method: 'POST' });
           await Promise.all([first.reached, second.reached]);
           await lifetime;
 
           for (const { forks } of [first, second]) {
             assert.equal(forks.length, 1);
             assert.partialDeepStrictEqual(forks, [{ level, region: 'eu-1' }]);
+            assert.doesNotMatch(JSON.stringify(forks), /ORDER-42/);
           }
         } finally {
           initLogger();

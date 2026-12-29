@@ -1,4 +1,8 @@
-import { type EvlogConfig, toMiddlewareOptions } from 'evlog';
+import {
+  type EnrichContext,
+  type EvlogConfig,
+  toMiddlewareOptions,
+} from 'evlog';
 import { type EvlogVariables, evlog } from 'evlog/hono';
 import type { BaseEvlogOptions } from 'evlog/toolkit';
 import type { Context, MiddlewareHandler, Next } from 'hono';
@@ -23,18 +27,32 @@ declare module 'hono' {
 // runs its own compose, which writes the indexes of its own list into
 // c.req.routeIndex.
 export function requestLogging(config: EvlogConfig): MiddlewareHandler {
+  const options = toMiddlewareOptions<BaseEvlogOptions>(config);
   const logging = evlog({
-    // evlog 2.41.0's forkBackgroundLogger() gives a log.fork() event to the
-    // plugins only when the options have an enrich or a drain, or initLogger()
-    // got a drain. A config whose sinks are all plugins has none of them.
-    enrich: () => undefined,
-    ...toMiddlewareOptions<BaseEvlogOptions>(config),
+    ...options,
+    // Also what makes evlog 2.41.0's forkBackgroundLogger() give a log.fork()
+    // event to the plugins: without an enrich or a drain in the options, or a
+    // drain of initLogger(), it gives it to none.
+    enrich: async (context) => {
+      showRouteAsPath(context);
+      await options.enrich?.(context);
+    },
   });
   const echoId = requestId({ generator: evlogRequestId });
   return (c: Context<EvlogVariables, string>, next) =>
     logging(c, async () => {
       await echoId(c, () => afterHandler(c, next));
     });
+}
+
+// An address can hold a secret or an id (/reset-password/<token>), and evlog
+// cannot tell which part. The route template can stand for it: OpenTelemetry
+// asks to scrub url.path the same way. An event with no route, of a request that
+// nothing answered or of a log.fork(), has no path. This runs before the console
+// and each sink get the event.
+function showRouteAsPath({ event }: EnrichContext): void {
+  if (typeof event.route === 'string') event.path = event.route;
+  else delete event.path;
 }
 
 // Hono's requestId() calls the generator only when the incoming X-Request-Id

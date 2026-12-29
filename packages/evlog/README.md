@@ -79,6 +79,7 @@ The `@zukhruf/nx` node-app generator writes a fuller form of both files, with Op
 | evlog's middleware | Starts the wide event. It reads an incoming `x-request-id`, or makes one. It logs the error that the app's `onError` handled (`evlog/hono` `index.mjs:55`), so `onError` never logs it again.                                                                                                                                                                                                                                                                                                             |
 | request id         | Hono's `requestId()` with a generator that returns evlog's id. The `X-Request-Id` that a client reads finds the wide event. An incoming `x-request-id` that Hono's check refuses (more than 255 characters, or a character outside `[\w\-=]`) is replaced by a new id on the response and on the wide event: evlog takes the header unchecked.                                                                                                                                                            |
 | route template     | After the handler, sets `route` to the route that answered (`routePath()`), the OpenTelemetry `http.route`. A route that a handler set earlier wins, such as an auth operation behind a catch-all route. A request that no route answered (Hono's `notFound`) gets no `route`, unless the app registers a pass-through `app.use()` middleware after `requestLogging()`: then it gets that middleware's pattern, because Hono 5 records an `app.use()` middleware and an `app.all()` handler the same way. |
+| path               | Shows the route template in place of the address on the event, before the console and each sink get it: an address can hold a token or an id, as `/reset-password/<token>` does. A request that no route answered and the event of a `log.fork()` have no `path`. An app that needs an id logs it as a field of its own ([ADR 0015](./docs/adr/0015-the-route-template-stands-for-the-address-of-a-request.md)).                                                                                          |
 | client left        | When the client leaves before the answer starts, the response is 499 (client closed request). A client that leaves in the middle of a streamed answer keeps the status that the answer started with, such as 200. The level rule logs it at `warn` when it has an error at `error`, thrown or logged by the handler; with no error, the event keeps the level of its log calls, as any 4xx does ([ADR 0002](./docs/adr/0002-the-level-of-a-request-follows-its-http-status.md)).                          |
 
 The app registers `contextStorage()` of `hono/context-storage` before `requestLogging()`. Each Hono part of this package reads the request with `getContext()` or `tryGetContext()`, and takes no `Context` parameter.
@@ -183,32 +184,11 @@ The name of a sink is the name of its plugin, and evlog keeps the last plugin of
 
 A key of an `AllowedFields` list is a path (`error.name`) and also the own name of a field with a dot in it, as in `log.set({ 'http.route': '/' })`.
 
-An `AllowedFields` list decides two more things that are easy to miss:
+Three more things are easy to miss with an `AllowedFields` list:
 
-- **`path` is the raw request path.** `/patients/7f1f…` or `/reset-password/<token>` leaves with its id or token, although the event also has `route`. List `route`, and leave `path` out. The compact record of evlog's OTLP adapter builds its summary line, `GET /patients/7f1f… (200)`, from `path`. To keep that line with the route in it, list `path` too and give the adapter the route as the path. A request that no route answered then has no path:
+- **`path` is the route template, not the address** ([Set up logging in a Hono server](#set-up-logging-in-a-hono-server)). The compact record of evlog's OTLP adapter builds its summary line, `GET /patients/:id (200)`, from it, so list `path` to keep that line.
 
-  ```ts
-  const adapter = createOTLPDrain({
-    recordShape: 'compact',
-    semanticConventions: false,
-  });
-  const otlp = new RemoteSink(
-    'otlp',
-    defineDrain({
-      name: 'otlp',
-      resolve: () => ({}),
-      send: (events) =>
-        adapter.raw(
-          events.map((event) => ({ event: { ...event, path: event.route } })),
-        ),
-    }),
-    {
-      allowedFields: new AllowedFields(['method', 'path', 'route', 'status']),
-    },
-  );
-  ```
-
-  `defineDrain` over the adapter's `raw()` keeps the report of dropped events. A plain function around the adapter loses it: the adapter swallows its own failure, and `raw()` is the call that rejects.
+- **A function around an adapter must call its `raw()`.** `defineDrain` over the adapter's `raw()` keeps the report of dropped events. A plain function around the adapter loses it: the adapter swallows its own failure, and `raw()` is the call that rejects.
 
 - **`traceId`, `spanId`, `version` and `commitHash` leave only when the list has them.** evlog's OTLP adapter reads them from the event to link the log to its trace and to name the release.
 
@@ -273,7 +253,7 @@ A `spanProcessors` list given to `startNodeSdk` or `NodeSDK` replaces the proces
 
 ## Name auth operations
 
-better-auth answers every auth call under one catch-all route (`/api/auth/*`). Call `nameAuthOperation(ctx)` of `@zukhruf/evlog/better-auth` in the app's `hooks.before`. It sets `route` to the endpoint's template, such as `/api/auth/reset-password/:token`, so no token reaches the log. A better-auth plugin cannot do it: the app's own `hooks.before` runs before the hooks of a plugin (better-auth `dispatch.mjs:162-188`).
+better-auth answers every auth call under one catch-all route (`/api/auth/*`). Call `nameAuthOperation(ctx)` of `@zukhruf/evlog/better-auth` in the app's `hooks.before`. It sets `route` to the endpoint's template, such as `/api/auth/reset-password/:token`. `requestLogging()` shows the route in place of the address, so no token reaches the log. Without the call, the event shows `/api/auth/*`, also with no token. A better-auth plugin cannot do it: the app's own `hooks.before` runs before the hooks of a plugin (better-auth `dispatch.mjs:162-188`).
 
 `betterAuthLogger()` gives better-auth's `logger` option, so better-auth's own messages become evlog events. Inside a request they join its wide event: an `Error` that better-auth passes is the event's `error` at every level, and the message that came with an error is `betterAuth.message`.
 
@@ -454,3 +434,4 @@ export function createCloudLoggingDrain(options: {
 - [ADR 0012](./docs/adr/0012-errors-reach-a-sentry-protocol-tracker-through-evlogs-own-sender-given-the-errors-only.md): errors reach a Sentry-protocol tracker through evlog's own sender, given the errors only.
 - [ADR 0013](./docs/adr/0013-tracecontext-takes-the-ids-of-a-request-when-the-request-starts.md): `traceContext()` takes the ids of a request when the request starts.
 - [ADR 0014](./docs/adr/0014-the-error-text-of-a-span-is-removed-by-a-span-processor-of-this-package.md): the error text of a span is removed by a span processor of this package.
+- [ADR 0015](./docs/adr/0015-the-route-template-stands-for-the-address-of-a-request.md): the route template stands for the address of a request.
