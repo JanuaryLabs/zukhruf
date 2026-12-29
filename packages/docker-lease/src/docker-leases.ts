@@ -15,7 +15,6 @@ import {
 import { DockerLeaseWarning } from './docker-lease-warning.ts';
 import type { DockerLease } from './docker-lease.ts';
 import {
-  HELD_BY_EXEC,
   LEASE_LABEL,
   type LeaseContainer,
   listedExecs,
@@ -150,14 +149,12 @@ export class DockerLeases {
       const { Config, Name, State } = inspected;
       // The engine also finds a container by the start of its id.
       if (Name !== `/${name}`) return undefined;
-      const holder = Config?.Labels?.[LEASE_LABEL];
-      if (holder === undefined) throw new NameTakenError(name, container.id);
+      if (Config?.Labels?.[LEASE_LABEL] === undefined)
+        throw new NameTakenError(name, container.id);
       if (State?.Running !== true) return 'ended';
       // The exec of an owner is on the engine before its container has the
       // name, and a restart of the engine forgets it and cuts the owner off (ADR 0005).
-      const dead =
-        holder === HELD_BY_EXEC && listedExecs(inspected)?.length === 0;
-      return dead ? 'dead' : 'living';
+      return listedExecs(inspected)?.length === 0 ? 'dead' : 'living';
     } catch (error) {
       if (error instanceof ContainerNotFoundError) return undefined;
       throw error;

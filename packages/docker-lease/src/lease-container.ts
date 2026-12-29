@@ -20,13 +20,6 @@ import { DockerLease } from './docker-lease.ts';
 export const LEASE_LABEL = 'dev.zukhruf.docker-lease';
 
 /**
- * The value of the label of a lease that an exec holds. Such a lease that runs
- * with no exec has no owner (ADR 0005). Another value says that something else
- * holds the lease, so a waiter cannot tell and waits for its end.
- */
-export const HELD_BY_EXEC = 'exec';
-
-/**
  * The keep-alive idle time and interval of Go, which the connections of
  * Testcontainers' Ryuk use (root ADR 0012).
  */
@@ -233,7 +226,8 @@ async function createContainer(
       StopSignal: 'SIGKILL',
       // The engine runs a health check as an exec, and a lease with an exec has an owner.
       Healthcheck: { Test: ['NONE'] },
-      Labels: { ...labels, [LEASE_LABEL]: HELD_BY_EXEC },
+      // An older version of the package on the same engine reads this value.
+      Labels: { ...labels, [LEASE_LABEL]: 'exec' },
       // An image can have a folder of this name, and the engine takes its mode.
       HostConfig: {
         AutoRemove: true,

@@ -553,57 +553,6 @@ describe('a name', () => {
   );
 
   test(
-    'of a lease that no exec holds is not free while its container runs',
-    { skip },
-    async (t) => {
-      // Arrange: the value of its label says that something else than an exec holds it.
-      await using scene = await engine(t.signal);
-      await using scratch = await new TemporaryFiles().directory(
-        'docker-lease-',
-      );
-      await using relay = await relayTo(scene.docker.host, scratch.path, WAITS);
-      await using other = await through(relay, scene);
-      const container = await scene.docker.containers.create(
-        {
-          Image: IMAGE,
-          Cmd: ['sleep', 'infinity'],
-          Labels: { ...scene.labels, 'dev.zukhruf.docker-lease': '' },
-          HostConfig: { AutoRemove: true },
-        },
-        { name: scene.name },
-      );
-      await container.start();
-
-      // Act
-      const tried = await scene.leases.tryAcquire(scene.name);
-      const waiting = other.leases.acquire(scene.name, { signal: t.signal });
-      // A waiter that fails, or that has the name too early, shows it here.
-      await Promise.race([relay.seen, waiting]);
-      // Two whole tries on the client of the waiter, so its own look is done.
-      for (const _try of [1, 2])
-        assert.equal(await other.leases.tryAcquire(scene.name), undefined);
-      const early = (await container.inspect()).State?.Running;
-      // Only a removal by force ends a container that runs. After the kill, one
-      // can come: the engine removes the container then too, and a removal that
-      // meets another one ends with force.
-      const forced = relay.requests.filter(
-        (line) =>
-          line.startsWith('DELETE ') &&
-          line.includes(container.id) &&
-          line.includes('force=true'),
-      );
-      await container.kill();
-      await using lease = await waiting;
-
-      // Assert
-      assert.equal(tried, undefined);
-      assert.equal(early, true);
-      assert.deepEqual(forced, []);
-      assert.equal(lease.signal.aborted, false);
-    },
-  );
-
-  test(
     'is refused on an engine that lists no exec in an inspect, and a lease with no name is not',
     { skip },
     async (t) => {
