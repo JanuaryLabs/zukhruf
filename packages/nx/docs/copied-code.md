@@ -130,3 +130,8 @@ Both read `CONNECTION_STRING` from an `environment`, which Compose takes as a ma
 | `keyOf` in `src/migrations/update-0-8-395/move-vite-hmr-options-to-ws.ts`                                                                  | The same in `src/migrations/update-0-8-386/remove-vite-commonjs-options.ts` | `keyOf` takes any member of an object literal and gives `undefined` for a spread, where the source takes a property assignment.                |
 | `rootTsconfig` in `src/generators/library/files.ts`                                                                                        | The same in `src/generators/ui-package/files.ts`                            | Nothing.                                                                                                                                       |
 | The lookup of the parser in `config` of `src/testing/lint-black-box-tests.ts`                                                              | The same in `src/testing/lint-node-env.ts` (#9933)                          | The copy also takes the plugin `tests` and names both in one error.                                                                            |
+
+## The delete of one item of a list
+
+**`src/migrations/update-0-8-587/remove-root-lint-hook-steps.ts` (`deletion`) → `src/migrations/remove-fix-test/remove-fix-test.ts` (`deleteItem`).**
+Both delete an item of a comma-separated list with its comma. `deletion` also deletes the comments around the item. `deleteItem` keeps them, because a comment on the line before belongs to the previous item. A third migration that needs it moves it to `src/migrations/typescript-rewrite/syntax.ts` (#11980).
