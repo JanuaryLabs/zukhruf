@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/schema",
+  "$id": "ZukhrufNxSdkIt",
+  "title": "Add a generated client to a node-app",
+  "type": "object",
+  "properties": {
+    "directory": {
+      "type": "string",
+      "description": "The project root of a node-app, for example apps/backend.",
+      "alias": "dir",
+      "$default": { "$source": "argv", "index": 0 },
+      "x-prompt": "Which node-app gets the client?"
+    }
+  },
+  "required": ["directory"],
+  "additionalProperties": false
+}

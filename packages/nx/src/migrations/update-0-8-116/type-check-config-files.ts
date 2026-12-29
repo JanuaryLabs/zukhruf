@@ -17,8 +17,8 @@ import {
   scriptsTsconfig,
   tsconfigSolution,
 } from '../../generators/init/files.ts';
-import { backendScripts } from '../../generators/node-app/project/tsconfigs.ts';
 import { dbScripts } from '../../generators/prisma/files.ts';
+import { clientScripts } from '../../generators/sdk-it/files.ts';
 import { projectRootsWith, updateJsonIfChanged } from '../workspace.ts';
 
 const ESLINT_CONFIG = /^eslint\.config\.[cm]?[jt]s$/;
@@ -158,7 +158,7 @@ export default async function typeCheckConfigFiles(
     ...projectRootsWith(tree, 'sdk-it.config.ts').map((root) => ({
       root,
       file: 'sdk-it.config.ts',
-      include: backendScripts,
+      include: clientScripts,
     })),
     ...projectRootsWith(tree, 'prisma.config.ts').map((root) => ({
       root,

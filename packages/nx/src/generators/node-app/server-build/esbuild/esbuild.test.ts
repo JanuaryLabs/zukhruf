@@ -56,7 +56,7 @@ test('nx.json gets the esbuild default with the generated-source rule of init', 
 
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
 
-  const { targetDefaults, namedInputs, generators } = readNxJson(tree);
+  const { targetDefaults, generators } = readNxJson(tree);
   assert.deepEqual(targetDefaults['@nx/esbuild:esbuild'], {
     cache: true,
     dependsOn: ['^build', 'generate', '^sdk', '...'],
@@ -73,11 +73,6 @@ test('nx.json gets the esbuild default with the generated-source rule of init', 
     ],
   });
   assert.deepEqual(targetDefaults.test.dependsOn, ['generate', '^sdk', '...']);
-  assert.ok(
-    namedInputs.production.includes(
-      '!{projectRoot}/sdk-it.config.{js,ts,mjs,mts}',
-    ),
-  );
   assert.equal(generators['@nx/node'].application.bundler, 'esbuild');
   assert.equal(generators['@nx/node'].application.unitTestRunner, 'none');
 });

@@ -1,5 +1,7 @@
 # A test compares the migrated workspace of an old release with a fresh one, and the generators keep one order of plugins
 
+Amended on 2026-12-29 (#5280, [ADR 0047](./0047-the-sdk-it-generator-writes-the-client-of-a-backend-and-node-app-writes-none.md)): the comments of `app.ts` and the ignore lines of `init` that name sdk-it are accepted rows, because no migration takes them from a repo. The fresh side of an app gets its client from `pair`.
+
 Amended on 2026-12-27 (#11629) for decision 3: `compose.yml` is compared by its values, and by how often it has each comment, and `COMPOSE_PROFILES` of an env file as a set. The services stand in the order in which the generators and the migrations ran, and that order means nothing to Compose. So a comment that moves to another service passes; the test of each migration compares the whole text.
 
 Amended on 2026-12-28 (#9986) for decision 1: a migration that is newer than release 0.8.854 has no version in the source, because the release writes it ([ADR 0017](./0017-nx-migrations-bring-a-change-of-generated-output-to-the-repos-that-ran-the-generator-before.md)). `migrated` runs the numbered migrations above the baseline's release in version order, and then each migration with no version in the order of the file. A baseline is of release 0.8.854 or older: a newer one would run again the migrations that it already has, and a test of `src/testing/baseline.test.ts` refuses it. So "a new generator needs a new baseline" waits until a baseline can name the migrations it has.

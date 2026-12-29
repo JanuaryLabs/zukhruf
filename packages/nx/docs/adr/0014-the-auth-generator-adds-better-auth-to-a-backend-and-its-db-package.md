@@ -1,5 +1,7 @@
 # The auth generator adds better-auth to a backend and its db package
 
+Amended on 2026-12-29 (#5280, [ADR 0047](./0047-the-sdk-it-generator-writes-the-client-of-a-backend-and-node-app-writes-none.md)) for decision 8: `@sdk-it/cli` comes from the generator `sdk-it`, not from `node-app`. The CLI `auth` stays a root devDependency.
+
 Amended on 2026-12-24 (#10124) for decision 1: the first guard reads the line `// @nx-target-name: serve` of `src/server.ts`, because a backend can drop `sdk-it.config.ts` with its generated client.
 
 Amended on 2026-12-25 (#10000) for decision 1: a fourth guard stops the generator when the `.env.example` of the backend has no line `PORT=<number>`, where `BETTER_AUTH_URL` got port 3000. `pair` and `dokploy` read the port in the same way and stop too.

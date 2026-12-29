@@ -22,11 +22,6 @@ test-cpu.jsonl
 vite.config.*.timestamp*
 vitest.config.*.timestamp*
 
-# Generated sdk-it clients: only the committed stubs stay
-**/.sdk-it/*
-!**/.sdk-it/package.json
-!**/.sdk-it/tsconfig.json
-
 # Local configuration
 .env*
 !.env.example
@@ -52,7 +47,6 @@ dist
 out-tsc
 package-lock.json
 *.tsbuildinfo
-.sdk-it
 ${apiReportPrettierignore}`;
 
 export const npmrc = `legacy-peer-deps=false

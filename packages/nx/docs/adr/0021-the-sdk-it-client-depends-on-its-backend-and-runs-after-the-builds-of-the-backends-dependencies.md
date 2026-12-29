@@ -1,5 +1,7 @@
 # The sdk-it client depends on its backend and runs after the builds of the backend's dependencies
 
+Amended on 2026-12-29 (#5280, [ADR 0047](./0047-the-sdk-it-generator-writes-the-client-of-a-backend-and-node-app-writes-none.md)) for decision 3: the generator `sdk-it` writes the client, and gives the backend `build-deps` when it is missing. `node-app` writes `build-deps` only with `--bundler=esbuild`, for the stage `watch` of the Dockerfile.
+
 Status: Accepted 2026-11-22 by the owner (#5102), who picked `implicitDependencies` with `^build-deps`. The first pick was a `dependsOn` that names the backend's `build-deps`. The owner picked again after the review showed that `nx affected` does not reach the client.
 
 `sdk-it generate` reads the types of a backend. Through them it reads the generated code of the backend's dependencies, such as the Prisma client of a db package (ADR 0008). The client imports neither the backend nor the db package, so the project graph had no edge from the client to them.

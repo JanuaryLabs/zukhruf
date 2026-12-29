@@ -25,7 +25,6 @@ import {
 } from '../root-dependencies.ts';
 import { appPackageVersions as versions } from '../versions.ts';
 import { workspaceScope } from '../workspace-scope.ts';
-import { wireSdk } from './client/sdk-it.ts';
 import {
   type AppServiceKeys,
   addAppService,
@@ -53,8 +52,8 @@ import {
   type ProjectPackageJson,
   completePortless,
   completeProjectPackageJson,
-  writeBuildTarget,
   writeProjectPackageJson,
+  writeTargets,
 } from './project/package-json.ts';
 import { writeTsconfigs } from './project/tsconfigs.ts';
 import {
@@ -117,10 +116,10 @@ function moveService(tree: Tree, app: App, keys: AppServiceKeys): void {
 
 /**
  * A Hono backend on @hono/node-server: evlog, a drained stop, a zod env, a
- * Dockerfile whose image reports its commit at /api/healthz, its service in the
- * compose.yml of the workspace beside the local telemetry, and a generated
- * sdk-it client. It runs `init` first. A second run adds what is missing and
- * keeps what is there (ADR 0017, decision 4); only the Dockerfile is written
+ * Dockerfile whose image reports its commit at /api/healthz, and its service in
+ * the compose.yml of the workspace beside the local telemetry. The client is a
+ * generator of its own (ADR 0047). It runs `init` first. A second run adds what
+ * is missing and keeps what is there (ADR 0017, decision 4); only the Dockerfile is written
  * again, with the web app that pair put in it. With another `bundler` than the
  * app has, it replaces the `build` target and the service too (ADR 0039).
  */
@@ -206,7 +205,6 @@ export default async function nodeAppGenerator(
   writeProjectPackageJson(tree, app);
   tree.write(`${projectRoot}/eslint.config.mjs`, eslintConfig(rootOffset));
   writeSource(tree, app);
-  wireSdk(tree, app);
   if (!tree.exists('.dockerignore')) {
     tree.write('.dockerignore', dockerignore);
   }
@@ -219,7 +217,9 @@ export default async function nodeAppGenerator(
   const newPackageJson = readJson<ProjectPackageJson>(tree, packageJsonPath);
   for (const [path, content] of own) tree.write(path, content);
   if (switches) {
-    writeBuildTarget(tree, projectRoot, newPackageJson.nx?.targets?.['build']);
+    writeTargets(tree, projectRoot, {
+      build: newPackageJson.nx?.targets?.['build'],
+    });
     logger.info(
       `${projectRoot} now has the build target and the Dockerfile of --bundler=${bundler}, and the rest of the app is as it was. Its package.json still declares what the other choice needs for the workspace packages it imports: nx run ${projectName}:lint names what is missing. Then run npm install.`,
     );
@@ -251,15 +251,8 @@ export default async function nodeAppGenerator(
 
   settleRootDependencies(tree, before, {
     devDependencies: {
-      '@sdk-it/cli': versions['@sdk-it/cli'],
-      '@sdk-it/openapi': versions['@sdk-it/openapi'],
       '@types/node': versions['@types/node'],
       ...serverBuild.root.devDependencies,
-      // @sdk-it/openapi brings @sdk-it/hono, whose peer hono ^5.0.3 would put
-      // the newest hono at the root for evlog, @hono/node-server and
-      // @zukhruf/authentication beside the backend's exact pin: two copies
-      // whose HonoRequest types never match (#7272).
-      hono: versions.hono,
       tslib: versions.tslib,
     },
     // @nx/js adds the swc helpers, and nothing here loads them.

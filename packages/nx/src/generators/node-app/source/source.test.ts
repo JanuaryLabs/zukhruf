@@ -103,7 +103,6 @@ export declare function httpInstrumentationMiddleware(config: {
     '@opentelemetry/semantic-conventions',
     'evlog',
     'hono',
-    '@sdk-it/hono',
     'zod',
     '@types/node',
   ]);

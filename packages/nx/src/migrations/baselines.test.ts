@@ -263,6 +263,48 @@ const productionFiles: AcceptedDifference[] = [
   }),
 ];
 
+const clientOfItsOwn =
+  'ADR 0047: the client is a generator of its own, so node-app and init do not name sdk-it. No migration takes a line from a repo';
+
+const clientComments = because(clientOfItsOwn, {
+  'apps/backend/src/app.ts': {
+    'line "  // requestLogging() and the `output` helpers of @sdk-it/hono/runtime read"':
+      ['a line', undefined],
+    'line "  // the request through the context storage."': [
+      'a line',
+      undefined,
+    ],
+    'line "// Route modules register on the /api base path. Add new modules to this list;"':
+      ['a line', undefined],
+    'line "  // requestLogging() reads the request through the context storage."':
+      [undefined, 'a line'],
+    'line "// Route modules register on the /api base path. Add new modules to this list."':
+      [undefined, 'a line'],
+  },
+});
+
+/** The comment from 1374e37a9 on. */
+const documentedRoutesComment = because(clientOfItsOwn, {
+  'apps/backend/src/app.ts': {
+    'line "// sdk-it documents each route that passes `validate` or `openapi` of"':
+      ['a line', undefined],
+    'line "// @sdk-it/hono/runtime."': ['a line', undefined],
+  },
+});
+
+const clientIgnores = because(clientOfItsOwn, {
+  '.gitignore': {
+    'line "# Generated sdk-it clients: only the committed stubs stay"': [
+      'a line',
+      undefined,
+    ],
+    'line "**/.sdk-it/*"': ['a line', undefined],
+    'line "!**/.sdk-it/package.json"': ['a line', undefined],
+    'line "!**/.sdk-it/tsconfig.json"': ['a line', undefined],
+  },
+  '.prettierignore': { 'line ".sdk-it"': ['a line', undefined] },
+});
+
 /** The rows that the app baselines below 0.8.736 share. */
 const olderApps: AcceptedDifference[] = [
   ...because(jobId, {
@@ -396,6 +438,7 @@ const sdkItSetup =
 
 const app142: AcceptedDifference[] = [
   ...productionFiles,
+  ...clientComments,
   ...olderApps,
   ...workflowsInPreCommitComment,
   ...because(
@@ -669,9 +712,6 @@ const app142: AcceptedDifference[] = [
       'apps/backend/src/app.ts': {
         'line "// sdk-it only discovers routes that use `validate` and a JSDoc @openapi tag."':
           ['a line', undefined],
-        'line "// sdk-it documents each route that passes `validate` or `openapi` of"':
-          [undefined, 'a line'],
-        'line "// @sdk-it/hono/runtime."': [undefined, 'a line'],
       },
     },
   ),
@@ -850,6 +890,8 @@ const app142: AcceptedDifference[] = [
 
 const app674: AcceptedDifference[] = [
   ...productionFiles,
+  ...clientComments,
+  ...documentedRoutesComment,
   ...olderApps,
   ...because(
     'backlog #9850: no migration for an existing app, because what it has works; the 0.8.639 migration writes it only for an app below that release (#10171)',
@@ -867,6 +909,8 @@ const app674: AcceptedDifference[] = [
 
 const app762: AcceptedDifference[] = [
   ...productionFiles,
+  ...clientComments,
+  ...documentedRoutesComment,
   ...because(
     'the 0.8.842 migration keeps the line, because log files of the FileSink up to 0.8.840 can still be on the disk',
     {
@@ -876,6 +920,7 @@ const app762: AcceptedDifference[] = [
 ];
 
 const library565: AcceptedDifference[] = [
+  ...clientIgnores,
   ...workflowsInPreCommitComment,
   ...because(jobId, {
     '.github/workflows/check-and-test.yml': {
@@ -894,7 +939,7 @@ const baselines: {
   { shape: 'app', release: '0.8.674', accepted: app674 },
   { shape: 'app', release: '0.8.762', accepted: app762 },
   { shape: 'library', release: '0.8.565', accepted: library565 },
-  { shape: 'library', release: '0.8.757', accepted: [] },
+  { shape: 'library', release: '0.8.757', accepted: clientIgnores },
 ];
 
 void test.each(baselines, ({ shape, release, accepted }) =>

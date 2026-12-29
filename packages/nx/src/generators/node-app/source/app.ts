@@ -26,8 +26,7 @@ import { config } from './logging.ts';
 const app = new Hono();
 
 app.use(
-  // requestLogging() and the \`output\` helpers of @sdk-it/hono/runtime read
-  // the request through the context storage.
+  // requestLogging() reads the request through the context storage.
   contextStorage(),
   // A health probe gets no span.
   except(
@@ -59,9 +58,7 @@ app.use(
 
 app.use('/api/*', compress());
 
-// Route modules register on the /api base path. Add new modules to this list;
-// sdk-it documents each route that passes \`validate\` or \`openapi\` of
-// @sdk-it/hono/runtime.
+// Route modules register on the /api base path. Add new modules to this list.
 ${apiRoutesTs("import('./routes/healthz.route.ts')")}${notFoundMarker}
   c.json(
     {

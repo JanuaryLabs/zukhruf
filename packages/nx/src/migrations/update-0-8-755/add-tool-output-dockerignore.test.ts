@@ -3,6 +3,7 @@ import { test } from 'node:test';
 
 import nodeAppGenerator from '../../generators/node-app/generator.ts';
 import prismaGenerator from '../../generators/prisma/generator.ts';
+import sdkItGenerator from '../../generators/sdk-it/generator.ts';
 import {
   changes,
   generatedFile,
@@ -15,6 +16,7 @@ const added = '**/test-results.xml\n**/test-cpu.jsonl\n**/*.tsbuildinfo\n';
 test('a repo that node-app set up before 0.8.755 gets the .dockerignore that node-app writes now', async () => {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  await sdkItGenerator(tree, { directory: 'apps/backend' });
   const today = generatedFile(tree, '.dockerignore');
   const before = today.replace(added, '');
   assert.notEqual(before, today);
@@ -28,7 +30,11 @@ test('a repo that node-app set up before 0.8.755 gets the .dockerignore that nod
 test('a repo with the generated .dockerignore and no sdk-it.config.ts gets the lines too', async () => {
   const tree = generatorTree();
   await prismaGenerator(tree, { directory: 'packages/db' });
-  const today = generatedFile(tree, '.dockerignore');
+  // prisma wrote the lines of the client too, up to ADR 0047.
+  const today = generatedFile(tree, '.dockerignore').replace(
+    '**/.env.*\n',
+    '**/.env.*\n**/.sdk-it/src\n**/.sdk-it/dist\n**/.sdk-it/.project-hash\n',
+  );
   const before = today.replace(added, '');
   assert.notEqual(before, today);
   tree.write('.dockerignore', before);

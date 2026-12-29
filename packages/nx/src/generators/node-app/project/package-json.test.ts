@@ -31,7 +31,6 @@ test('the manifest comes from the app and the workspace scope, and portless name
     '@opentelemetry/sdk-trace': '3.2.0',
     '@opentelemetry/semantic-conventions':
       appPackageVersions['@opentelemetry/semantic-conventions'],
-    '@sdk-it/hono': appPackageVersions['@sdk-it/hono'],
     '@zukhruf/async': zukhrufVersion,
     '@zukhruf/evlog': zukhrufVersion,
     '@zukhruf/shutdown': zukhrufVersion,

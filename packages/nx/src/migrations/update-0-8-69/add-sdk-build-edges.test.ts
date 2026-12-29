@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { type Tree, updateJson } from '@nx/devkit';
 
 import nodeAppGenerator from '../../generators/node-app/generator.ts';
+import sdkItGenerator from '../../generators/sdk-it/generator.ts';
 import { readManifest } from '../../testing/generated-json.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
 import { restoreDefaultPorts } from '../../testing/restore-default-ports.ts';
@@ -13,10 +14,11 @@ import addSdkBuildEdges from './add-sdk-build-edges.ts';
 const backendPath = 'apps/backend/package.json';
 const clientPath = 'apps/backend/.sdk-it/package.json';
 
-/** A backend and its client stub, as today's node-app writes them. */
+/** A backend and its client stub, as today's node-app and sdk-it write them. */
 async function workspace(): Promise<Tree> {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  await sdkItGenerator(tree, { directory: 'apps/backend' });
   restoreDefaultPorts(tree);
   return tree;
 }

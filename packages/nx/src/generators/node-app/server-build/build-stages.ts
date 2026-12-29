@@ -71,6 +71,12 @@ export function buildStages(
   const manifests = workspaces
     .map((workspace) => `${workspace.replace(/\/+$/, '')}/package.json`)
     .join(' ');
+  // The lines of a backend with a client stay as each repo has them.
+  const generated = workspaces.some((workspace) =>
+    /\/\.sdk-it\/*$/.test(workspace),
+  )
+    ? ', .env* and generated\n# sdk-it output out of the context'
+    : ' and .env* out of the context';
   const buildProjects = spa ? `${projectName},${spa.projectName}` : projectName;
   return `${watch ? `${baseStage}\nFROM base` : 'FROM node:lts-alpine'} AS manifests
 # The lockfile is the latest npm's; the image's bundled npm can be older and
@@ -83,8 +89,7 @@ WORKDIR /workspace
 # the generator ran: a new workspace needs its manifest here.
 COPY package-lock.json package.json .npmrc ./
 COPY --parents ${manifests} ./
-${installStages(packageName, 'source')}# .dockerignore keeps node_modules, dist, .nx, .git, .env* and generated
-# sdk-it output out of the context.
+${installStages(packageName, 'source')}# .dockerignore keeps node_modules, dist, .nx, .git${generated}.
 COPY . .
 ${watch ? watchStages(projectName) : '\nFROM source AS build\n'}RUN NODE_ENV=production npx nx run-many --targets build --configuration production --projects ${buildProjects}
 `;

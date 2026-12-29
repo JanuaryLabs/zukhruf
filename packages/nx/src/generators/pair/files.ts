@@ -3,7 +3,7 @@
 
 /**
  * The web's client. sdk-it (0.47 and later) exports a factory `create<Name>`,
- * Name being the PascalCase of the `name` of sdk-it.config.ts, which node-app
+ * Name being the PascalCase of the `name` of sdk-it.config.ts, which sdk-it
  * sets to the api's directory name: `backend` exports `createBackend` (#8086).
  */
 export function apiTs(clientPackage: string, factory: string): string {

@@ -20,8 +20,7 @@ export interface App {
 }
 
 /**
- * The line of src/server.ts that marks a node-app: a backend can drop
- * sdk-it.config.ts with its generated client (#10124). @nx/js/node infers a
+ * The line of src/server.ts that marks a node-app. @nx/js/node infers a
  * `serve` from it, which the one of package.json replaces.
  */
 export const serveHeader = '// @nx-target-name: serve';

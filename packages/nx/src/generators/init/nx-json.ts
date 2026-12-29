@@ -16,7 +16,7 @@ type InputDefinition = NonNullable<
 
 // The hash of a task does not read the environment, so NODE_ENV is an input:
 // a build under another value is never served from the cache.
-const production: InputDefinition[] = [
+export const production: InputDefinition[] = [
   'default',
   '!{projectRoot}/eslint.config.mjs',
   '!{projectRoot}/**/?(*.)+(spec|test).[jt]s?(x)?(.snap)',

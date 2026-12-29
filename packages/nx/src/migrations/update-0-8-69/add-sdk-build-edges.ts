@@ -11,11 +11,11 @@ import {
   writeJson,
 } from '@nx/devkit';
 
-import { clientManifest } from '../../generators/node-app/client/package.ts';
-import { buildDepsTarget } from '../../generators/node-app/client/sdk-it.ts';
+import { buildDepsTarget } from '../../generators/node-app/project/package-json.ts';
+import { clientManifest } from '../../generators/sdk-it/files.ts';
 import { type ProjectManifest, projectRootsWith } from '../workspace.ts';
 
-/** The client stub as node-app writes it today. */
+/** The client stub as sdk-it writes it today. */
 interface TodayClient {
   nx: {
     implicitDependencies: string[];

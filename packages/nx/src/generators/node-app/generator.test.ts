@@ -12,6 +12,7 @@ import {
   readNxJson,
 } from '../../testing/generated-json.ts';
 import {
+  changes,
   fileContents,
   generatedFile,
   generatorTree,
@@ -24,6 +25,7 @@ import authGenerator from '../auth/generator.ts';
 import pairGenerator from '../pair/generator.ts';
 import prismaGenerator from '../prisma/generator.ts';
 import reactAppGenerator from '../react-app/generator.ts';
+import sdkItGenerator from '../sdk-it/generator.ts';
 import { appPackageVersions, nxVersion } from '../versions.ts';
 import nodeAppGenerator from './generator.ts';
 
@@ -53,10 +55,6 @@ test('the root gets the build tools at their versions, one Nx version and no swc
 
   const { devDependencies, allowScripts } = readManifest(tree, 'package.json');
   assert.equal(devDependencies.esbuild, appPackageVersions.esbuild);
-  assert.equal(
-    devDependencies['@sdk-it/cli'],
-    appPackageVersions['@sdk-it/cli'],
-  );
   assert.equal(allowScripts.esbuild, true);
   assert.equal(allowScripts['protobufjs'], false);
   // @zukhruf/docker, which the tests use, brings both.
@@ -94,36 +92,6 @@ test('a root package that was there keeps its version', async () => {
   const { devDependencies, allowScripts } = readManifest(tree, 'package.json');
   assert.equal(devDependencies.esbuild, '0.27.0');
   assert.equal(allowScripts.esbuild, false);
-});
-
-test('the root pins the hono of the backend, so npm installs one copy of its types (#7272)', async () => {
-  const tree = generatorTree();
-
-  await nodeAppGenerator(tree, { directory: 'apps/backend' });
-
-  const backend = readManifest(tree, 'apps/backend/package.json');
-  assert.equal(
-    readManifest(tree, 'package.json').devDependencies.hono,
-    backend.dependencies.hono,
-  );
-});
-
-test('a root that pins hono keeps its version', async () => {
-  const tree = generatorTree();
-  tree.write(
-    'package.json',
-    JSON.stringify({
-      name: '@acme/source',
-      devDependencies: { hono: '4.13.0' },
-    }),
-  );
-
-  await nodeAppGenerator(tree, { directory: 'apps/backend' });
-
-  assert.equal(
-    readManifest(tree, 'package.json').devDependencies.hono,
-    '4.13.0',
-  );
 });
 
 test('a repo with only a backend installs no React, Vite, Vitest or Tailwind', async () => {
@@ -208,13 +176,7 @@ test('node-app run again on a backend with a web app, a database and sign-in cha
 test('node-app run again keeps each file that a person changed or added', async () => {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
-  for (const path of [
-    'src/app.ts',
-    'src/main.ts',
-    'openapi.ts',
-    'sdk-it.config.ts',
-    'eslint.config.mjs',
-  ]) {
+  for (const path of ['src/app.ts', 'src/main.ts', 'eslint.config.mjs']) {
     const file = `apps/backend/${path}`;
     tree.write(file, `${tree.read(file, 'utf-8') ?? ''}// Mine.\n`);
   }
@@ -232,6 +194,57 @@ test('node-app run again keeps each file that a person changed or added', async 
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
 
   assert.deepEqual(fileContents(tree), before);
+});
+
+test('a backend has no trace of a client: only the ESLint ignores of the root name one', async () => {
+  const tree = generatorTree();
+
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+
+  const traces = [...changes(tree)].flatMap(([path, content = '']) =>
+    path.includes('sdk-it') || path.endsWith('openapi.ts')
+      ? [path]
+      : content
+          .split('\n')
+          .filter((line) => line.includes('sdk-it'))
+          .map((line) => `${path}: ${line.trim()}`),
+  );
+  assert.deepEqual(traces, ["eslint.config.mjs: '**/.sdk-it',"]);
+  assert.ok(!tree.exists('apps/backend/tsconfig.scripts.json'));
+  assert.equal(
+    readManifest(tree, 'package.json').devDependencies.hono,
+    undefined,
+  );
+});
+
+test('node-app run again keeps the client of a backend, and each file of it that a person changed', async () => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  await sdkItGenerator(tree, { directory: 'apps/backend' });
+  for (const path of ['openapi.ts', 'sdk-it.config.ts']) {
+    const file = `apps/backend/${path}`;
+    tree.write(file, `${generatedFile(tree, file)}// Mine.\n`);
+  }
+  const before = fileContents(tree);
+
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+
+  assert.deepEqual(fileContents(tree), before);
+  assert.match(
+    generatedFile(tree, 'apps/backend/Dockerfile'),
+    / apps\/backend\/\.sdk-it\/package\.json \.\/$/m,
+  );
+});
+
+test('node-app run again gives a backend with no client none', async () => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  const before = fileContents(tree);
+
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+
+  assert.deepEqual(fileContents(tree), before);
+  assert.ok(!tree.exists('apps/backend/.sdk-it/package.json'));
 });
 
 test('node-app run again writes a file that a person deleted', async () => {

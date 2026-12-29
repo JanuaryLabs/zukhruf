@@ -41,7 +41,7 @@ test('both installs run from the root lockfile and the manifest of each workspac
     'FROM base AS manifests',
     'RUN npm install -g npm@latest',
     'COPY package-lock.json package.json .npmrc ./',
-    'COPY --parents apps/*/package.json libs/*/package.json apps/backend/.sdk-it/package.json ./',
+    'COPY --parents apps/*/package.json libs/*/package.json ./',
     'FROM manifests AS dependencies',
     'RUN npm pkg delete devDependencies --workspaces --include-workspace-root && npm ci --omit=dev --ignore-scripts --workspace @acme/backend',
     'FROM manifests AS source',

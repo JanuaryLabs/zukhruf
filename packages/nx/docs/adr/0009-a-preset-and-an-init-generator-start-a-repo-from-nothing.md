@@ -1,5 +1,7 @@
 # A preset and an init generator start a repo from nothing
 
+Changed in part on 2026-12-29 (#5280, [ADR 0047](./0047-the-sdk-it-generator-writes-the-client-of-a-backend-and-node-app-writes-none.md)) for decision 6: the `.sdk-it` lines of `.gitignore` and `.prettierignore` come from the generator `sdk-it`. The ESLint `ignores` of `init` keep theirs.
+
 Changed in part on 2026-12-28 (#11705, [ADR 0044](./0044-the-dev-server-of-a-paired-web-app-is-a-compose-service-that-portless-names-by-the-stack.md)) for decision 5: no portless name reads the workspace scope any more, because portless names an app by the stack. The third caller of the scope is now the condition `@<scope>/source` in the `vite.config.ts` of a web app.
 
 Status: Accepted 2026-11-18 by the owner (backlog #3337).

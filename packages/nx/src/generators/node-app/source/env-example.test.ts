@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { readManifest } from '../../../testing/generated-json.ts';
 import {
   generatedFile,
   generatorTree,
@@ -54,7 +53,7 @@ test('a missing .env starts as the example', async () => {
   );
 });
 
-test('the .env written from the example sets NODE_ENV=production, and the sdk target runs under production', async () => {
+test('the .env written from the example sets NODE_ENV=production', async () => {
   const tree = generatorTree();
 
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
@@ -62,10 +61,5 @@ test('the .env written from the example sets NODE_ENV=production, and the sdk ta
   assert.match(
     tree.read('apps/backend/.env', 'utf-8') ?? '',
     /^NODE_ENV=production$/m,
-  );
-  assert.deepEqual(
-    readManifest(tree, 'apps/backend/.sdk-it/package.json').nx.targets.sdk
-      .options,
-    { cwd: '{projectRoot}', env: { NODE_ENV: 'production' } },
   );
 });

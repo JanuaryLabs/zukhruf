@@ -24,11 +24,13 @@ import authGenerator from '../auth/generator.ts';
 import pairGenerator from '../pair/generator.ts';
 import prismaGenerator from '../prisma/generator.ts';
 import reactAppGenerator from '../react-app/generator.ts';
+import sdkItGenerator from '../sdk-it/generator.ts';
 import nodeAppGenerator from './generator.ts';
 
 test('prisma, pair and auth take a backend that has no sdk-it.config.ts', async () => {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  await sdkItGenerator(tree, { directory: 'apps/backend' });
   tree.delete('apps/backend/sdk-it.config.ts');
   await reactAppGenerator(tree, { directory: 'apps/web' });
 
@@ -48,6 +50,7 @@ test('prisma, pair and auth take a backend that has no sdk-it.config.ts', async 
 test('node-app run again keeps each file of a backend that has no sdk-it.config.ts', async () => {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  await sdkItGenerator(tree, { directory: 'apps/backend' });
   tree.delete('apps/backend/sdk-it.config.ts');
   for (const path of ['src/app.ts', 'src/server.ts', 'eslint.config.mjs']) {
     const file = `apps/backend/${path}`;
@@ -83,6 +86,7 @@ void test.each(
         directory: 'packages/db',
         backend: 'apps/backend',
       });
+      await sdkItGenerator(tree, { directory: 'apps/backend' });
       tree.delete('apps/backend/sdk-it.config.ts');
       restoreHostServe(tree);
       // Each edit puts the backend behind for at least one migration of the table.

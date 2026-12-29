@@ -22,10 +22,36 @@ node_modules
 **/coverage
 **/.env
 **/.env.*
-**/.sdk-it/src
-**/.sdk-it/dist
-**/.sdk-it/.project-hash
 ${toolOutput}`;
+
+/** What sdk-it writes on this machine: the image generates its own client. */
+const clientOutput = [
+  '**/.sdk-it/src',
+  '**/.sdk-it/dist',
+  '**/.sdk-it/.project-hash',
+];
+
+const dockerignoreLines = (tree: Tree) =>
+  new Set(
+    (tree.read('.dockerignore', 'utf-8') ?? '')
+      .split('\n')
+      .map((line) => line.trim()),
+  );
+
+/** Whether a generator wrote the file. Before ADR 0047 each one had the lines of the client, and one from before #9894 can lack the tool output. */
+const isGenerated = (lines: Set<string>) =>
+  lines.has('**/test-cpu.jsonl') || lines.has('**/.sdk-it/.project-hash');
+
+/** Keeps the generated clients out of the build context. A file that no generator wrote stays: the lines that it lacks are returned. */
+export function ignoreClientOutput(tree: Tree): string[] {
+  if (!tree.exists('.dockerignore')) tree.write('.dockerignore', dockerignore);
+  const lines = dockerignoreLines(tree);
+  if (!isGenerated(lines))
+    return clientOutput.filter((line) => !lines.has(line));
+  if (!addBelow(tree, '.dockerignore', clientOutput, /^\*\*\/\.env\.\*$/))
+    addLines(tree, '.dockerignore', clientOutput.join('\n'));
+  return [];
+}
 
 /**
  * Keeps the logs of the stacks out of Git, and the tests of an app and
@@ -41,9 +67,8 @@ export function ignoreTests(tree: Tree, projectRoot: string): string[] {
     '**/*.test.ts',
     `${projectRoot}/src/testing`,
   ];
-  const own = tree.read('.dockerignore', 'utf-8') ?? '';
-  const present = new Set(own.split('\n').map((line) => line.trim()));
-  if (!present.has('**/.sdk-it/.project-hash'))
+  const present = dockerignoreLines(tree);
+  if (!isGenerated(present))
     return [...tests, composePath].filter((line) => !present.has(line));
   const compose = [
     '# No image step reads it, and an edit of it would build the image again.',
@@ -54,17 +79,15 @@ export function ignoreTests(tree: Tree, projectRoot: string): string[] {
     !addBelow(tree, '.dockerignore', compose, /^\.git$/)
   )
     addLines(tree, '.dockerignore', composePath);
-  addBelow(
-    tree,
-    '.dockerignore',
-    tests,
-    /^\*\*\/\.sdk-it\/\.project-hash$|^\*\*\/\*\.test\.ts$|\/src\/testing$/,
-  );
+  const above =
+    /^\*\*\/\.env\.\*$|^\*\*\/\.sdk-it\/\.project-hash$|^\*\*\/\*\.test\.ts$|\/src\/testing$/;
+  if (!addBelow(tree, '.dockerignore', tests, above))
+    addLines(tree, '.dockerignore', tests.join('\n'));
   return [];
 }
 
 /** Adds the lines that the file does not have below the last one that `anchor` matches. Returns false when none does. */
-function addBelow(
+export function addBelow(
   tree: Tree,
   path: string,
   lines: string[],

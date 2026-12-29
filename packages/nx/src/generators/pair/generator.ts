@@ -1,4 +1,5 @@
 import {
+  type GeneratorCallback,
   type Tree,
   formatFiles,
   logger,
@@ -21,6 +22,7 @@ import { serverBuildOf } from '../node-app/server-build/server-builds.ts';
 import { notFoundMarker } from '../node-app/source/app.ts';
 import { envSchemaMarker } from '../node-app/source/env.ts';
 import { apiProxyTarget, unpairedPort } from '../react-app/files.ts';
+import sdkItGenerator from '../sdk-it/generator.ts';
 import { appPackageVersions as versions } from '../versions.ts';
 import {
   apiTs,
@@ -95,18 +97,19 @@ function proxyToApi(tree: Tree, path: string, api: AppDirectory): void {
 }
 
 /**
- * Pairs a react-app with a node-app: the web gets the generated client, and
- * the api serves the web build and puts it in its image. The dev server of the
- * web becomes a service of compose.yml, which its portless target starts (ADR
- * 0044). The app generators never name each other, so pairing is one explicit
- * step that is safe to run again. The web depends on the api only through the client library: an
- * app-to-app edge would make dependency-checks ask the web for the runtime
- * dependencies of the api, and fail @nx/enforce-module-boundaries.
+ * Pairs a react-app with a node-app: the web gets the generated client, which
+ * the sdk-it generator writes first when the api has none, and the api serves
+ * the web build and puts it in its image. The dev server of the web becomes a
+ * service of compose.yml, which its portless target starts (ADR 0044). The app
+ * generators never name each other, so pairing is one explicit step that is
+ * safe to run again. The web depends on the api only through the client
+ * library: an app-to-app edge would make dependency-checks ask the web for the
+ * runtime dependencies of the api, and fail @nx/enforce-module-boundaries.
  */
 export default async function pairGenerator(
   tree: Tree,
   options: PairOptions,
-): Promise<void> {
+): Promise<GeneratorCallback | undefined> {
   const api = nodeAppDirectory(tree, options.api);
   const { projectRoot: apiRoot, name: apiDirectory } = api;
   const web = appDirectory(options.web);
@@ -121,11 +124,9 @@ export default async function pairGenerator(
   const apiName = projectNameOf(tree, apiRoot);
   const webName = projectNameOf(tree, webRoot);
   const clientPath = `${apiRoot}/.sdk-it/package.json`;
-  if (!tree.exists(clientPath)) {
-    throw new Error(
-      `${apiRoot} has no .sdk-it/package.json, the generated client that pair gives to the web app. Run @zukhruf/nx:node-app ${apiRoot} first, which writes it.`,
-    );
-  }
+  const installTask = tree.exists(clientPath)
+    ? undefined
+    : await sdkItGenerator(tree, { directory: apiRoot });
   const client = readJson<{ name: string }>(tree, clientPath);
 
   updateJson(
@@ -171,4 +172,5 @@ export default async function pairGenerator(
   }
 
   await formatFiles(tree);
+  return installTask;
 }

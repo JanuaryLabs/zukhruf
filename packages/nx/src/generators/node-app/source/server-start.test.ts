@@ -115,7 +115,6 @@ async function appOnDisk({
     '@opentelemetry/exporter-trace-otlp-http',
     '@opentelemetry/sdk-trace',
     '@opentelemetry/semantic-conventions',
-    '@sdk-it/hono',
     '@zukhruf/async',
     '@zukhruf/evlog',
     '@zukhruf/shutdown',

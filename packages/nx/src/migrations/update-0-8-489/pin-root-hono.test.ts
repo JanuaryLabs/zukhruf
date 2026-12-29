@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { type Tree, readJson, updateJson } from '@nx/devkit';
 
 import nodeAppGenerator from '../../generators/node-app/generator.ts';
+import sdkItGenerator from '../../generators/sdk-it/generator.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
 import pinRootHono from './pin-root-hono.ts';
 
@@ -28,11 +29,13 @@ function pinHono(tree: Tree, path: string, version: string): void {
   }));
 }
 
-test('a root with no hono gets the exact pin of the backend, as node-app writes it now', async () => {
+test('a root with no hono gets the exact pin of the backend, as sdk-it writes it now', async () => {
   const today = generatorTree();
   await nodeAppGenerator(today, { directory: 'apps/backend' });
+  await sdkItGenerator(today, { directory: 'apps/backend' });
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  await sdkItGenerator(tree, { directory: 'apps/backend' });
   dropRootHono(tree);
 
   pinRootHono(tree);

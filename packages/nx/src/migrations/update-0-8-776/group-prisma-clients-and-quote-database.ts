@@ -3,6 +3,7 @@ import { isScalar, parseDocument } from 'yaml';
 
 import { gitignore } from '../../generators/init/files.ts';
 import { ignoreClient } from '../../generators/prisma/generator.ts';
+import { clientGitignore } from '../../generators/sdk-it/files.ts';
 import { composeDevYml } from '../update-0-8-843/written-before-stack-database.ts';
 import { projectRootsWith } from '../workspace.ts';
 
@@ -13,7 +14,10 @@ const generatedImage = 'postgres:18-alpine';
 
 const isComment = (line: string) => line.startsWith('#');
 
-const initHeadings = new Set(gitignore.split('\n').filter(isComment));
+// init wrote the lines of the client too, up to ADR 0047.
+const initHeadings = new Set(
+  `${gitignore}${clientGitignore}`.split('\n').filter(isComment),
+);
 
 /**
  * #5541, ADR 0012: a workspace that ran the prisma generator before gets the

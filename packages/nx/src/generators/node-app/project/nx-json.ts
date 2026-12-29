@@ -36,15 +36,6 @@ export function mergeNodeNxJson(
     addGeneratedSourceDefaults(nxJson);
     addPortlessProxyEnv(nxJson);
     addStackInputs(nxJson);
-    // sdk-it.config.ts imports the root CLI, and openapi.ts the root
-    // @sdk-it/openapi. manifest/dependency-checks asks the app to declare what
-    // a production file imports, and the image would install both.
-    nxJson.namedInputs ??= {};
-    nxJson.namedInputs['production'] = unique([
-      ...(nxJson.namedInputs['production'] ?? ['default']),
-      '!{projectRoot}/sdk-it.config.{js,ts,mjs,mts}',
-      '!{projectRoot}/openapi.ts',
-    ]);
     nxJson.generators = mergeGeneratorDefaults(nxJson.generators, '@nx/node', {
       application: {
         framework: 'none',

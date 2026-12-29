@@ -1,3 +1,81 @@
+// The content of each file that sdk-it writes. Each is a string in a .ts
+// module, so tsc puts it in dist with no copy step (ADR 0009).
+
+/** The files of a backend outside src that its tsconfig.scripts.json type-checks. */
+export const clientScripts = ['openapi.ts', 'sdk-it.config.ts'];
+
+/** The lines of .gitignore under their heading. */
+export const clientGitignore = `# Generated sdk-it clients: only the committed stubs stay
+**/.sdk-it/*
+!**/.sdk-it/package.json
+!**/.sdk-it/tsconfig.json
+`;
+
+/** The health route of node-app in the form that sdk-it reads. */
+export const documentedHealthzTs = `import { validate } from '@sdk-it/hono/runtime';
+import type { Hono } from 'hono';
+
+// sdk-it documents this route from the JSDoc block directly above the
+// statement.
+export default function (router: Hono): void {
+  /**
+   * @openapi getHealthz
+   * @tags health
+   * @description Report whether the API is up, and the commit it was built from.
+   */
+  router.get(
+    '/healthz',
+    validate(() => ({})),
+    async (c) => {
+      return c.json({ status: 'ok', sha: process.env.BUILD_SHA ?? null });
+    },
+  );
+}
+`;
+
+/**
+ * The OpenAPI definition of the backend, as \`sdk-it init\` (0.53.43) writes
+ * it: sdk-it analyzes the Hono routes that the tsconfig reaches.
+ */
+export function openapiTs(name: string): string {
+  return `import { defineOpenApi } from '@sdk-it/openapi';
+
+// The solution tsconfig.json lists no files, so the routes are read through
+// the app config.
+export default defineOpenApi({
+  tsconfig: new URL('./tsconfig.app.json', import.meta.url),
+  document: {
+    openapi: '3.1.0',
+    info: { title: '${name}', version: '1.0.0' },
+  },
+});
+`;
+}
+
+/**
+ * The sdk-it config, as \`sdk-it init\` (0.53.43) writes it. \`name\` is the
+ * client's name (\`backend\` exports \`createBackend\`), and the client goes to
+ * the default output, ./.sdk-it.
+ */
+export function sdkItConfigTs(
+  projectName: string,
+  name: string,
+  packageName: string,
+): string {
+  return `import { defineConfig } from '@sdk-it/cli';
+
+import openapi from './openapi.ts';
+
+// Project mode: the routes of openapi.ts are analyzed in memory and compiled
+// into the ./.sdk-it workspace package (\`nx run ${projectName}:sdk\`).
+export default defineConfig({
+  openapi,
+  name: '${name}',
+  packageName: '${packageName}',
+});
+`;
+}
+
 /**
  * The committed stub of the generated client. \`sdk-it generate\` (0.53.43,
  * project mode) keeps an existing package.json and assigns only its own

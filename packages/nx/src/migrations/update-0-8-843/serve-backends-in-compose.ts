@@ -10,7 +10,6 @@ import {
   composePath,
   moveComposeService,
 } from '../../generators/compose.ts';
-import { buildDepsTarget } from '../../generators/node-app/client/sdk-it.ts';
 import {
   appService,
   buildsApp,
@@ -19,6 +18,7 @@ import { addStackSwitches } from '../../generators/node-app/image/stack-switches
 import { type App, declaredPort } from '../../generators/node-app/node-app.ts';
 import {
   type ProjectPackageJson,
+  buildDepsTarget,
   serveCommand,
 } from '../../generators/node-app/project/package-json.ts';
 import {

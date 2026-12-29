@@ -8,6 +8,7 @@ import dokployGenerator from '../../generators/dokploy/generator.ts';
 import nodeAppGenerator from '../../generators/node-app/generator.ts';
 import prismaGenerator from '../../generators/prisma/generator.ts';
 import reactAppGenerator from '../../generators/react-app/generator.ts';
+import sdkItGenerator from '../../generators/sdk-it/generator.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
 import { restoreHostServe } from '../../testing/restore-host-serve.ts';
 import nodeEnvProduction from './node-env-production.ts';
@@ -26,6 +27,7 @@ interface NxJson {
 async function workspace(): Promise<Tree> {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  await sdkItGenerator(tree, { directory: 'apps/backend' });
   await reactAppGenerator(tree, { directory: 'apps/web' });
   await prismaGenerator(tree, {
     directory: 'packages/db',

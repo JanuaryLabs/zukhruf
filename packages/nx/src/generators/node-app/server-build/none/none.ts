@@ -1,4 +1,4 @@
-import { writeBuildTarget } from '../../project/package-json.ts';
+import { writeTargets } from '../../project/package-json.ts';
 import type { ServerBuild } from '../contract.ts';
 import { dockerfile } from './dockerfile.ts';
 
@@ -22,7 +22,7 @@ export const none: ServerBuild = {
   nxBundler: 'tsc',
   root: {},
   configure: (tree, projectRoot) => {
-    writeBuildTarget(tree, projectRoot, buildTarget);
+    writeTargets(tree, projectRoot, { build: buildTarget });
   },
   dependenciesOn: (library) => ({ [library.name]: '*' }),
   dockerfile,

@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { type Tree, readJson, updateJson } from '@nx/devkit';
 
 import nodeAppGenerator from '../../generators/node-app/generator.ts';
+import sdkItGenerator from '../../generators/sdk-it/generator.ts';
 import { backendToday } from '../../testing/backend-today.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
 import { restoreDefaultPorts } from '../../testing/restore-default-ports.ts';
@@ -49,6 +50,7 @@ const hono5Logging = loggingTsBefore('backend');
 async function hono4Backend(): Promise<Tree> {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  await sdkItGenerator(tree, { directory: 'apps/backend' });
   updateJson(tree, manifestPath, (manifest: Manifest) => ({
     ...manifest,
     dependencies: { ...manifest.dependencies, ...hono4Pins },

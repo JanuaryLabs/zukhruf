@@ -10,6 +10,7 @@ import { deploymentEnvironmentEntry } from '../../generators/node-app/source/env
 import pairGenerator from '../../generators/pair/generator.ts';
 import prismaGenerator from '../../generators/prisma/generator.ts';
 import reactAppGenerator from '../../generators/react-app/generator.ts';
+import sdkItGenerator from '../../generators/sdk-it/generator.ts';
 import { appPackageVersions } from '../../generators/versions.ts';
 import {
   type Stack,
@@ -90,6 +91,7 @@ const serverTsWithPrisma = serverTsBefore
 async function beforeEvlog(stack: Stack): Promise<Tree> {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  await sdkItGenerator(tree, { directory: 'apps/backend' });
   const serverToday = generatedFile(tree, serverPath);
   removeOpentelemetry(tree);
   tree.write('apps/backend/src/app.ts', appTsBefore);

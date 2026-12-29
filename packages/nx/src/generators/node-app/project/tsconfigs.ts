@@ -1,10 +1,6 @@
 import { type Tree, writeJson } from '@nx/devkit';
 
-import { scriptsTsconfig } from '../../init/files.ts';
 import type { App } from '../node-app.ts';
-
-/** The files of a backend outside src that its tsconfig.scripts.json type-checks. */
-export const backendScripts = ['openapi.ts', 'sdk-it.config.ts'];
 
 /**
  * @nx/node writes the app tsconfigs with `module: nodenext` and dist as the
@@ -23,7 +19,6 @@ export function writeTsconfigs(
     references: [
       { path: './tsconfig.app.json' },
       { path: './tsconfig.test.json' },
-      { path: './tsconfig.scripts.json' },
     ],
   });
   writeJson(tree, `${projectRoot}/tsconfig.app.json`, {
@@ -48,9 +43,4 @@ export function writeTsconfigs(
     include: ['src/**/*.test.ts', 'src/testing/**/*.ts'],
     references: [{ path: './tsconfig.app.json' }],
   });
-  writeJson(
-    tree,
-    `${projectRoot}/tsconfig.scripts.json`,
-    scriptsTsconfig(rootOffset, backendScripts),
-  );
 }

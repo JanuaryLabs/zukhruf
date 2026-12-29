@@ -5,7 +5,6 @@ import {
   appPackageVersions as versions,
   zukhrufVersion,
 } from '../../versions.ts';
-import { buildDepsTarget } from '../client/sdk-it.ts';
 import type { App } from '../node-app.ts';
 import { portlessOfServe } from '../served-in-stack.ts';
 
@@ -123,7 +122,6 @@ export function writeProjectPackageJson(tree: Tree, app: App): void {
         '@opentelemetry/sdk-node': versions['@opentelemetry/sdk-node'],
         '@opentelemetry/semantic-conventions':
           versions['@opentelemetry/semantic-conventions'],
-        '@sdk-it/hono': versions['@sdk-it/hono'],
         '@zukhruf/async': zukhrufVersion,
         '@zukhruf/evlog': zukhrufVersion,
         '@zukhruf/shutdown': zukhrufVersion,
@@ -143,7 +141,6 @@ export function writeProjectPackageJson(tree: Tree, app: App): void {
         projectType: 'application',
         targets: {
           ...targets,
-          'build-deps': buildDepsTarget,
           serve: {
             command: serveCommand(app.name),
             dependsOn: pullFirst(),
@@ -156,11 +153,19 @@ export function writeProjectPackageJson(tree: Tree, app: App): void {
   );
 }
 
-/** Writes the `build` target of an app, as a whole. */
-export function writeBuildTarget(
+/**
+ * The builds of the backend's dependencies, with their generators. The stage
+ * `watch` of the Dockerfile runs it, and the client's `sdk` through
+ * `^build-deps`, before sdk-it reads the backend's types. Nx makes a target
+ * with no command a no-op.
+ */
+export const buildDepsTarget = { dependsOn: ['^build'] };
+
+/** Writes each of `targets` into the package.json of an app, as a whole. */
+export function writeTargets(
   tree: Tree,
   projectRoot: string,
-  build: unknown,
+  targets: Record<string, unknown>,
 ): void {
   updateJson(
     tree,
@@ -169,7 +174,7 @@ export function writeBuildTarget(
       ...packageJson,
       nx: {
         ...packageJson.nx,
-        targets: { ...packageJson.nx?.targets, build },
+        targets: { ...packageJson.nx?.targets, ...targets },
       },
     }),
   );

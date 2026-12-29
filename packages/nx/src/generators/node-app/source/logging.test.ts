@@ -79,7 +79,6 @@ async function runProbe(probe: string, env: NodeJS.ProcessEnv) {
     '@opentelemetry/semantic-conventions',
     'evlog',
     'hono',
-    '@sdk-it/hono',
   ]);
   const before = await readdir(folder.path, { recursive: true });
   const [, imageEnv = ''] =

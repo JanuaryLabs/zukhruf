@@ -5,6 +5,7 @@ import { type Tree, readJson, updateJson } from '@nx/devkit';
 
 import nodeAppGenerator from '../../generators/node-app/generator.ts';
 import prismaGenerator from '../../generators/prisma/generator.ts';
+import sdkItGenerator from '../../generators/sdk-it/generator.ts';
 import { readKeys, readTsconfig } from '../../testing/generated-json.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
 import typeCheckConfigFiles from './type-check-config-files.ts';
@@ -66,6 +67,7 @@ const paths = [
 async function workspace(): Promise<Tree> {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  await sdkItGenerator(tree, { directory: 'apps/backend' });
   await prismaGenerator(tree, { directory: 'packages/db' });
   return tree;
 }

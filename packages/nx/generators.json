@@ -13,7 +13,7 @@
     "node-app": {
       "implementation": "./dist/generators/node-app/generator.js",
       "schema": "./src/generators/node-app/schema.json",
-      "description": "Add a Hono backend: evlog, a zod env, an sdk-it client, a Dockerfile whose image runs one ESM esbuild bundle or the source and reports its commit, and the app's service in the root compose.yml, which serve runs under Compose watch, with a local telemetry that an agent reads over MCP and a person in a browser, and tests that start that service in a stack of their own."
+      "description": "Add a Hono backend: evlog, a zod env, a Dockerfile whose image runs one ESM esbuild bundle or the source and reports its commit, and the app's service in the root compose.yml, which serve runs under Compose watch, with a local telemetry that an agent reads over MCP and a person in a browser, and tests that start that service in a stack of their own."
     },
     "react-app": {
       "implementation": "./dist/generators/react-app/generator.js",
@@ -23,7 +23,12 @@
     "pair": {
       "implementation": "./dist/generators/pair/generator.js",
       "schema": "./src/generators/pair/schema.json",
-      "description": "Pair a react-app with a node-app: the web gets the generated client, and the api serves the web build and puts it in its image."
+      "description": "Pair a react-app with a node-app: the web gets the generated client, which sdk-it writes first when the api has none, and the api serves the web build and puts it in its image."
+    },
+    "sdk-it": {
+      "implementation": "./dist/generators/sdk-it/generator.js",
+      "schema": "./src/generators/sdk-it/schema.json",
+      "description": "Add a generated sdk-it client to a node-app: the config, the committed stub of the client package, and the health route in the form that sdk-it reads."
     },
     "ui-package": {
       "implementation": "./dist/generators/ui-package/generator.js",

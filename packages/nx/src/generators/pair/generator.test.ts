@@ -10,6 +10,7 @@ import {
 } from '../../testing/generated-json.ts';
 import {
   changes,
+  fileContents,
   generatedFile,
   generatorTree,
 } from '../../testing/generator-tree.ts';
@@ -21,6 +22,7 @@ import libraryGenerator from '../library/generator.ts';
 import nodeAppGenerator from '../node-app/generator.ts';
 import prismaGenerator from '../prisma/generator.ts';
 import reactAppGenerator from '../react-app/generator.ts';
+import sdkItGenerator from '../sdk-it/generator.ts';
 import { appPackageVersions } from '../versions.ts';
 import {
   constantUiMountCode,
@@ -144,20 +146,49 @@ test('an api whose .env.example has no PORT stops the generator', async () => {
   );
 });
 
-test('an api that dropped its generated client stops the generator, which names the client', async () => {
+test('an api with no client gets the one of the sdk-it generator', async () => {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
   await reactAppGenerator(tree, { directory: 'apps/web' });
-  tree.delete('apps/backend/sdk-it.config.ts');
-  tree.delete('apps/backend/.sdk-it');
+  const byHand = generatorTree();
+  await nodeAppGenerator(byHand, { directory: 'apps/backend' });
+  await sdkItGenerator(byHand, { directory: 'apps/backend' });
 
-  await assert.rejects(
-    pairGenerator(tree, { api: 'apps/backend', web: 'apps/web' }),
-    {
-      message:
-        'apps/backend has no .sdk-it/package.json, the generated client that pair gives to the web app. Run @zukhruf/nx:node-app apps/backend first, which writes it.',
-    },
-  );
+  const installTask = await pairGenerator(tree, {
+    api: 'apps/backend',
+    web: 'apps/web',
+  });
+
+  assert.equal(typeof installTask, 'function');
+  const [paired, alone] = [fileContents(tree), fileContents(byHand)];
+  for (const path of [
+    'openapi.ts',
+    'sdk-it.config.ts',
+    'tsconfig.scripts.json',
+    '.sdk-it/package.json',
+    '.sdk-it/tsconfig.json',
+    'src/routes/healthz.route.ts',
+  ]) {
+    const file = `apps/backend/${path}`;
+    assert.ok(alone.has(file), file);
+    assert.equal(paired.get(file), alone.get(file));
+  }
+});
+
+test('an api with a client keeps it, and there is nothing to install', async () => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  await reactAppGenerator(tree, { directory: 'apps/web' });
+  await sdkItGenerator(tree, { directory: 'apps/backend' });
+  tree.delete('apps/backend/sdk-it.config.ts');
+
+  const installTask = await pairGenerator(tree, {
+    api: 'apps/backend',
+    web: 'apps/web',
+  });
+
+  assert.equal(installTask, undefined);
+  assert.ok(!tree.exists('apps/backend/sdk-it.config.ts'));
 });
 
 test('an api whose build has an executor of no server build stops the generator, which names both and the way out', async () => {

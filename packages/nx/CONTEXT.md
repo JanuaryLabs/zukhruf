@@ -141,11 +141,11 @@ One of `node-app`, `react-app`, `pair` and `ui-package`. It runs `init`, calls t
 _Avoid_: Project generator, scaffold, template
 
 **Pair**:
-The generator `pair`, and what it makes: a web app that imports the generated client of a backend, and a backend that serves the build of the web app and puts it in its image. On a laptop the dev server of the web app is a service of the stack, which its `portless` target starts and names by the stack (ADR 0044). The two projects have no edge in the project graph other than the client.
+The generator `pair`, and what it makes: a web app that imports the generated client of a backend, which the generator `sdk-it` writes first when the backend has none, and a backend that serves the build of the web app and puts it in its image. On a laptop the dev server of the web app is a service of the stack, which its `portless` target starts and names by the stack (ADR 0044). The two projects have no edge in the project graph other than the client.
 _Avoid_: Link, connect, full-stack app
 
 **Generated client**:
-The package `@<scope>/<app>-client` in `<app>/.sdk-it`, which `sdk-it generate` writes from the Hono routes of a backend. Only its `package.json` and `tsconfig.json` are committed; its `sdk` target writes the rest, and `^sdk` runs it before a consumer typechecks, builds, tests, lints or runs `dev` (ADR 0019). The client names its backend in `implicitDependencies`, and `sdk` runs the backend's `build-deps` first, so the db generator runs before sdk-it reads the backend's types (ADR 0021).
+The package `@<scope>/<app>-client` in `<app>/.sdk-it`, which `sdk-it generate` writes from the Hono routes of a backend. The generator `sdk-it` adds it to a backend, and `node-app` does not (ADR 0047). Only its `package.json` and `tsconfig.json` are committed; its `sdk` target writes the rest, and `^sdk` runs it before a consumer typechecks, builds, tests, lints or runs `dev` (ADR 0019). The client names its backend in `implicitDependencies`, and `sdk` runs the backend's `build-deps` first, so the db generator runs before sdk-it reads the backend's types (ADR 0021).
 _Avoid_: SDK (the CLI is sdk-it), API client package
 
 **Server build**:

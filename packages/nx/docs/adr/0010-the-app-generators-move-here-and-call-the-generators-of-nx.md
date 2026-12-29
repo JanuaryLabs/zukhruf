@@ -1,5 +1,7 @@
 # The app generators move here and call the generators of Nx
 
+Superseded in part on 2026-12-29 (#5280, [ADR 0047](./0047-the-sdk-it-generator-writes-the-client-of-a-backend-and-node-app-writes-none.md)) for the sdk-it client of decisions 6 and 8: the generator `sdk-it` writes the client, its exclusion of `production` and its root packages, with the root `hono`. `node-app` writes none of them, and `pair` runs `sdk-it` for a backend that has no client.
+
 Changed in part on 2026-12-28 (#11692, [ADR 0045](./0045-a-backend-stops-through-shutdown-on-the-server-of-node-and-terminus-leaves.md)) for decision 5: `@godaddy/terminus` leaves the template. A backend stops through `Shutdown` of `@zukhruf/shutdown`, which the owner declined in #3338 and chose on 2026-12-28, and it keeps Node's own HTTP server.
 
 Amended on 2026-12-24 (#8837) for the residue of decision 8: `node-app`, `react-app` and `ui-package` give the generators of Nx the linter `none`, because each writes its own `eslint.config.mjs`. In a workspace whose root has a lint target, the linter of Nx writes `eslint.base.config.mjs` and a second `baseConfig` import into the `eslint.config.mjs` of every other project, which then does not load. So Nx adds no `@swc/cli`, `@swc/core`, `eslint-plugin-import`, `eslint-plugin-jsx-a11y` or `eslint-plugin-react`, and these five are no longer residue; the other names of decision 8 are. `react-app` also passes `skipNxJson`, because `@nx/react` stores the linter that it gets as the default of the next `nx g @nx/react:application`.
