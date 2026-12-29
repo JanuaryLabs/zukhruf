@@ -1,5 +1,7 @@
 # A dataset project gets a dataset target that checks its folder against its card
 
+Tests changed on 2026-12-30 (#11966): `check.test.ts` no longer has a case for a data file with another suffix or case, or for a file that `datasets` ignores by its name; of the refused paths `../x.jsonl` stays.
+
 Amended on 2026-12-27 (#11534, #11542, #11604) for the file and the words of the lines. The configs come from `README.md`, or from `.huggingface.yaml` when that file has the key `configs`, and the check wrote `README.md` for both. It now writes `configsFile` of the card ([hugging-face ADR 0009](../../../hugging-face/docs/adr/0009-the-card-names-the-file-of-its-configs-and-a-message-is-a-reason-with-no-file.md)), here `<file>`. The table below takes the place of the table of 2026-12-25 (#10632) and of the example of 2026-12-26 (#11001).
 
 | What                          | Line                                                                                                                                                   |

@@ -1,5 +1,7 @@
 # The lint plugins and parsers are dependencies, and the host owns seven peers
 
+Tests changed on 2026-12-30 (#11966): of the tests of `drop-eslint-plugin-pins` five stay: a named import, an npm override, a required peer, the pin of a workspace package, and a second run. The others are deleted.
+
 Status: Accepted 2026-12-25 (backlog #3751, #7487, #10188).
 
 Decision-makers: Ezz, on 2026-12-25, for option A over option B. The question was "eslint class 6: who installs the lint plugins (nx ADR 0006)?", and his answer was "A: all 17". It reverses his own decision of 2026-10-30 on the React plugins in [ADR 0006 of @zukhruf/nx](../../../nx/docs/adr/0006-lint-inputs-from-the-eslint-package.md). The zukhruf session of 2026-12-25 gave the options and the evidence below.
