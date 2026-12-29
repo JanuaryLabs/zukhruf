@@ -276,6 +276,33 @@ test('a second run keeps the versions and targets that a person changed and adds
   assert.deepEqual(readManifest(tree, webPath), web);
 });
 
+test('the web gets the react-router that @zukhruf/authentication peers on, and keeps a newer one', async () => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  await reactAppGenerator(tree, { directory: 'apps/web' });
+  await pairGenerator(tree, { api: 'apps/backend', web: 'apps/web' });
+  await prismaGenerator(tree, {
+    directory: 'packages/db',
+    backend: 'apps/backend',
+  });
+  const withReactRouter = (version: string) => {
+    const manifest = readManifest(tree, 'apps/web/package.json');
+    manifest.dependencies['react-router'] = version;
+    tree.write('apps/web/package.json', JSON.stringify(manifest));
+  };
+  const reactRouter = () =>
+    readManifest(tree, 'apps/web/package.json').dependencies['react-router'];
+
+  withReactRouter('8.5.1');
+  await authGenerator(tree, { ...options, web: 'apps/web' });
+  const raised = reactRouter();
+  withReactRouter('8.10.0');
+  await authGenerator(tree, { ...options, web: 'apps/web' });
+
+  assert.deepEqual([raised, reactRouter()], ['8.5.2', '8.10.0']);
+  assert.equal(appPackageVersions['react-router'], '8.5.2');
+});
+
 test('a session module that the host changed stays as it is', async () => {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: 'apps/backend' });

@@ -37,6 +37,20 @@ test('the preset passes the license, the holder and the push switch to init', as
   });
 });
 
+test('the preset with no push switch writes no .claude/settings.json', async () => {
+  const tree = generatorTree();
+
+  await presetGenerator(tree, {
+    name: 'acme',
+    license: 'MIT',
+    copyrightHolder: 'Acme Ltd',
+    repository: 'https://github.com/acme/source',
+  });
+
+  assert.equal(tree.exists('.claude/settings.json'), false);
+  assert.match(tree.read('LICENSE', 'utf-8') ?? '', /^MIT License\n/);
+});
+
 async function readSchema(generator: 'preset' | 'init') {
   return parseJson<Parameters<typeof validateOptsAgainstSchema>[1]>(
     await readFile(

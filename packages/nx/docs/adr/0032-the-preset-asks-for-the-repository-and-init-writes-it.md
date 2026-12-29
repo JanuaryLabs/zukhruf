@@ -1,6 +1,6 @@
 # The preset asks for the repository, and init writes it
 
-Tests changed on 2026-12-30 (#11966): of `repository.test.ts`, only "a repository that is there stays as it is" stays. Of `options.test.ts`, only the refusal of a preset repository that is not of GitHub stays. The test of `preset` stays.
+Tests changed on 2026-12-30 (#11966): of `repository.test.ts`, only "a repository that is there stays as it is" stays. Of the schema tests of `options.test.ts`, only the refusal of a preset repository that is not of GitHub stays. The test of `preset` stays.
 
 Status: Accepted 2026-12-13 by the owner (#8030).
 

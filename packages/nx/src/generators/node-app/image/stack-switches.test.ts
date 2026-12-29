@@ -74,6 +74,10 @@ void test.each(
       'COMPOSE_PROFILES="database, mail,backend,telemetry" # ours',
     ],
     ['COMPOSE_PROFILES=*', 'COMPOSE_PROFILES=*'],
+    [
+      'COMPOSE_PROFILES=mail\nCOMPOSE_PROFILES=database',
+      'COMPOSE_PROFILES=mail\nCOMPOSE_PROFILES=database,backend,telemetry',
+    ],
   ] as const,
   ([own, expected]) =>
     test(`a root .env with ${own} gets what it lacks and keeps its values`, async () => {

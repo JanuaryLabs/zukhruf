@@ -34,32 +34,44 @@ const runnerEnvironment = {
 // The test process of Node 26 ends with exit code 1 at SIGINT and SIGTERM,
 // after it printed which tests it interrupted, and SIGHUP kills it (probed
 // 2026-11-28).
-void test('a SIGTERM to the runner reaches the test process, and the runner ends as that process ended', async (t) => {
-  await using folder = await new TemporaryFiles().directory('zukhruf-nx-');
-  await mkdir(join(folder.path, 'src'));
-  await writeFile(
-    join(folder.path, 'src/waits.test.mjs'),
-    "import { test } from 'node:test';\ntest('waits', async () => { console.log('running'); await new Promise((resolve) => setTimeout(resolve, 60_000)); });\n",
-  );
-  await using run = await new Command(
-    process.execPath,
-    [runner, '--test', '--test-reporter=spec', '--selection=src/**/*.test.mjs'],
-    { cwd: folder.path, env: runnerEnvironment, clock: globalThis },
-  ).start({ ready: { line: 'running' }, signal: t.signal });
+void test.each(
+  [
+    ['SIGTERM', { exitCode: 1 }, true],
+    ['SIGHUP', { signal: 'SIGHUP' }, false],
+  ] as const,
+  ([signal, end, interrupted]) =>
+    test(`a ${signal} to the runner reaches the test process, and the runner ends as that process ended`, async (t) => {
+      await using folder = await new TemporaryFiles().directory('zukhruf-nx-');
+      await mkdir(join(folder.path, 'src'));
+      await writeFile(
+        join(folder.path, 'src/waits.test.mjs'),
+        "import { test } from 'node:test';\ntest('waits', async () => { console.log('running'); await new Promise((resolve) => setTimeout(resolve, 60_000)); });\n",
+      );
+      await using run = await new Command(
+        process.execPath,
+        [
+          runner,
+          '--test',
+          '--test-reporter=spec',
+          '--selection=src/**/*.test.mjs',
+        ],
+        { cwd: folder.path, env: runnerEnvironment, clock: globalThis },
+      ).start({ ready: { line: 'running' }, signal: t.signal });
 
-  run.signal('SIGTERM');
-  // The spec reporter colours its lines when the environment has FORCE_COLOR.
-  const lines = (await Array.fromAsync(run.lines())).map((line) =>
-    stripVTControlCharacters(line),
-  );
+      run.signal(signal);
+      // The spec reporter colours its lines when the environment has FORCE_COLOR.
+      const lines = (await Array.fromAsync(run.lines())).map((line) =>
+        stripVTControlCharacters(line),
+      );
 
-  assert.deepEqual(await run.ended, { exitCode: 1 });
-  assert.equal(
-    lines.includes('Interrupted while running:'),
-    true,
-    lines.join('\n'),
-  );
-});
+      assert.deepEqual(await run.ended, end);
+      assert.equal(
+        lines.includes('Interrupted while running:'),
+        interrupted,
+        lines.join('\n'),
+      );
+    }),
+);
 
 void test('a SIGINT to the runner ends a program that a test started', async (t) => {
   await using folder = await new TemporaryFiles().directory('zukhruf-nx-');
