@@ -1,5 +1,7 @@
 # Hosts move with a migration of `@zukhruf/nx` that rewrites each call it can prove, and logs the rest
 
+Tests changed on 2026-12-30 (#11966): of the tests of the migration, `move-mutex-database-stores-to-database.test.ts` keeps only the one of a second run. The tests of each form went, because the migration is released (nx ADR 0017).
+
 Status: Accepted 2026-12-18 (backlog #9184).
 
 Decision-makers: Ezz, who gave his go on 2026-12-18 in session a9043e99 ("Go, as proposed"), and ruled that datahub's one site moves from a datahub backlog item; the researcher of that session drafted the design. Ezz, 2026-12-17: a breaking change whose consumer edits are mechanical ships with a codemod, so every consumer moves at once. Checkpoint ADR 0022 is the precedent. The paper is [docs/paper/README.md](../paper/README.md), which has the full map of the migration.

@@ -1,5 +1,7 @@
 # Hosts move with a migration of `@zukhruf/nx` that rewrites each call it can prove, and logs the rest
 
+Tests changed on 2026-12-30 (#11966): of the tests of the migration, `move-checkpoint-stores-to-database.test.ts` keeps only the one of a second run. The tests of each form went, because the migration is released (nx ADR 0017).
+
 Status: Accepted 2026-12-17 (backlog #9064). Proposed earlier that day; the map follows the engine-keyed types of ADR 0018, point 2. The README's "Move from 0.8.70" has its map.
 
 Built on 2026-12-17 (zukhruf 139a3d7f) and shipped in `@zukhruf/nx` 0.8.649, its label (8a4c2db4). Two points differ from the Decision as written: it also logs and leaves an `open` that is not awaited, an `open` or `new SqliteCheckpointStore` with options it cannot read, a declaration used other than in an apply, a check or a spread, an engine argument that names no engine, and an import of a removed subpath that it cannot rewrite (a re-export, a dynamic or a namespace import) (point 3); and it adds `@zukhruf/database` to the nearest manifest that declares `@zukhruf/checkpoint`, in the same section, which can be `devDependencies`, and logs when no manifest declares it (point 4).
