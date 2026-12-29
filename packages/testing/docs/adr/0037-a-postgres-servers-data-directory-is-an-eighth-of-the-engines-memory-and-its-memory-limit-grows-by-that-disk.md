@@ -1,5 +1,7 @@
 # A Postgres server's data directory is an eighth of the engine's memory, and its memory limit grows by that disk
 
+Tests changed on 2026-12-29 (#11961): the tests of the sizes are deleted, except two: a mount at another path keeps the default size and its `max_wal_size`, and a server takes more WAL than its disk holds.
+
 Superseded in part on 2026-12-04 (#7036) for the memory limit. A Postgres container has no memory limit; the data directory and `max_wal_size` stay as this ADR decides ([ADR 0047](./0047-a-test-container-gets-no-memory-limit-cpu-weight-or-cpu-quota-from-the-testbed.md)).
 
 Superseded in part on 2026-12-02 (#6893) for the memory limit and for the MySQL family. The memory limit also grows by 8 MiB for each connection, and MySQL and MariaDB size their data directory by the same rule ([ADR 0042](./0042-a-database-server-takes-the-connections-that-an-eighth-of-the-engines-memory-holds-and-sql-server-gets-the-memory-of-its-default-workers.md)).

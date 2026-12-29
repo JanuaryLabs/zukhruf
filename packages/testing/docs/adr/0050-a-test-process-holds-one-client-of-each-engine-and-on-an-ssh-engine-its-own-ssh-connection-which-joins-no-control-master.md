@@ -1,5 +1,7 @@
 # A test process holds one client of each engine, and on an SSH engine its own SSH connection, which joins no control master
 
+Tests changed on 2026-12-29 (#11961): the tests of the host directories, of a master at the ControlPath and of the client with no disposal are deleted. The test that counts one SSH connection for all testbeds of a process stays.
+
 Superseded in part on 2026-12-23 (#5785) for the hold of a reaper, which is gone. The connection of the client carries the leases of the process's `DockerOwner` in its place ([ADR 0060](./0060-what-a-test-process-creates-on-an-engine-belongs-to-its-docker-owner.md)).
 
 Status: Accepted 2026-12-06 (backlog #7229, step S2).

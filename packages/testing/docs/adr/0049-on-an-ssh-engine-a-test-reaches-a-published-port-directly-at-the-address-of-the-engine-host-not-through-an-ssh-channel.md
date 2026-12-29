@@ -1,5 +1,7 @@
 # On an SSH engine, a test reaches a published port directly at the address of the engine host, not through an SSH channel
 
+Tests changed on 2026-12-29 (#11961): the test of the shared server in `postgres.integration.test.ts` and `matrix-child-process.test.ts` of `@zukhruf/mutex` are deleted, and so is its test of a rung that a killed test process left. The tests in `testbed.integration.test.ts`, `ssh-forward.integration.test.ts` and `docker.integration.test.ts` stay.
+
 Status: Accepted 2026-12-05 (backlog #7229).
 
 Superseded in part on 2026-12-06 (#7229 step c) for the amendment of 2026-12-06 (#7335): there is no run of a global setup and no run's SSH connection any more, so no `hostname` file beside it either. Each test process resolves the HostName with its own `ssh -G` and the environment of its testbed, once for each engine ([ADR 0050](./0050-a-test-process-holds-one-client-of-each-engine-and-on-an-ssh-engine-its-own-ssh-connection-which-joins-no-control-master.md)), and the mutex matrix gives its child processes its own environment with `PATH`, so their `ssh -G` starts.

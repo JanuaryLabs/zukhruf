@@ -1,5 +1,7 @@
 # A TypeScript consumer is a project in memory that the API of TypeScript 7 checks with one strict configuration
 
+Tests changed on 2026-12-29 (#11961): the tests of the strict configuration, of the types of the DOM, and of a repository below a folder named `node_modules` are deleted. The tests of the errors, of `notInstalled` and of an error at no place stay.
+
 Status: Accepted 2026-12-25 (backlog #10138, step 4). Built.
 
 Decision-makers: Ezz gave the go for the four steps of #10138 on 2026-12-25 ("All four steps"), with this area as step 4. The design is `~/.claude/scratch/research/zukhruf-10138-forgotten-export-gate.md`, section 2. The implementer moved it from a spawned `tsc` to the API of the compiler, from the probes below. Ezz accepted the optional peer of item 2 with its range on 2026-12-25.

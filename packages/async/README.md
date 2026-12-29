@@ -45,7 +45,7 @@ const value = await untilAborted(report, AbortSignal.timeout(5_000));
 
 ## A cancel stops the wait, not the work
 
-`untilAborted` cannot stop the work. In the example, `buildReport` continues after the cancel. Thus a caller that cancels must deal with the work that continues. For example, a caller of `TicketQueueFileStore` of `@zukhruf/mutex` that cancels keeps its place in the line, and the next caller removes its ticket at its next poll ([acquire modes](../mutex/docs/concepts/acquire-modes.md)). A caller of `MemoryStore` that cancels leaves the line, because `MemoryStore` keeps a `Lock` for each key (694ed538, `packages/mutex/src/lock-stores/memory/memory-store-cancel.test.ts`).
+`untilAborted` cannot stop the work. In the example, `buildReport` continues after the cancel. Thus a caller that cancels must deal with the work that continues. For example, a caller of `TicketQueueFileStore` of `@zukhruf/mutex` that cancels keeps its place in the line, and the next caller removes its ticket at its next poll ([acquire modes](../mutex/docs/concepts/acquire-modes.md)). A caller of `MemoryStore` that cancels leaves the line, because `MemoryStore` keeps a `Lock` for each key (694ed538, "a waiting caller that cancels rejects with its reason, and the callers after it still get the key" in `packages/mutex/src/lock-stores/acquire-modes.test.ts`).
 
 To stop the work too, give the signal to the work, for example `fetch(url, { signal })`.
 

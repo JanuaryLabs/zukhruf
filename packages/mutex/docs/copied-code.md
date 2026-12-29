@@ -53,13 +53,6 @@ Backlog #2899 extracts this code at a third place.
 
 **Not counted: the lifecycle of a Docker engine claim.** `Claim` of `DockerEngineStore` (`docker/docker-engine-store.ts`) has a heartbeat, a lost lease, and a release, as the key session of the session core has. But a claim is a container, not a session: it is a lease of `@zukhruf/docker-lease`, and it climbs a ladder for its token. Thus it differs in kind, and it stays in its store. It uses only the in-process turn (`shared/in-process-turns.ts`) and the key digest (`shared/key-digest.ts`).
 
-**The magic numbers of the network file systems.**
-
-- Places: `networkFileSystems` in `packages/mutex/src/testing/network-mount.ts`, and in `packages/fs/src/local-directory.test.ts`.
-- Same: the 13 pairs of a name and the `f_type` that the `statfs` of Linux gives for that network file system, from NFS (`0x6969`) to 9p (`0x01021997`). Each test file makes a test for each pair.
-- Differs: nothing in the code.
-- Why it stays: this knowledge is only in this repository, and no package exports a shared test module. `linuxNetworkFileSystems` in `packages/fs/src/local-directory.ts` has the same numbers, but it is the code under test. A test that imports that table cannot find a wrong number in it. Thus each test file keeps its own table.
-
 **The tickets in a queue file (test helper).**
 
 - Places: `ticketsIn` in `file-system/presence.test.ts` and in `file-system/ticket-queue-file-store.test.ts`.
@@ -70,27 +63,13 @@ Backlog #2899 extracts this code at a third place.
 
 - Places: one, `directorySocket` in `src/testing/directory-socket.ts`. The stand-in leaders and peers of `socket/handshake.test.ts`, `socket/socket-store.test.ts`, `socket/socket-store-coordinator.test.ts`, `socket/socket-store-reconnect.test.ts` and `socket/wire-compatibility.test.ts` import it.
 - What it spells out: the name of the socket, the first 32 hex digits of the SHA-256 of the real path of the directory ([ADR 0046](./adr/0046-the-socket-of-a-directory-is-a-plain-pipe-named-by-a-hash-of-the-folder.md)). The store makes the same name, but the tests do not import it from the store: the name is part of the wire.
-- Not counted: `PipeEndpoint` of `@zukhruf/pipes` puts the name in its folder, and it is the code under test for that rule. `pipeFor` in `socket/wire-compatibility.test.ts` spells out the whole Windows pipe name, because that test pins it.
+- Not counted: `PipeEndpoint` of `@zukhruf/pipes` puts the name in its folder, and it is the code under test for that rule.
 
 **The file stores of a test (test helper).**
 
 - Places: `stores` in `file-system/presence.test.ts` and in `file-system/reclaim-lock.test.ts`.
 - Same: the name, the URL and the `create` function of `LockFileStore` and of `TicketQueueFileStore`.
 - Differs: `reclaim-lock.test.ts` adds `evictionStep`.
-- Not counted: `stores` in `file-system/containers.test.ts` holds only the names, because its stores run in a container.
-
-**The holders of a presence file (test helper).** The source was `src/listener-presence.test.ts` of `@zukhruf/sqlite-notify` (#6437). It and the copy of `@zukhruf/pool` went with the classes that they tested (#9684).
-
-- Places: `momentaryHolders` in `file-system/caller-presence.test.ts` and in `src/presence.test.ts` of `@zukhruf/fs`.
-- Same: two holders, a check that reads the file in a read-only transaction and a deleter that holds its `FileLock`, and a take that a `setTimeout` of 100 ms lets through.
-- Differs: the copy here writes the path of `CallerPresence`, and the fs copy opens an ended presence and calls `Presence.open`.
-- Why it stays: test helpers stay copied across packages, and no package exports a shared test module. A fix in one copy goes into the other, and the commit names both files.
-
-**The skip outside POSIX (test helper).**
-
-- Places: `posixOnly` in `file-system/presence.test.ts` and in `sqlite/sqlite-store.test.ts`.
-- Same: each helper skips a test on Windows.
-- Differs: the reason of the skip.
 
 **The helpers of the MariaDB and MySQL subjects (test helper).**
 
@@ -111,21 +90,14 @@ Backlog #2899 extracts this code at a third place.
 - Same: the act and the assert. The token is 1 for a user that has only the grants that the store page names.
 - Differs: the grants. MariaDB gives `SELECT` and `INSERT` on the sequence. MySQL gives `SELECT` and `UPDATE` on the token table.
 
-**The arrange step of a look at a holder in another process or thread.**
-
-- Places: `packages/mutex/src/lock-stores/on-disk.test.ts`, `packages/mutex/src/lock-stores/processes.test.ts` and `thread/thread-store.test.ts`.
-- Same: a fixture, a host, and a holder that takes the key. These lines are the arrange step of each test.
-- Why it stays: each test has its own arrange step, and a test has no lifecycle hooks. Thus the Rule of Three does not ask to extract these lines.
-
 **Not counted: test helpers with one name and different knowledge.** Each of these has its name in three or more places, but each place holds other knowledge. Thus they stay with each test.
 
 - `holderSource`: each child process holds a key of another lock store, in another place. One runs in a container, and one has no `Mutex`.
 - `storeOver`, `storeOn`, `sessionControl`, `poolControl` and `poolOf`: each one uses the driver of its server. The MariaDB and MySQL subjects are the exception: see [the helpers of the MariaDB and MySQL subjects](#in-two-places).
 - `heartbeatInterval`, `sequence` and `image`: each test file sets the value for its own test.
 - `askLeader` in `socket/handshake.test.ts`, `publishedPeer` in `socket/wire-compatibility.test.ts` and `rawPeer` in `socket/socket-store-coordinator.test.ts`: each client keeps another thing, and only `rawPeer` does the handshake.
-- `outcomeOf` in `docker/docker-engine-store.test.ts`: it also reports a promise that did not settle.
 
-Four more test helpers of the mutex are also in other packages. `onStatfs`, with the replacement of `statfs` in `testing/network-mount.ts`, is in five places, `mountAs` and `LosableElection` are in three places, and [the ledger of the election](../../election/docs/copied-code.md#test-helpers-in-more-than-two-places) records them. `listening` is in two places, and [the note of the single flight](../../single-flight/docs/copied-from-mutex.md#tests-copied) records it. `renames` in `lock-stores/file-system/ticket-queue-file-store.test.ts` replaces `rename` of `node:fs/promises` the same way for the Act of one test, and [the ledger of fs](../../fs/docs/copied-code.md#copied-the-same-replacement-on-other-targets-8550) records it with the other places of that replacement (#8550).
+Three more test helpers of the mutex are also in other packages. `onStatfs`, with the replacement of `statfs` in `testing/network-mount.ts`, is in five places, `mountAs` is in three places, and [the ledger of the election](../../election/docs/copied-code.md#test-helpers-in-more-than-two-places) records them. `renames` in `lock-stores/file-system/ticket-queue-file-store.test.ts` replaces `rename` of `node:fs/promises` the same way for the Act of one test, and [the ledger of fs](../../fs/docs/copied-code.md#copied-the-same-replacement-on-other-targets-8550) records it with the other places of that replacement (#8550).
 
 **The codes of a Windows refusal.**
 
@@ -149,6 +121,13 @@ Backlog #4919 extracts the predicate at a third place.
 - Differs: nothing; the check is private to `@zukhruf/async`, which exports no helper for another package (root ADR 0001, rule 8: no internal package), and `@zukhruf/async` cannot import this package, which imports it. Until 2026-12-05 the two packages were also in different layers (22ce5487).
 - Backlog: #6932 waits for a third semaphore, the time to extract the check.
 
+**The tests of an error that names a key of any size.** Both places are in other packages.
+
+- Places: "The errors of a joined flight for a key of any size" in `packages/single-flight/src/errors.test.ts`, and the last three tests of `packages/lease/src/lease-lost-error.test.ts` (#10914).
+- Same: a key of 128 characters is whole in the message, a key of 129 characters is cut there and whole on the error, and a flat key of 256 MiB does not end the process.
+- Differs: the error classes and their messages. The lease has one class, so its tests have no table.
+- Why it stays: each test pins the message of a class of its own package, and no package exports a shared test module. The rule itself is in one place, `quote` of `@zukhruf/errors`. A change to the limit of `quote` goes into each place.
+
 ## In more than two places
 
 The Rule of Three asks to extract the code below. It is not extracted yet. Until it is, a fix to one place goes into each place, and the commit names each file.
@@ -162,14 +141,7 @@ The Rule of Three asks to extract the code below. It is not extracted yet. Until
 
 The maintainer chose the copies over a shared helper on 2026-11-20, and again on 2026-11-24 ("Inline now, file the helper"). On 2026-11-24 he chose a class for each type over a helper: "I don't like the warning abstraction. instead of we should have own class that each place does like process.emitWarning(new class)". A fix to the shape goes into each class.
 
-**The warnings that a test hears (test helper), copied from `@zukhruf/sqlite-queue`: gone (#9471).** `WarningsHeardHere` and `hearers` were in `packages/mutex/src/mutex/acquire-modes.test.ts` (#7033) and `packages/mutex/src/mutex-election.test.ts`, and in `packages/election/src/leader-election.test.ts` and `packages/election/src/leader-selector.test.ts` (094c81c3). Each copy ran a scope in its own `AsyncLocalStorage` and kept a process warning only when that storage held the scope's token. Every test that used them ran its whole body in that scope, so `getTestContext()` of `node:test` (Node 26.1 and later) names the same test, also inside the `'warning'` listener: `process.emitWarning` delivers on a nextTick armed in the context of its caller. Each test now keeps a warning only when `getTestContext()` is the test itself, as `src/lock-stores/socket/electing-connector.test.ts` does with its sockets, and no copy is left. The source, `packages/sqlite/queue/src/testing/warnings-heard-here.ts` (a3df9bd7), was deleted on 2026-12-15 (#8448) with its last user.
-
-**The tests of an error that names a key of any size.**
-
-- Places: "The errors of a coordinator for a key of any size" in `packages/mutex/src/errors.test.ts`, "The errors of a joined flight for a key of any size" in `packages/single-flight/src/errors.test.ts`, and the last three tests of `packages/lease/src/lease-lost-error.test.ts` (#10914).
-- Same: a key of 128 characters is whole in the message, a key of 129 characters is cut there and whole on the error, and a flat key of 256 MiB does not end the process.
-- Differs: the error classes and their messages. The lease has one class, so its tests have no table.
-- Why it stays: each test pins the message of a class of its own package, and no package exports a shared test module. The rule itself is in one place, `quote` of `@zukhruf/errors`. A change to the limit of `quote` goes into each place.
+**The warnings that a test hears (test helper), copied from `@zukhruf/sqlite-queue`: gone (#9471).** `WarningsHeardHere` and `hearers` were in `packages/mutex/src/mutex/acquire-modes.test.ts` (#7033) and `packages/mutex/src/mutex-election.test.ts`, and in `packages/election/src/leader-election.test.ts` and `packages/election/src/leader-selector.test.ts` (094c81c3). Each copy ran a scope in its own `AsyncLocalStorage` and kept a process warning only when that storage held the scope's token. Every test that used them ran its whole body in that scope, so `getTestContext()` of `node:test` (Node 26.1 and later) names the same test, also inside the `'warning'` listener: `process.emitWarning` delivers on a nextTick armed in the context of its caller. Each test now keeps a warning only when `getTestContext()` is the test itself, and no copy is left. The source, `packages/sqlite/queue/src/testing/warnings-heard-here.ts` (a3df9bd7), was deleted on 2026-12-15 (#8448) with its last user.
 
 ## Moved to `@zukhruf/rpc`
 

@@ -1,5 +1,7 @@
 # A SQL Server with Full-Text Search runs an image that the fixture builds on the engine from the plain image
 
+Tests changed on 2026-12-29 (#11961): `sqlserver-full-text-search.integration.test.ts` is deleted. The keyword tests of `@zukhruf/retrieval` run `CONTAINSTABLE` on a server of this image.
+
 Amended on 2026-12-22 (#9656) for the build lease: it is a lease of [`@zukhruf/docker-lease`](../../../docker-lease/README.md) with the name of the tag. For some hours of that day (#8564, 0.8.700) `DockerTestbed.image()` built with no lease, because BuildKit runs identical steps of builds that run at the same time once. That is true for a step only. Each build pulls the base of 2.2 GB, unpacks it and exports the image itself. On an engine with 4 CPUs and a disk of 200 MB/s, one caller had its image after 188 s, and 16 callers at once were all still building after 245 s; the SQL Server job of elt ran into its limit of 300 s twice. The loss of a build lease is not told to the builder: another process then builds too, which costs time and breaks nothing.
 
 Amended on 2026-12-22 (#9552): the Dockerfile moved to `src/databases/sqlserver-full-text-search.image/Dockerfile`, the build context of the image, and the build copies it to `dist/databases/sqlserver-full-text-search.image/Dockerfile`: every image of the package is a folder `<name>.image/` (ADR 0059). Its text did not change, so neither did the tag. The paths below are kept as written.

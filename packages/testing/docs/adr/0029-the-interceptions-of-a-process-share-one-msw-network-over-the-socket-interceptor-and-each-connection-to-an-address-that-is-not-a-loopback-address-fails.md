@@ -1,5 +1,7 @@
 # The interceptions of a process share one msw network over the socket interceptor, and each connection to an address that is not a loopback address fails
 
+Tests changed on 2026-12-29 (#11961): the tests of a request on a raw TCP socket, of a request of npm undici, of a Postgres database, and of a testbed server beside an interception of another test are deleted. The other tests that this record names stay.
+
 Status: Accepted 2026-11-24 (backlog #4881, #5492).
 
 Amended on 2026-12-05 (#7229) for the ports of the testbed. The guard also passes each `host:port` where a `DockerTestbed` of the process had the engine publish a server's port, since a test on an SSH engine reaches its database at the address of the engine host ([ADR 0049](./0049-on-an-ssh-engine-a-test-reaches-a-published-port-directly-at-the-address-of-the-engine-host-not-through-an-ssh-channel.md)). Each other port of that address, and each other address that is not a loopback address, still fails (amendment of 2026-12-05 below).

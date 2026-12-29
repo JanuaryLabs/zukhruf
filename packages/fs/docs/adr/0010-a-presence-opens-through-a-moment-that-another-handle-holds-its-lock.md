@@ -1,5 +1,7 @@
 # A presence opens through a moment that another handle holds its lock
 
+Tests changed on 2026-12-29 (#11961): the test file of the take in mutex is deleted too. `src/presence.test.ts` stays.
+
 Superseded in part on 2026-12-25 (#10554) for the check that refuses an open, and for the error. `tryLock()` waits now for a `check` to end, so a check refuses `Presence.open` only when its read stays open ([ADR 0022](./0022-the-reserved-lock-elects-one-of-the-handles-that-try-a-file-lock-at-one-instant.md)). The error says "is free, but another process kept a read of its file open for 1 second, so it cannot be opened". The wait for a deleter stays.
 
 Status: Accepted 2026-11-30 (backlog #6437).

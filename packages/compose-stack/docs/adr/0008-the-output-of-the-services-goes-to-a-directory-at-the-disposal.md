@@ -1,5 +1,7 @@
 # The output of the services goes to a directory at the disposal
 
+Tests changed on 2026-12-29 (#11961): the tests of a log of 7 MB and of a second start with the same directory are deleted. The other tests that the Confirmation names stay.
+
 Status: Accepted 2026-12-24 (backlog #6585). Amended 2026-12-27 (#11676): in item 3, each failed start rejects with its own error. Before, one that was no `ComposeStackStartError` rejected with the `SuppressedError`, which hid why the start failed.
 
 Decision-makers: Ezz, on 2026-12-24, who ruled that the stack has no `logs()` and then chose that the stack always writes the output to a directory, and that each start names its own. The rest is the zukhruf session of that day. This record is about the person who looks for the cause of a failed test.

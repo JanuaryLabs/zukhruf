@@ -87,32 +87,6 @@ Why: a coordinator process can also lead a flight. When it lands the flight and 
 
 As in the mutex, the server closes itself when its term is lost. A second `close` then does not wait for the connections of the first `close` (`c142572`, after the mutex's `5ac2a20`). Thus the disposal of a single flight can end before an old connection sent a `landed` answer. The election of a single flight never takes a term from a coordinator that runs, so this cannot occur with `SqliteElection`.
 
-## Tests copied
-
-Four test files test the copies above. Each one is a copy of a mutex test file, so a fix to a test goes into both files too.
-
-The test of an exhausted epoch in `coordinator/flight-coordinator.test.ts` is a copy of the test `A request whose epoch has no tokens left` in `lock-stores/remote/remote-locking.test.ts` (`fc8cf7f`). It sends a `run`, not an `acquire`, and makes its connection inline, because the mutex's `scriptedPeer` is in the mutex's own test folder.
-
-**`lock-stores/socket/socket-connection.test.ts` → `connection/socket-connection.test.ts`.**
-Only the import paths and the prefix of the Windows pipe differ.
-The test "a line that is not JSON closes the connection, and a send after it fails with ConnectionClosedError" is a copy too (backlog #4984). Only the prefix of the temporary folder and the prefix of the Windows pipe differ.
-The test "a message that JSON cannot encode throws its TypeError at the send, writes nothing, and the next message arrives" is a copy too (backlog #6336). Only the prefix of the temporary folder and the prefix of the Windows pipe differ.
-The tests "an empty line between two messages gives no message, and the connection stays open", "a null line is a message, and the message after it arrives" and "a message cut across two writes of the peer arrives once, whole" are copies too (backlog #9490). Only the prefix of the temporary folder and the prefix of the Windows pipe differ.
-The tests "a send after the peer ended its side fails with ConnectionClosedError" and "the sends that wait when the peer closes with unread bytes fail with ConnectionClosedError" are copies too (backlog #9980). Only the prefix of the temporary folder and the prefix of the Windows pipe differ.
-
-**`lock-stores/socket/socket-supervision.test.ts` → `connection/socket-supervision.test.ts`, three tests.**
-The group "A process whose supervisor connects over a socket" runs the supervisor of `@zukhruf/rpc` over each package's own `SocketConnection` (backlog #4668). Only the prefix of the temporary folder and the prefix of the Windows pipe differ. The stand-in tests of the supervisor, and the test of a replacement connection that this package had (now "a replacement is ref'd while a hold is out"), are in `@zukhruf/rpc` now, with the supervisor (backlog #2520).
-
-**`lock-stores/socket/electing-connector.test.ts` → `connection/electing-connector.test.ts`.**
-The tests use `flightElection` and `flight.sock`, and give no `connected` callback. The names say coordinator, not leader. Each `readline` interface on a peer of a stand-in server has an `error` listener, as the other tests of this package have. One test is only here: "a connect outlasts a coordinator that keeps its term and hangs up on each hello, for as long as that lasts". Each subscriber of the `net.client.socket` channel counts a socket only when `getTestContext()` is its own test, in both files, because the tests of a file run at the same time (backlog #6308).
-
-**`lock-stores/socket/socket-store.test.ts` → `single-flight.failover.test.ts`, two tests.**
-"A leader frozen past its lease duration is ended by a follower" and "a process ends a leader that froze before its lock server listened" have a test each in `single-flight.failover.test.ts`, in the group "when the coordinator freezes". They are not copies: they drive caller processes, and the first one checks that the joiner gets the outcome of the flight in progress, not that a holder keeps its key.
-
-**`lock-stores/socket/lock-server.test.ts` → `coordinator/flight-server.test.ts`.**
-A single flight has no role event. Thus the test reads `flight.epoch` to see that the next process coordinates, and it checks that a new lease token carries a higher epoch.
-The test helper `listening` is byte-identical in the two files. It connects to a socket path, and gives `true` when something accepts the connection. It stays a copy: its knowledge is only in this repository, and no package exports a shared test module. The test helper `LosableElection` of the two files is in a third place, and [the ledger of the election](../../election/docs/copied-code.md#test-helpers-in-more-than-two-places) records it.
-
 ## Test helpers copied
 
 The tests start real processes, so this package also copies two helpers from `packages/mutex/src/testing`. It is not part of the package: the build leaves `src/testing` out. The stand-in servers of both packages' tests are a `Server` of `@zukhruf/net` on a `PipeEndpoint` since backlog #6078, so `testing/stand-in-server.ts` is no longer a copy.

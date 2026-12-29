@@ -1,5 +1,7 @@
 # The last interception's disposal waits until each socket of the process has connected or closed
 
+Tests changed on 2026-12-29 (#11961): the test of a request of `http.get` is deleted. The one of `fetch` and the other tests that the Confirmation names stay.
+
 Status: Accepted 2026-12-21 (backlog #9476).
 
 Decision-makers: Ezz chose on 2026-12-21 to fix the hang in this package, not upstream, or else to hold msw at the last version that works: "I don't want to fix upstream. unless we can fix it here then we hold at latest working version". The zukhruf session 0cac9727 found the wait with a probe, and its implementer wrote this record from the probe and the tests below.

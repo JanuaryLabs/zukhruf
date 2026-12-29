@@ -1,5 +1,7 @@
 # A test container gets no memory limit, CPU weight or CPU quota from the testbed
 
+Tests changed on 2026-12-29 (#11961): the tests that the Confirmation names are deleted, except `clickhouse.integration.test.ts`, which shows that the server has no memory limit.
+
 Status: Accepted 2026-12-04 (backlog #7036).
 
 Decision-makers: the zukhruf session of #7036 measured the CPU weight on CI's runner. Ezz chose to remove the weight on every engine, devbox too, and the memory limit with it (2026-12-04): "remove. regarding memory cap I think we should be able to catch those tests that eats the memory instead of holding a limit like this. fixing a root cause instead of hiding it".

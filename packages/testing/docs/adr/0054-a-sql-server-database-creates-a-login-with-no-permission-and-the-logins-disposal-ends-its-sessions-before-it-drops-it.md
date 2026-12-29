@@ -1,5 +1,7 @@
 # A SQL Server database creates a login with no permission, and the login's disposal ends its sessions before it drops it
 
+Tests changed on 2026-12-29 (#11961): the test of two logins of one database is deleted. The other tests that the Confirmation names stay.
+
 Changed on 2026-12-24 (#9678) for the disposal: a user that SQL Server refuses to drop stays in the database, and the disposal still drops the login. SQL Server refuses it when the user owns a schema or a full-text catalog (15138), a role (15421) or a table (15183), gave a grant (15284), or is what a procedure runs as (15136). Before, the disposal rejected with that error and left the login. An app that runs as `db_owner` and creates its schema is such a user. The drop of the database takes the user with it. The other choice, to give what the user owns to `dbo` first, has one statement for each kind of thing that a user can own, and it changes the database that a test may still read.
 
 Superseded in part on 2026-12-23 (#5785) for the login record: a login has an undo step of the `DockerOwner` of its process. The reaper of that process drops the login when the process ended first ([ADR 0060](./0060-what-a-test-process-creates-on-an-engine-belongs-to-its-docker-owner.md)).

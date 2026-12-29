@@ -1,5 +1,7 @@
 # A shared server can take more than one start attempt
 
+Tests changed on 2026-12-29 (#11961): the two tests of a dedicated server whose first container exits, with one attempt and with two, are deleted. The other three stay.
+
 Amended on 2026-12-23 (#5785): `reuse()` gets a shared server from `DockerOwner.reuse()`, not from `createOrGet()`. The testbed removes the server that exited, ends its use of it, and the next attempt begins another use ([ADR 0060](./0060-what-a-test-process-creates-on-an-engine-belongs-to-its-docker-owner.md)). The decision holds.
 
 Status: Accepted 2026-12-10 (backlog #6213).

@@ -17,7 +17,6 @@ The tests of `createExclusive`, of `atomicWrite` and `durableWrite`, and of `ass
 These places also replace a function that the whole process shares, once, with one that calls the fake or the record of the `AsyncLocalStorage` scope that the call runs in, or the real function outside any:
 
 - `captureLogs` in `packages/nx/src/testing/logger.ts`: the methods of the logger of `@nx/devkit` (35fce55a).
-- `onNative` in `packages/testing/src/databases/duckdb.integration.test.ts`: `connect` and `closeSync` on the prototype of `DuckDBInstance`, for the one test whose connect fails (no real cause reaches the fixture).
 - `renames` in `packages/mutex/src/lock-stores/file-system/ticket-queue-file-store.test.ts`: `rename` of `node:fs/promises`, for the Act of the test whose holder pauses before it replaces the queue file (#8550; it was a `t.mock.method` that reached the tests beside it).
 - `onQueue` in `packages/pool/src/pool-workers.test.ts`: the methods on the prototype of `SqliteJobQueueThread` (e9122aa0).
 - `DateFollowsClock` in `packages/sqlite/queue/src/testing/date-follows-clock.ts`: `Date.now`.

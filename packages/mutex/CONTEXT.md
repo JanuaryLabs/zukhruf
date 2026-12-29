@@ -199,7 +199,7 @@ A process that keeps the locks in its memory and grants keys to other processes.
 _Avoid_: Lock server (the server that serves the coordinator), broker, master
 
 **Lock server**:
-The server that the leader of a socket lock store starts for its term. It serves the coordinator on a Unix socket, and its fencing tokens carry the epoch of the term. When the term is lost, the lock server closes itself (`LockServer` in `src/lock-stores/socket/lock-server.ts`, `src/lock-stores/socket/lock-server.test.ts`).
+The server that the leader of a socket lock store starts for its term. It serves the coordinator on a Unix socket, and its fencing tokens carry the epoch of the term. When the term is lost, the lock server closes itself (`LockServer` in `src/lock-stores/socket/lock-server.ts`).
 _Avoid_: Coordinator (the coordinator keeps the locks; the lock server serves it), broker
 
 **Candidate**:

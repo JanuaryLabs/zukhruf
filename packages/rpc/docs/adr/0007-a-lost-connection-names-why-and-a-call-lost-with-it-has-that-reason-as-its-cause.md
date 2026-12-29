@@ -1,5 +1,7 @@
 # A lost connection names why, and a call lost with it has that reason as its cause
 
+Tests changed on 2026-12-29 (#11961): the `socket-connection.test.ts` of `@zukhruf/mutex` is deleted. The one of `@zukhruf/single-flight` stays.
+
 Status: Accepted 2026-11-29 (backlog #6431).
 
 Decision-makers: the zukhruf session of #6431, with Ezz's go ("Go after #6358", 2026-11-28) on the proposal.
