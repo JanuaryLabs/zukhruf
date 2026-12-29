@@ -5,11 +5,11 @@ import { setImmediate as nextMacrotask } from 'node:timers/promises';
 import { createClock } from '@sinonjs/fake-timers';
 
 import { Latch } from '@zukhruf/async';
+import { ConnectionFailedError, Docker } from '@zukhruf/docker';
 import { Server, TcpEndpoint } from '@zukhruf/net';
 import { OpenChannelError } from '@zukhruf/ssh';
 import { KeyError } from '@zukhruf/ssh/knownhosts';
 
-import { ConnectionFailedError, Docker } from './index.ts';
 import {
   SSH_HOST,
   clientFlags,
@@ -19,7 +19,7 @@ import {
   skipWithout,
   startEngineSshd,
 } from './testing/engine-sshd.ts';
-import { IMAGE, TEST_LABEL, withProcess } from './testing/engine.ts';
+import { containerBody } from './testing/engine.ts';
 import {
   ENTRY,
   inheritedEnvironment,
@@ -219,7 +219,9 @@ describe('the process of a client of an ssh:// host', () => {
       // Arrange
       await using sshd = await startEngineSshd(engineVariables(ready(engine)));
       const sshFlags = await clientFlags(sshd);
-      const hostConfig = await withProcess(t.signal);
+      const body = await containerBody(t.signal, {
+        Cmd: ['sh', '-c', 'sleep 1; echo late'],
+      });
       const scenario = `
 import { Docker } from ${JSON.stringify(ENTRY)};
 const docker = await Docker.connect({
@@ -228,12 +230,7 @@ const docker = await Docker.connect({
   host: ${JSON.stringify(SSH_HOST)},
   sshFlags: ${JSON.stringify(sshFlags)},
 });
-const container = await docker.containers.create({
-  Image: ${JSON.stringify(IMAGE)},
-  Cmd: ['sh', '-c', 'sleep 1; echo late'],
-  Labels: { ${JSON.stringify(TEST_LABEL)}: '' },
-  HostConfig: ${JSON.stringify(hostConfig)},
-});
+const container = await docker.containers.create(${JSON.stringify(body)});
 const attached = await container.attach();
 await container.start();
 console.log(JSON.stringify(await attached.collect()));
@@ -265,7 +262,12 @@ console.log(JSON.stringify(await attached.collect()));
       // open, as a lease or a lock claim does.
       await using sshd = await startEngineSshd(engineVariables(ready(engine)));
       const sshFlags = await clientFlags(sshd);
-      const hostConfig = await withProcess(t.signal);
+      const body = await containerBody(t.signal, {
+        Cmd: ['true'],
+        OpenStdin: true,
+        StdinOnce: true,
+        AttachStdin: true,
+      });
       const scenario = `
 import { Docker } from ${JSON.stringify(ENTRY)};
 const docker = await Docker.connect({
@@ -274,15 +276,7 @@ const docker = await Docker.connect({
   host: ${JSON.stringify(SSH_HOST)},
   sshFlags: ${JSON.stringify(sshFlags)},
 });
-const container = await docker.containers.create({
-  Image: ${JSON.stringify(IMAGE)},
-  Cmd: ['true'],
-  OpenStdin: true,
-  StdinOnce: true,
-  AttachStdin: true,
-  Labels: { ${JSON.stringify(TEST_LABEL)}: '' },
-  HostConfig: ${JSON.stringify(hostConfig)},
-});
+const container = await docker.containers.create(${JSON.stringify(body)});
 const attach = await container.attach({ stdin: true });
 await container.start();
 console.log(JSON.stringify({ exitCode: await attach.exitCode }));

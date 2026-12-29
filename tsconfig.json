@@ -6,6 +6,9 @@
       "path": "./apps/reservation-app"
     },
     {
+      "path": "./packages/docker-tests"
+    },
+    {
       "path": "./packages/mutex"
     },
     {

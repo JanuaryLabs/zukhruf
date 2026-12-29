@@ -1,0 +1,17 @@
+{
+  "name": "@zukhruf/docker-tests",
+  "private": true,
+  "description": "The tests of @zukhruf/docker that use a real engine, apart from that package so that they can use @zukhruf/docker-reaper.",
+  "type": "module",
+  "devDependencies": {
+    "@sinonjs/fake-timers": "15.5.0",
+    "@zukhruf/async": "*",
+    "@zukhruf/docker": "*",
+    "@zukhruf/docker-reaper": "*",
+    "@zukhruf/fs": "*",
+    "@zukhruf/net": "*",
+    "@zukhruf/process": "*",
+    "@zukhruf/ssh": "*",
+    "shlex": "^3.0.1"
+  }
+}

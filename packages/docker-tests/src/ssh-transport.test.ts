@@ -7,10 +7,10 @@ import { describe, test } from 'node:test';
 
 import { quote } from 'shlex';
 
+import { ConnectionFailedError, Docker, DockerError } from '@zukhruf/docker';
 import { Command, ExitError } from '@zukhruf/process';
 
-import { ConnectionFailedError, Docker, DockerError } from './index.ts';
-import { IMAGE, TEST_LABEL, connect, containerBody } from './testing/engine.ts';
+import { TEST_LABEL, connect, containerBody } from './testing/engine.ts';
 import { localEngineSocket } from './testing/local-engine.ts';
 import { type Sshd, startSshd } from './testing/sshd.ts';
 
@@ -27,8 +27,7 @@ async function dockerCliDirectory(): Promise<string | undefined> {
 }
 
 const noSshd = process.platform === 'win32' ? 'Windows has no sshd' : false;
-const engineSocket =
-  noSshd === false ? await localEngineSocket(process.env) : undefined;
+const engineSocket = noSshd === false ? localEngineSocket() : undefined;
 const dockerCli = noSshd === false ? await dockerCliDirectory() : undefined;
 const skip =
   noSshd !== false
@@ -168,7 +167,7 @@ describe('the connections to an ssh:// host', () => {
     { skip },
     async (t) => {
       // Arrange
-      await using local = await connect(IMAGE, t.signal);
+      await using local = await connect(t.signal);
       await using sshd = await startEngineSshd();
       const docker = await connectOverSsh(
         ['-F', await sshConfig(sshd)],

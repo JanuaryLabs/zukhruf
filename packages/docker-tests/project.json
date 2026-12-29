@@ -1,0 +1,14 @@
+{
+  "name": "docker-tests",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "packages/docker-tests/src",
+  "projectType": "application",
+  "tags": ["std:host"],
+  "targets": {
+    "lint": {
+      "options": {
+        "max-warnings": -1
+      }
+    }
+  }
+}

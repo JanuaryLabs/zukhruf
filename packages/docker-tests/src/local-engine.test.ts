@@ -7,7 +7,7 @@ import {
 } from './testing/local-engine.ts';
 import { ENTRY, lastJson, runScenario } from './testing/scenario.ts';
 
-const engineSocket = await localEngineSocket(process.env);
+const engineSocket = localEngineSocket();
 
 describe('the local engine of this machine on its Unix socket', () => {
   test(

@@ -5,7 +5,6 @@ import { Latch } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
 
 import { ConnectionFailedError, Docker, DockerError } from './index.ts';
-import { IMAGE, connect, containerBody } from './testing/engine.ts';
 import { fakeEngine } from './testing/fake-engine.ts';
 
 const DISPOSED = /client was disposed/;
@@ -19,43 +18,6 @@ async function rejectsAsDisposed(call: Promise<unknown>): Promise<void> {
     return true;
   });
 }
-
-describe('disposal of a client with open streams', () => {
-  test('an open followLogs() and an open spawn() iteration reject with a DockerError that says that the client was disposed', async (t) => {
-    // Arrange
-    await using cleaner = await connect(IMAGE, t.signal);
-    const docker = await Docker.connect({
-      clock: globalThis,
-      environment: process.env,
-    });
-    // The disposal of the client is the act, so another client removes the container.
-    await using owned = await cleaner.containers.create(
-      await containerBody(t.signal, {
-        Cmd: ['sh', '-c', 'echo up; sleep 300'],
-      }),
-    );
-    await owned.start();
-    const container = await docker.containers.find(owned.id);
-    assert.ok(container);
-    const logs = container.followLogs()[Symbol.asyncIterator]();
-    await logs.next();
-    const sleeper = await container.spawn({
-      Cmd: ['sh', '-c', 'echo up; sleep 300'],
-    });
-    const exec = sleeper[Symbol.asyncIterator]();
-    await exec.next();
-    const logged = logs.next();
-    const output = exec.next();
-    for (const each of [logged, output]) each.catch(() => undefined);
-
-    // Act
-    await docker[Symbol.asyncDispose]();
-
-    // Assert
-    await rejectsAsDisposed(logged);
-    await rejectsAsDisposed(output);
-  });
-});
 
 describe('requests during and after disposal', () => {
   test('through a Unix socket, a request in flight and a request after disposal started reject with the DockerError of disposal, and the second one reaches no engine', async () => {

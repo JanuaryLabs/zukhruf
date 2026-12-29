@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import { writeFile } from 'node:fs/promises';
 import type { ServerResponse } from 'node:http';
+import { userInfo } from 'node:os';
+import { join } from 'node:path';
 import { type Duplex, getDefaultHighWaterMark } from 'node:stream';
 import { describe } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
@@ -9,9 +12,8 @@ import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 
 import { Docker, IncompleteOutputError } from './index.ts';
-import { SSH_HOST, clientFlags } from './testing/engine-sshd.ts';
 import { fakeEngine } from './testing/fake-engine.ts';
-import { startSshd } from './testing/sshd.ts';
+import { type Sshd, startSshd } from './testing/sshd.ts';
 
 const HIGH_WATER_MARK = getDefaultHighWaterMark(false);
 
@@ -65,7 +67,7 @@ async function standIn(directory: string) {
   });
   return {
     host: engine.host,
-    sshHost: `${SSH_HOST}${engine.socketPath}`,
+    sshHost: `ssh://engine${engine.socketPath}`,
     socket: hijacked.promise,
     wait: waiting.promise,
     [Symbol.asyncDispose]: () => engine[Symbol.asyncDispose](),
@@ -367,6 +369,33 @@ describe('the end of the output of an exec and an attach', () => {
 });
 
 const noSshd = process.platform === 'win32' && 'Windows has no sshd';
+
+/** The sshFlags of a client of `sshd`: an ssh_config whose Host `engine` is that server. */
+async function clientFlags(sshd: Sshd): Promise<string[]> {
+  const knownHosts = join(sshd.directory, 'client_known_hosts');
+  await writeFile(
+    knownHosts,
+    `[127.0.0.1]:${sshd.port} ${sshd.hostPublicKey}\n`,
+  );
+  const config = join(sshd.directory, 'client_config');
+  await writeFile(
+    config,
+    [
+      'Host engine',
+      'HostName 127.0.0.1',
+      `Port ${sshd.port}`,
+      `User ${userInfo().username}`,
+      `IdentityFile ${sshd.userKey}`,
+      'IdentitiesOnly yes',
+      'IdentityAgent none',
+      `UserKnownHostsFile ${knownHosts}`,
+      'GlobalKnownHostsFile /dev/null',
+      'StrictHostKeyChecking yes',
+      '',
+    ].join('\n'),
+  );
+  return ['-F', config];
+}
 
 /** A client of the stand-in through an SSH server of its own. */
 async function connectOverSsh(engine: { readonly sshHost: string }) {

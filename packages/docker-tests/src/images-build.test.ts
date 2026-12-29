@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { describe, test } from 'node:test';
 
-import { BuildFailedError, Docker, DockerEngineError } from './index.ts';
+import { BuildFailedError, Docker, DockerEngineError } from '@zukhruf/docker';
 
 /** A small base at a pinned tag. Each build names linux/amd64, so the base is pulled for it, as ADR 0016 says the caller does. */
 const BASE = 'alpine:3.20.3';

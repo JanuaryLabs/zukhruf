@@ -1,0 +1,32 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist",
+    "tsBuildInfoFile": "dist/tsconfig.tsbuildinfo"
+  },
+  "include": ["src/**/*.ts"],
+  "references": [
+    {
+      "path": "../ssh"
+    },
+    {
+      "path": "../process"
+    },
+    {
+      "path": "../net"
+    },
+    {
+      "path": "../fs"
+    },
+    {
+      "path": "../docker-reaper"
+    },
+    {
+      "path": "../docker"
+    },
+    {
+      "path": "../async"
+    }
+  ]
+}

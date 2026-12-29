@@ -34,7 +34,7 @@ export async function engineForSshd(): Promise<
   EngineForSshd | { readonly skip: string }
 > {
   if (process.platform === 'win32') return { skip: 'Windows has no sshd' };
-  const engineSocket = await localEngineSocket(process.env);
+  const engineSocket = localEngineSocket();
   if (engineSocket === undefined) {
     return {
       skip: 'the selected engine is not a local unix:// engine that sshd can reach',

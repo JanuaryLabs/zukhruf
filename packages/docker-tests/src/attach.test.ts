@@ -2,14 +2,14 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { describe, test } from 'node:test';
 
-import { TemporaryFiles } from '@zukhruf/fs';
-
 import {
   ContainerNotFoundError,
   ContainerNotRunningError,
   Docker,
   type EventMessage,
-} from './index.ts';
+} from '@zukhruf/docker';
+import { TemporaryFiles } from '@zukhruf/fs';
+
 import {
   SSH_HOST,
   clientFlags,
@@ -19,7 +19,13 @@ import {
   skipWithout,
   startEngineSshd,
 } from './testing/engine-sshd.ts';
-import { IMAGE, TEST_LABEL, connect, containerBody } from './testing/engine.ts';
+import {
+  IMAGE,
+  TEST_LABEL,
+  connect,
+  containerBody,
+  ownerLabels,
+} from './testing/engine.ts';
 import {
   localEngineSocket,
   skipWithoutLocalEngine,
@@ -31,7 +37,7 @@ import {
   runScenario,
 } from './testing/scenario.ts';
 
-const engineSocket = await localEngineSocket(process.env);
+const engineSocket = localEngineSocket();
 const needsLocalEngine = skipWithoutLocalEngine(engineSocket);
 const sshEngine = await engineForSshd();
 
@@ -47,7 +53,7 @@ async function labeledIds(docker: Docker, run: string): Promise<string[]> {
 describe('container.attach()', () => {
   test('stdin of an attach reaches the main process, and close() ends its input', async (t) => {
     // Arrange
-    await using docker = await connect(IMAGE, t.signal);
+    await using docker = await connect(t.signal);
     await using container = await docker.containers.create(
       await containerBody(t.signal, {
         Cmd: ['cat'],
@@ -76,7 +82,7 @@ describe('container.attach()', () => {
 
   test('an attach to an exited container is a ContainerNotRunningError with the state exited, and to a paused one with the state paused', async (t) => {
     // Arrange
-    await using docker = await connect(IMAGE, t.signal);
+    await using docker = await connect(t.signal);
     // Without AutoRemove, which removes the container when it exits.
     await using exited = await docker.containers.create(
       await containerBody(t.signal, {
@@ -112,11 +118,14 @@ describe('container.attach()', () => {
 });
 
 /**
- * A scenario that connects with `connect`, creates a labeled `cat` that the
+ * A scenario that connects with `connect`, creates a `cat` with `labels` that the
  * engine removes when it stops, attaches to its standard input with
  * `ref: false`, starts it, prints its ID, and then has nothing left to do.
  */
-const holdAttach = (connect: string) => `
+const holdAttach = (
+  connect: string,
+  labels: Readonly<Record<string, string>>,
+) => `
 import { Docker } from ${JSON.stringify(ENTRY)};
 const docker = await Docker.connect({ ...${connect}, environment: process.env, clock: globalThis });
 const container = await docker.containers.create({
@@ -126,7 +135,7 @@ const container = await docker.containers.create({
   OpenStdin: true,
   StdinOnce: true,
   AttachStdin: true,
-  Labels: { ${JSON.stringify(TEST_LABEL)}: '' },
+  Labels: ${JSON.stringify(labels)},
   HostConfig: { AutoRemove: true, NetworkMode: 'none' },
 });
 await container.attach({ stdin: true, ref: false });
@@ -135,20 +144,23 @@ console.log(JSON.stringify({ id: container.id }));
 `;
 
 /**
- * A scenario that connects with `connect`, starts a labeled container that the
+ * A scenario that connects with `connect`, starts a container with `labels` that the
  * engine removes when it stops, whose main process waits until an exec marked
  * itself and then until no `cat` is left, spawns that exec's `cat` on its
  * standard input with `ref: false`, prints the container's ID and the `cat`s
  * that run 1 s later, and then has nothing left to do.
  */
-const holdSpawn = (connect: string) => `
+const holdSpawn = (
+  connect: string,
+  labels: Readonly<Record<string, string>>,
+) => `
 import { Docker } from ${JSON.stringify(ENTRY)};
 const docker = await Docker.connect({ ...${connect}, environment: process.env, clock: globalThis });
 const container = await docker.containers.create({
   Image: ${JSON.stringify(IMAGE)},
   Entrypoint: ['sh', '-c', 'mkfifo /tmp/held 2>/dev/null; while read -r _; do :; done < /tmp/held'],
   Cmd: [],
-  Labels: { ${JSON.stringify(TEST_LABEL)}: '' },
+  Labels: ${JSON.stringify(labels)},
   HostConfig: { AutoRemove: true, NetworkMode: 'none' },
 });
 await container.start();
@@ -182,12 +194,10 @@ describe('container.attach({ ref: false })', () => {
       await using home = await new TemporaryFiles().directory('docker-test-');
       const host = `unix://${String(engineSocket)}`;
       await using cleaner = await Docker.connect({ clock: globalThis, host });
-      if (!(await cleaner.images.inspect(IMAGE)))
-        await cleaner.images.pull(IMAGE);
 
       // Act
       const result = await runScenario(
-        holdAttach(JSON.stringify({ host })),
+        holdAttach(JSON.stringify({ host }), await ownerLabels(t.signal)),
         { HOME: home.path },
         t.signal,
       );
@@ -213,12 +223,13 @@ describe('container.attach({ ref: false })', () => {
         clock: globalThis,
         host: `unix://${ready(sshEngine).engineSocket}`,
       });
-      if (!(await cleaner.images.inspect(IMAGE)))
-        await cleaner.images.pull(IMAGE);
 
       // Act
       const result = await runScenario(
-        holdAttach(JSON.stringify({ host: SSH_HOST, sshFlags })),
+        holdAttach(
+          JSON.stringify({ host: SSH_HOST, sshFlags }),
+          await ownerLabels(t.signal),
+        ),
         inheritedEnvironment(),
         t.signal,
       );
@@ -242,12 +253,10 @@ describe('container.spawn({ ref: false })', () => {
       await using home = await new TemporaryFiles().directory('docker-test-');
       const host = `unix://${String(engineSocket)}`;
       await using cleaner = await Docker.connect({ clock: globalThis, host });
-      if (!(await cleaner.images.inspect(IMAGE)))
-        await cleaner.images.pull(IMAGE);
 
       // Act
       const result = await runScenario(
-        holdSpawn(JSON.stringify({ host })),
+        holdSpawn(JSON.stringify({ host }), await ownerLabels(t.signal)),
         { HOME: home.path },
         t.signal,
       );
@@ -267,7 +276,7 @@ describe('container.spawn({ ref: false })', () => {
 describe('containers.run()', () => {
   test('run() gives the output and a non-zero exit code, keeps the labels and removes its container', async (t) => {
     // Arrange
-    await using docker = await connect(IMAGE, t.signal);
+    await using docker = await connect(t.signal);
     const run = randomUUID();
     const events = await docker.watch({
       filters: { type: ['container'], label: [`${TEST_LABEL}=${run}`] },
@@ -302,7 +311,7 @@ describe('containers.run()', () => {
 
   test('a cancel while the container runs rejects with the reason and removes the container', async (t) => {
     // Arrange
-    await using docker = await connect(IMAGE, t.signal);
+    await using docker = await connect(t.signal);
     const run = randomUUID();
     const controller = new AbortController();
     const reason = new Error('the caller stopped waiting');
