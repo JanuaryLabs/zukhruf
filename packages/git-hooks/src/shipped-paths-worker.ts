@@ -3,10 +3,9 @@
 // nx of the snapshot, never the nx next to this file, so nx reads the
 // workspace of the commit with the packages of the commit. The request file
 // holds the changed paths, as a JSON array; the result file gets the release
-// projects whose build reads one of them, with the source folder and the
-// changed tests of each, the release projects with a changed API report, and
-// the types that release, or null when the repo releases nothing, as
-// `shipped-paths.ts` reads it.
+// projects whose build reads one of them, the release projects with a changed
+// API report, and the types that release, or null when the repo releases
+// nothing, as `shipped-paths.ts` reads it.
 import { readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { join, posix } from 'node:path';
@@ -47,13 +46,6 @@ const { createProjectRootMappings, findProjectForPath } = load<
   'nx/src/project-graph/utils/find-project-for-path',
   'createProjectRootMappings',
   'findProjectForPath',
-);
-const { getProjectSourceRoot, projectHasTarget } = load<
-  typeof import('nx/src/utils/project-graph-utils.js')
->(
-  'nx/src/utils/project-graph-utils',
-  'getProjectSourceRoot',
-  'projectHasTarget',
 );
 
 const parsed: unknown = JSON.parse(await readFile(requestFile, 'utf8'));
@@ -102,34 +94,29 @@ const releasingTypes = Object.entries(types)
   )
   .map(([type]) => type);
 
-// nx matches each changed path against the inputs of each build and test
-// task, as `nx affected --explain` does. The match reads the patterns of the
-// inputs, not the files on disk, so a deleted path matches the inputs that
-// read it while it was there.
+// nx matches each changed path against the inputs of each build task, as
+// `nx affected --explain` does. The match reads the patterns of the inputs,
+// not the files on disk, so a deleted path matches the inputs that read it
+// while it was there.
 const { explanation, taskGraph } = await computeAffectedTasks({
   projectGraph: graph,
   nxJson,
-  targets: ['build', 'test'],
+  targets: ['build'],
   touchedFiles: calculateFileChanges(paths, { files: paths }),
   explain: true,
 });
 const roots = createProjectRootMappings(graph.nodes);
-// The changed paths of each release project that its build reads, and those
-// that its test reads.
-const inputs = {
-  build: new Map<string, string[]>(),
-  test: new Map<string, string[]>(),
-};
+// The changed paths of each release project that its build reads.
+const shipped = new Map<string, string[]>();
 for (const [task, reasons] of Object.entries(explanation?.affected ?? {})) {
   const target = taskGraph.tasks[task]?.target;
   if (
     target === undefined ||
     !released.has(target.project) ||
-    (target.target !== 'build' && target.target !== 'test')
+    target.target !== 'build'
   )
     continue;
   const { project } = target;
-  const files = inputs[target.target];
   for (const { kind, file } of reasons) {
     // A task also reads the files of other projects, such as the outputs of
     // a dependency: those belong to that project, not to this one.
@@ -139,7 +126,7 @@ for (const [task, reasons] of Object.entries(explanation?.affected ?? {})) {
       findProjectForPath(file, roots) !== project
     )
       continue;
-    files.set(project, [...(files.get(project) ?? []), file]);
+    shipped.set(project, [...(shipped.get(project) ?? []), file]);
   }
 }
 // The changed API reports of each release project. API Extractor writes the
@@ -161,21 +148,11 @@ for (const path of paths) {
   reports.set(project, [...(reports.get(project) ?? []), path]);
 }
 
-const shipped = inputs.build;
 const packages = await Promise.all(
-  [...shipped].sort(byProject).map(async ([project, files]) => {
-    const node = projectNode(project);
-    return {
-      ...(await releaseProject(project)),
-      paths: [...new Set(files)].sort(),
-      sourceRoot: getProjectSourceRoot(node.data),
-      tests: projectHasTarget(node, 'test')
-        ? [...new Set(inputs.test.get(project) ?? [])]
-            .filter((path) => !files.includes(path))
-            .sort()
-        : null,
-    };
-  }),
+  [...shipped].sort(byProject).map(async ([project, files]) => ({
+    ...(await releaseProject(project)),
+    paths: [...new Set(files)].sort(),
+  })),
 );
 const apiReports = await Promise.all(
   [...reports].sort(byProject).map(async ([project, files]) => ({

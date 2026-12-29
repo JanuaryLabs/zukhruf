@@ -188,7 +188,7 @@ test('a fresh workspace gets each root file of the standard', async () => {
   );
   assert.match(
     tree.read('.husky/commit-msg.ts', 'utf-8') ?? '',
-    /commitMsg\(\[\n {2}new NxReleaseScope\(\),\n {2}new NoBreakingChange\(\),\n {2}new NoAttributionTrailer\(\),\n {2}new ReleaseType\(\),\n {2}new FixTest\(\),\n {2}new ConsumerItems\(\),\n\]\)/,
+    /commitMsg\(\[\n {2}new NxReleaseScope\(\),\n {2}new NoBreakingChange\(\),\n {2}new NoAttributionTrailer\(\),\n {2}new ReleaseType\(\),\n {2}new ConsumerItems\(\),\n\]\)/,
   );
   assert.ok(
     (tree.read('.prettierignore', 'utf-8') ?? '')

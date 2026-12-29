@@ -1,5 +1,7 @@
 # A staged path ships when nx counts it as a build input of a project in the release group
 
+Superseded in part on 2026-12-29 (#11967) for the check of #6065: `FixTest` is gone, and with it `sourceRoot` and `tests` of point 8, which only it read. The step refused a `fix` commit with no staged test, so it pushed each fix towards a new test, and the owner wants no test that is written only to prove something. A fix is proven by running it.
+
 Status: Accepted 2026-12-15 (backlog #8368, #5842, #6065). Amended 2026-12-15 by step 3 of the plan (#5842): `shippedPaths` gives the types that release once, beside the packages, each with its root and package name, and a release group that matches no project ships nothing (points 6 and 7). Amended 2026-12-15 by step 4 of the plan (#6065): each package also gives its source folder and its staged tests, so a check can tell shipped source from a shipped manifest and a test of the package from a test of another (point 8). Amended 2026-12-15 by #8480 (892e210f): the nx floor is 24.0, not 24.1, and the package peers on nx `^24.0.0`. Amended 2026-12-15 by step 6 of the plan (#8368): the same worker run also gives the changed API reports of each release project (point 9).
 
 Decision-makers: the owner, 2026-12-15 (session 77cedb94, recorded on #8368), for the definition: "A staged path is shipped when nx counts it as an input of the build target of a project in the release group". The implementer session of step 2 of that plan, from the measurements below, for where nx runs and how nx judges a deleted path.

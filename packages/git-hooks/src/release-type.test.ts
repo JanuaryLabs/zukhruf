@@ -14,7 +14,7 @@ function workspace(
   return releaseWorkspace(top, {
     steps: [new ReleaseType()],
     release,
-    packages: [{ name: 'fs', private: !published, test: false }],
+    packages: [{ name: 'fs', private: !published }],
     files: {
       'packages/fs/src/temporary-files.ts': 'export const a = 1;\n',
       'packages/fs/src/temporary-files.test.ts':

@@ -15,8 +15,6 @@ export interface ProbePackage {
   // A private package is in no release group that nx makes when nx.json has
   // no release config. False by default.
   readonly private?: boolean;
-  // Whether the package has a test target. True by default.
-  readonly test?: boolean;
 }
 
 export interface ReleaseWorkspaceOptions {
@@ -58,8 +56,7 @@ export interface ReleaseWorkspace {
 // An Nx workspace of npm, in `<top>/repo`, whose nx release group a
 // commit-msg step reads: nx and its tool packages from this repo's install,
 // and the packages under `packages/`. The build of a package reads each file
-// of the package but its tests; its test target reads each file of the
-// package. The base commit holds each file.
+// of the package but its tests. The base commit holds each file.
 export async function releaseWorkspace(
   top: string,
   { steps, release, packages, files, environment }: ReleaseWorkspaceOptions,
@@ -101,17 +98,14 @@ export async function releaseWorkspace(
         default: ['{projectRoot}/**/*'],
         production: ['default', '!{projectRoot}/**/*.test.ts'],
       },
-      targetDefaults: {
-        build: { inputs: ['production'] },
-        test: { inputs: ['default'] },
-      },
+      targetDefaults: { build: { inputs: ['production'] } },
     })}\n`,
   );
   const target = {
     executor: 'nx:run-commands',
     options: { command: 'node --version' },
   };
-  for (const { name, private: isPrivate = false, test = true } of packages)
+  for (const { name, private: isPrivate = false } of packages)
     await write(
       `packages/${name}/package.json`,
       `${JSON.stringify({
@@ -119,9 +113,7 @@ export async function releaseWorkspace(
         version: '0.0.0',
         type: 'module',
         private: isPrivate,
-        nx: {
-          targets: { build: target, ...(test ? { test: target } : {}) },
-        },
+        nx: { targets: { build: target } },
       })}\n`,
     );
   for (const [path, content] of Object.entries(files))

@@ -161,14 +161,6 @@ export class DockerfileInstallsFromLockfile extends Step<Commit> {
 }
 
 // @public (undocumented)
-export class FixTest extends Step<CommitMsg> {
-    // (undocumented)
-    readonly name = "fix-test";
-    // (undocumented)
-    run(input: CommitMsg): Promise<Outcome>;
-}
-
-// @public (undocumented)
 export class Format extends Step<Commit> {
     // (undocumented)
     readonly name = "format";

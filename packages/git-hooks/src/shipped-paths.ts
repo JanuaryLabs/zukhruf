@@ -29,14 +29,6 @@ export interface ReleaseProject {
 export interface ShippedPackage extends ReleaseProject {
   // Sorted.
   readonly paths: readonly string[];
-  // The folder of the project's source, relative to the repo, as nx gives it:
-  // the `sourceRoot` of the project, else its `src` folder when there is one,
-  // else its root.
-  readonly sourceRoot: string;
-  // The changed paths of the project that its test target reads and its build
-  // does not, sorted, a deleted path too; null when the project has no test
-  // target.
-  readonly tests: readonly string[] | null;
 }
 
 // One project of the repo's nx release group, with the API reports that the
@@ -157,15 +149,7 @@ function isChangedApiReports(value: unknown): value is ChangedApiReports {
 }
 
 function isShippedPackage(value: unknown): value is ShippedPackage {
-  return (
-    isReleaseProject(value) &&
-    'paths' in value &&
-    isStrings(value.paths) &&
-    'sourceRoot' in value &&
-    typeof value.sourceRoot === 'string' &&
-    'tests' in value &&
-    (value.tests === null || isStrings(value.tests))
-  );
+  return isReleaseProject(value) && 'paths' in value && isStrings(value.paths);
 }
 
 function isStrings(value: unknown): value is readonly string[] {

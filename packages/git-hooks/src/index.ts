@@ -4,7 +4,6 @@ export { Codegen, type CodegenOptions } from './codegen.ts';
 export { ConsumerItems } from './consumer-items.ts';
 export { DependencyChecks } from './dependency-checks.ts';
 export { DockerfileInstallsFromLockfile } from './dockerfile-installs.ts';
-export { FixTest } from './fix-test-step.ts';
 export { Format } from './format.ts';
 export type * from './hook-types.ts';
 export { InstallScriptsReviewed } from './install-scripts-reviewed.ts';

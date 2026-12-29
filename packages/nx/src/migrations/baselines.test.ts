@@ -133,6 +133,25 @@ const workflowsInPreCommitComment = because(
   },
 );
 
+const fixTestComment = because(
+  'backlog #11967: the migration remove-fix-test takes FixTest out and keeps the comment of the hook',
+  {
+    '.husky/commit-msg.ts': {
+      'line "// changes what a published package ships needs a type that releases, a fix of"':
+        ['a line', undefined],
+      'line "// one needs its test, and a change of its public API names the items of its"':
+        ['a line', undefined],
+      'line "// consumers."': ['a line', undefined],
+      'line "// changes what a published package ships needs a type that releases, and a"':
+        [undefined, 'a line'],
+      'line "// change of its public API names the items of its consumers."': [
+        undefined,
+        'a line',
+      ],
+    },
+  },
+);
+
 const testOnARealServer =
   'backlog #10381: 27861a8b0 (the test of a node-app starts the real server) shipped no migration';
 
@@ -677,11 +696,10 @@ const app142: AcceptedDifference[] = [
           [undefined, 'a line'],
         'line "// make a major version; it ends with no attribution trailer. A commit that"':
           [undefined, 'a line'],
-        'line "// changes what a published package ships needs a type that releases, a fix of"':
+        'line "// changes what a published package ships needs a type that releases, and a"':
           [undefined, 'a line'],
-        'line "// one needs its test, and a change of its public API names the items of its"':
+        'line "// change of its public API names the items of its consumers."':
           [undefined, 'a line'],
-        'line "// consumers."': [undefined, 'a line'],
       },
       '.husky/pre-push.ts': {
         'line "// shell that sets another value builds the same."': [
@@ -893,6 +911,7 @@ const app674: AcceptedDifference[] = [
   ...clientComments,
   ...documentedRoutesComment,
   ...olderApps,
+  ...fixTestComment,
   ...because(
     'backlog #9850: no migration for an existing app, because what it has works; the 0.8.639 migration writes it only for an app below that release (#10171)',
     {
@@ -911,6 +930,7 @@ const app762: AcceptedDifference[] = [
   ...productionFiles,
   ...clientComments,
   ...documentedRoutesComment,
+  ...fixTestComment,
   ...because(
     'the 0.8.842 migration keeps the line, because log files of the FileSink up to 0.8.840 can still be on the disk',
     {
@@ -921,6 +941,7 @@ const app762: AcceptedDifference[] = [
 
 const library565: AcceptedDifference[] = [
   ...clientIgnores,
+  ...fixTestComment,
   ...workflowsInPreCommitComment,
   ...because(jobId, {
     '.github/workflows/check-and-test.yml': {
@@ -939,7 +960,11 @@ const baselines: {
   { shape: 'app', release: '0.8.674', accepted: app674 },
   { shape: 'app', release: '0.8.762', accepted: app762 },
   { shape: 'library', release: '0.8.565', accepted: library565 },
-  { shape: 'library', release: '0.8.757', accepted: clientIgnores },
+  {
+    shape: 'library',
+    release: '0.8.757',
+    accepted: [...clientIgnores, ...fixTestComment],
+  },
 ];
 
 void test.each(baselines, ({ shape, release, accepted }) =>

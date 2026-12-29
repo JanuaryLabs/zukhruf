@@ -3,7 +3,6 @@
 // fresh clone can commit before anything is built.
 import {
   ConsumerItems,
-  FixTest,
   NoAttributionTrailer,
   NoBreakingChange,
   NxReleaseScope,
@@ -16,6 +15,5 @@ await commitMsg([
   new NoBreakingChange(),
   new NoAttributionTrailer(),
   new ReleaseType(),
-  new FixTest(),
   new ConsumerItems(),
 ]);
