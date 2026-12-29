@@ -2,6 +2,8 @@
 
 Superseded in part on 2026-12-24 (#9883) for a network that a container still uses (item 7). The reaper disconnects by force each container of another owner from the network of its dead owner, and removes the network in the same try. Such a container keeps running and keeps its other networks. A container of the dead owner is not disconnected, because it goes anyway, and its end starts the next try. Before, the network stayed until the last container of another owner left it, which for a shared database server can be long after the end of the owner. Now it is gone 266 ms after the end of the lease of a killed owner (one run on devbox, Engine 29.9.3, 2026-12-24).
 
+Superseded in part on 2026-12-29 (#10449) for the undo step of a stopped container without `AutoRemove` (items 4 and 8). It names no orphan while the container is stopped, and a reaper that leaves only such a step removes itself, with no report ([ADR 0004](./0004-a-change-inside-a-shared-container-is-undone-by-a-command-that-its-owner-records-first.md), item 3).
+
 Status: Accepted 2026-12-22 (backlog #5785), as part of the paper that Ezz approved for the build. Built.
 
 Decision-makers: Ezz accepted on 2026-11-26 the paper of a reaper with no limit per call: one outer bound, a retry on the next event or after a growing pause, and a removal of orphans by every reaper. This record takes those decisions over and adds the restart policy. The other points come from the bugs of the reaper of `@zukhruf/testing`.
@@ -40,4 +42,4 @@ Decision-makers: Ezz accepted on 2026-11-26 the paper of a reaper with no limit 
 ## To prove in the build
 
 - How long a reaper watches for a late create. An engine finishes the create of a volume or a network after its client was cut: 17 of 20 volumes and 5 of 5 networks came within 200 ms on an idle engine, and 0 of 20 containers. So a reaper opens the events before its first look, and a look at the end is not enough on a slow engine. What comes after the end of a reaper is an orphan.
-- The policy and the self-removal on Podman and socktainer. The restart policy is proven with the real reaper on Engine 29.9.3 (`reaper-watch.test.ts`): the engine starts it again, and only the end of its restarts brings a new one.
+- The policy and the self-removal on Podman and socktainer. The restart policy was proven with the real reaper on Engine 29.9.3 (a test that 078db764e removed on 2026-12-29): the engine starts it again, and only the end of its restarts brings a new one.
