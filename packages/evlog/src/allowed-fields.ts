@@ -2,10 +2,15 @@ import type { WideEvent } from 'evlog';
 
 type FieldTree = Map<string, FieldTree>;
 
-// The tree of an AllowedFields, which the class gives in its static block, so
-// the public class shows only its constructor and RemoteSink still reads it.
-const bridge: { tree: (allowed: AllowedFields) => FieldTree } = {
-  tree: () => {
+// The fields of an AllowedFields, which the class gives in its static block, so
+// the public class shows only its constructor and RemoteSink still reads them.
+const bridge: {
+  read: (allowed: AllowedFields) => {
+    dottedNames: readonly string[];
+    tree: FieldTree;
+  };
+} = {
+  read: () => {
     throw new Error('evlog: the AllowedFields class has not loaded');
   },
 };
@@ -16,13 +21,18 @@ const bridge: { tree: (allowed: AllowedFields) => FieldTree } = {
 // an object leaves only through its listed leaves, because it would flatten
 // to keys nobody listed. The four fields every record needs always stay.
 export class AllowedFields {
+  readonly #dottedNames: readonly string[];
   readonly #tree: FieldTree = new Map();
 
   static {
-    bridge.tree = (allowed) => allowed.#tree;
+    bridge.read = (allowed) => ({
+      dottedNames: allowed.#dottedNames,
+      tree: allowed.#tree,
+    });
   }
 
   constructor(keys: readonly string[]) {
+    this.#dottedNames = keys.filter((key) => key.includes('.'));
     for (const key of keys) {
       key.split('.').reduce<FieldTree>((node, segment) => {
         const child: FieldTree =
@@ -38,13 +48,28 @@ export function projectEvent(
   allowed: AllowedFields,
   event: WideEvent,
 ): WideEvent {
+  const { dottedNames, tree } = bridge.read(allowed);
   return {
-    ...pick(event, bridge.tree(allowed)),
+    ...pick(event, tree),
+    ...pickDottedNames(event, dottedNames),
     timestamp: event.timestamp,
     level: event.level,
     service: event.service,
     environment: event.environment,
   };
+}
+
+// log.set({ 'http.route': '/' }) gives the event one field whose own name has a
+// dot, as OpenTelemetry names its attributes.
+function pickDottedNames(
+  event: WideEvent,
+  names: readonly string[],
+): Record<string, unknown> {
+  return Object.fromEntries(
+    names
+      .filter((name) => isLeaf(event[name]))
+      .map((name) => [name, event[name]]),
+  );
 }
 
 function pick(source: object, fields: FieldTree): Record<string, unknown> {

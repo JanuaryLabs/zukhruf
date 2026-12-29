@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { describe, test } from 'node:test';
+import { describe } from 'node:test';
 
 import { betterAuth } from 'better-auth';
 import { memoryAdapter } from 'better-auth/adapters/memory';
@@ -16,6 +16,8 @@ import {
 import { type EvlogVariables, evlog } from 'evlog/hono';
 import { Hono } from 'hono';
 import { contextStorage } from 'hono/context-storage';
+
+import { test } from '@zukhruf/parameterized-test';
 
 import { serverPreset } from '../index.ts';
 import { betterAuthLogger, nameAuthOperation } from './index.ts';
@@ -133,8 +135,11 @@ describe('betterAuthLogger', () => {
           { level: 'info', message: 'session refreshed' },
           { level: 'warn', message: 'state cookie missing' },
         ],
-        betterAuth: { detail: [{ provider: 'google' }] },
-        error: { message: 'state mismatch' },
+        betterAuth: {
+          message: 'OAuth state mismatch',
+          detail: [{ provider: 'google' }],
+        },
+        error: { message: 'state mismatch', code: 'state_mismatch' },
       });
     } finally {
       initLogger();
@@ -158,6 +163,35 @@ describe('betterAuthLogger', () => {
       initLogger();
     }
   });
+
+  void test.each(['debug', 'info', 'warn'] as const, (level) =>
+    test(`inside a request an error argument of a ${level} message is on the event, beside the message`, async () => {
+      try {
+        const logger = betterAuthLogger();
+        const { app, events } = serve((app) => {
+          app.get('/', (c) => {
+            logger.log?.(
+              level,
+              'session lookup failed',
+              Object.assign(new Error('db down'), { code: 'EDB' }),
+            );
+            return c.text('ok');
+          });
+        });
+
+        await app.request('/');
+
+        assert.partialDeepStrictEqual(events, [
+          {
+            requestLogs: [{ level, message: 'session lookup failed' }],
+            error: { message: 'db down', code: 'EDB' },
+          },
+        ]);
+      } finally {
+        initLogger();
+      }
+    }),
+  );
 
   test('inside a request an error with no error argument is the event error with the message', async () => {
     try {

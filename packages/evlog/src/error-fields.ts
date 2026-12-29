@@ -1,6 +1,6 @@
 import { definePlugin } from 'evlog';
 
-// evlog's serializer keeps a fixed list of keys (serialize-error-*.mjs:5-16),
+// evlog's serializer keeps a fixed list of keys (serializeError),
 // and an enricher never sees the original error, so the error's own fields are
 // copied while the error is still live (ADR 0010, until evlog keeps them). As
 // Sentry's extraErrorData (extraerrordata.js:57) and winston's errors format
@@ -12,7 +12,7 @@ import { definePlugin } from 'evlog';
 const CAUSE_DEPTH = 5;
 
 // evlog serializes `cause` itself, and keeps `data` and `internal` only when
-// the error's own toJSON shows them (serialize-error-*.mjs:24-28).
+// the error's own toJSON shows them (serializeError).
 const DECIDED_BY_EVLOG = new Set(['cause', 'data', 'internal']);
 
 type Scalar = string | number | boolean;

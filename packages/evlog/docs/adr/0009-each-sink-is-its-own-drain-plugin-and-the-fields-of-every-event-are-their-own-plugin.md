@@ -1,5 +1,7 @@
 # Each sink is its own drain plugin, and the fields of every event are their own plugin
 
+Amended on 2026-12-29 (#11950, #11659): a `LogsDroppedWarning` counts the lost events, not the batch that evlog gives to `onDropped`, and a full buffer gives one warning at once and one with the rest, where it gave one for each lost event. The counts come from `stats()` of evlog's pipeline.
+
 Superseded in part on 2026-12-27 (#11645) for the file sink: `FileSink`, its `recordDrop()` and the option `recordDropsIn` of `RemoteSink` left the package, as a backend sends its logs by OTLP and writes no log file ([ADR 0043](../../../nx/docs/adr/0043-one-compose-file-is-the-stack-of-a-workspace-and-an-environment-is-a-configuration-of-it.md) of `@zukhruf/nx`, decision 9). `RemoteSink` is the one sink class. A dropped batch is reported only as a `LogsDroppedWarning`, and no flush has an order. The rest stays true.
 
 Changed in part on 2026-12-28 (#11692) for the flush in a server: the node-app template of `@zukhruf/nx` has no terminus and no `onSignal` any more. Its `src/server.ts` makes the flush a step of its cleanup stack, `cleanup.defer(flushLogs)`, which runs after the server has closed ([ADR 0045](../../../nx/docs/adr/0045-a-backend-stops-through-shutdown-on-the-server-of-node-and-terminus-leaves.md) of `@zukhruf/nx`).

@@ -14,6 +14,8 @@ import { type EvlogVariables, evlog } from 'evlog/hono';
 import { DrainDeliveryError, defineDrain } from 'evlog/toolkit';
 import { Hono } from 'hono';
 
+import { Latch } from '@zukhruf/async';
+
 import {
   AllowedFields,
   LogsDroppedWarning,
@@ -56,12 +58,47 @@ function refusingStore() {
   });
 }
 
+function push(sink: RemoteSink, fields: Record<string, unknown>): void {
+  void sink.plugin().drain?.({
+    event: {
+      timestamp: '2026-12-29T00:00:00.000Z',
+      level: 'info',
+      service: 'api',
+      environment: 'test',
+      ...fields,
+    },
+  });
+}
+
+// The process has one 'warning' event for all sinks, and the tests of a file run
+// at the same time, so each test reads the warnings of its own sink's name.
+function lostLogWarnings(sink: string) {
+  const seen: Pick<LogsDroppedWarning, 'count' | 'reason'>[] = [];
+  const listen = (warning: Error) => {
+    if (warning instanceof LogsDroppedWarning && warning.sink === sink) {
+      seen.push({ count: warning.count, reason: warning.reason });
+    }
+  };
+  process.on('warning', listen);
+  return {
+    seen,
+    [Symbol.dispose]: () => {
+      process.off('warning', listen);
+    },
+  };
+}
+
 describe('RemoteSink', () => {
   test('a batch the store refuses is reported as a LogsDroppedWarning with its sink, count and reason', async () => {
-    const remote = new RemoteSink('otlp', refusingStore());
+    const remote = new RemoteSink('refusing', refusingStore());
     const warnings: LogsDroppedWarning[] = [];
     const listen = (warning: Error) => {
-      if (warning instanceof LogsDroppedWarning) warnings.push(warning);
+      if (
+        warning instanceof LogsDroppedWarning &&
+        warning.sink === 'refusing'
+      ) {
+        warnings.push(warning);
+      }
     };
     process.on('warning', listen);
     try {
@@ -86,7 +123,7 @@ describe('RemoteSink', () => {
           code: warning.code,
         },
         {
-          sink: 'otlp',
+          sink: 'refusing',
           count: 2,
           reason: 'rejected',
           code: 'ZUKHRUF_EVLOG_LOGS_DROPPED',
@@ -96,6 +133,62 @@ describe('RemoteSink', () => {
       process.off('warning', listen);
       initLogger();
     }
+  });
+
+  test('a warning counts only the events that the store refused of a batch it took in part', async () => {
+    const remote = new RemoteSink(
+      'partial',
+      defineDrain({
+        name: 'store',
+        resolve: () => ({}),
+        send: () =>
+          Promise.reject(
+            new DrainDeliveryError('1 record rejected', {
+              retryable: false,
+              rejected: 1,
+            }),
+          ),
+      }),
+    );
+    using warnings = lostLogWarnings('partial');
+    for (let id = 0; id < 5; id++) push(remote, { id });
+
+    await remote.flush();
+    await setImmediate();
+
+    assert.deepEqual(warnings.seen, [{ count: 1, reason: 'rejected' }]);
+  });
+
+  test('a store that hangs under load gives one warning for the full buffer at once, and one with the rest when it answers', async () => {
+    const answer = new Latch();
+    let received = 0;
+    const remote = new RemoteSink(
+      'hung',
+      defineDrain({
+        name: 'store',
+        resolve: () => ({}),
+        send: async (events) => {
+          await answer.wait();
+          received += events.length;
+        },
+      }),
+    );
+    using warnings = lostLogWarnings('hung');
+
+    for (let id = 0; id < 3000; id++) push(remote, { id });
+    await setImmediate();
+
+    assert.deepEqual(warnings.seen, [{ count: 1, reason: 'buffer-full' }]);
+
+    answer.open();
+    await remote.flush();
+    await setImmediate();
+
+    assert.ok(received > 0);
+    assert.deepEqual(warnings.seen, [
+      { count: 1, reason: 'buffer-full' },
+      { count: 3000 - received - 1, reason: 'buffer-full' },
+    ]);
   });
 
   test('await using a sink sends the events that wait in its batch when the scope ends', async () => {
@@ -173,6 +266,30 @@ describe('RemoteSink', () => {
     } finally {
       initLogger();
     }
+  });
+
+  test('an allowed field whose own name has a dot is sent under that name', async () => {
+    const sent: WideEvent[] = [];
+    const remote = new RemoteSink(
+      'otlp',
+      defineDrain({
+        name: 'store',
+        resolve: () => ({}),
+        send: (events) => {
+          sent.push(...events);
+          return Promise.resolve();
+        },
+      }),
+      { allowedFields: new AllowedFields(['http.route']) },
+    );
+    push(remote, { 'http.route': '/', 'http.body': 'secret' });
+
+    await remote.flush();
+
+    assert.deepEqual(
+      sent.map((event) => [event['http.route'], event['http.body']]),
+      [['/', undefined]],
+    );
   });
 
   test('a sink without allowed fields sends the whole event', async () => {
