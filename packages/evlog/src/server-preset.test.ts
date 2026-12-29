@@ -461,12 +461,18 @@ describe('serverPreset', () => {
     }
   });
 
-  test('a second logged error takes the message and stack but keeps the keys of the first that it lacks', async () => {
+  test('a second logged error replaces the first with its code, own fields, cause and members', async () => {
     try {
-      const missing = join(import.meta.dirname, 'no-such-file.json');
       const { app, events } = serve((app) => {
-        app.get('/config', async (c) => {
-          c.var.log.error(await readError(missing));
+        app.get('/config', (c) => {
+          c.var.log.error(
+            Object.assign(
+              new AggregateError([new Error('connect refused')], 'db', {
+                cause: new Error('socket closed'),
+              }),
+              { code: 'EDB', errno: -1, number: 1205 },
+            ),
+          );
           c.var.log.error(new RangeError('no default for region'));
           return c.text('defaults');
         });
@@ -476,28 +482,128 @@ describe('serverPreset', () => {
 
       const error = events[0]?.error;
       assert.ok(isRecord(error));
+      const { stack, ...rest } = error;
+      assert.deepEqual(rest, {
+        name: 'RangeError',
+        message: 'no default for region',
+      });
+      assert.match(String(stack), /^RangeError: no default for region\n/);
+    } finally {
+      initLogger();
+    }
+  });
+
+  test('an error that the handler logs and then throws is written once', async () => {
+    try {
+      const { app, events } = serve((app) => {
+        app.get('/dial', (c) => {
+          const error = Object.assign(
+            new AggregateError([new Error('connect refused')], 'offline'),
+            { hosts: ['db-1', 'db-2'] },
+          );
+          c.var.log.error(error);
+          throw error;
+        });
+        app.onError((_error, c) => c.text('failed', 500));
+      });
+
+      await app.request('/dial');
+
+      const error = events[0]?.error;
+      assert.ok(isRecord(error));
       assert.deepEqual(
+        { hosts: error.hosts, errors: error.errors },
         {
-          name: error.name,
-          message: error.message,
-          stackOfSecond: String(error.stack).startsWith(
-            'RangeError: no default for region',
-          ),
-          code: error.code,
-          errno: error.errno,
-          syscall: error.syscall,
-          path: error.path,
-        },
-        {
-          name: 'RangeError',
-          message: 'no default for region',
-          stackOfSecond: true,
-          code: 'ENOENT',
-          errno: -2,
-          syscall: 'open',
-          path: missing,
+          hosts: ['db-1', 'db-2'],
+          errors: [{ name: 'Error', message: 'connect refused' }],
         },
       );
+    } finally {
+      initLogger();
+    }
+  });
+
+  void test.each(
+    [
+      ['set', (log, error) => log.set({ error })],
+      ['info', (log, error) => log.info('retry', { error })],
+      ['warn', (log, error) => log.warn('retry', { error })],
+      ['debug', (log, error) => log.debug('retry', { error })],
+      ['trace', (log, error) => log.trace('retry', { error })],
+      ['fatal', (log, error) => log.fatal('retry', { error })],
+    ] satisfies [
+      string,
+      (log: EvlogVariables['Variables']['log'], error: Error) => void,
+    ][],
+    ([method, write]) =>
+      test(`an error in the fields of log.${method}() replaces the logged one and keeps its own fields, members and cause`, async () => {
+        try {
+          await ownTurn();
+          const { app, events } = serve((app) => {
+            app.get('/sync', (c) => {
+              c.var.log.error(Object.assign(new Error('first'), { first: 1 }));
+              write(
+                c.var.log,
+                Object.assign(
+                  new AggregateError([new Error('connect refused')], 'db', {
+                    cause: Object.assign(new Error('socket'), { port: 1433 }),
+                  }),
+                  { errno: -1 },
+                ),
+              );
+              return c.text('ok');
+            });
+          });
+
+          await app.request('/sync');
+
+          assert.partialDeepStrictEqual(events, [
+            {
+              error: {
+                name: 'AggregateError',
+                message: 'db',
+                errno: -1,
+                errors: [{ name: 'Error', message: 'connect refused' }],
+                cause: { message: 'socket', port: 1433 },
+              },
+            },
+          ]);
+          const error = events[0]?.error;
+          assert.ok(isRecord(error));
+          assert.equal(typeof error.stack, 'string');
+          assert.equal(Reflect.has(error, 'first'), false);
+        } finally {
+          initLogger();
+        }
+      }),
+  );
+
+  test('a 404 has no stack on its error nor on any error of a cyclic cause chain', async () => {
+    try {
+      const { app, events } = serve((app) => {
+        app.get('/patients/:id', () => {
+          const row = new Error('no row');
+          const query = new Error('query failed', { cause: row });
+          row.cause = query;
+          throw new HTTPException(404, {
+            message: 'no such patient',
+            cause: query,
+          });
+        });
+      });
+
+      await app.request('/patients/7');
+
+      const error = events[0]?.error;
+      assert.ok(isRecord(error));
+      assert.partialDeepStrictEqual(error, {
+        message: 'no such patient',
+        cause: {
+          message: 'query failed',
+          cause: { message: 'no row', cause: '[Circular]' },
+        },
+      });
+      assert.doesNotMatch(JSON.stringify(error), /"stack"/);
     } finally {
       initLogger();
     }

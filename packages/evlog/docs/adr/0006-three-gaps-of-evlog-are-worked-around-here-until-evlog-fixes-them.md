@@ -1,5 +1,7 @@
 # Three gaps of evlog are worked around here until evlog fixes them
 
+Superseded in part on 2026-12-29 (#11950): two more gaps of evlog 2.41.0 are worked around. It writes an event with `JSON.stringify`, which throws on a `bigint`, so `serverPreset()` writes each one as its decimal string in `redact.transform`. It redacts an event before it enriches it, so the preset redacts what the default enrichers add. Ezz ruled on the same day that no pull request or issue goes to evlog: the package uses evlog as it is designed, documents each workaround, and removes it when evlog has the fix (backlog #9041).
+
 Superseded in part on 2026-12-24 (semantic-layer #9836) for the fourth gap, evlog's Sentry adapter. The package no longer works around it ([ADR 0012](./0012-errors-reach-a-sentry-protocol-tracker-through-evlogs-own-sender-given-the-errors-only.md)).
 
 Superseded in part on 2026-12-21 for a fourth gap. evlog's Sentry adapter cannot send issues without sending every event as a log too, so `createSentryIssuesDrain()` of `@zukhruf/evlog/sentry` sends them alone ([ADR 0011](./0011-errors-go-to-a-sentry-protocol-tracker-as-issues-only-until-evlog-has-the-option.md)).

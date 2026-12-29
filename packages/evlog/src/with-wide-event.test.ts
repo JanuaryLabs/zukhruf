@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
-import { describe, test } from 'node:test';
+import { text } from 'node:stream/consumers';
+import { describe } from 'node:test';
 
 import {
   type EvlogPlugin,
@@ -12,13 +16,19 @@ import {
   toLoggerConfig,
 } from 'evlog';
 import { useLogger } from 'evlog/hono';
+import { sendBatchToSentry } from 'evlog/sentry';
 
 import { Latch } from '@zukhruf/async';
+import { test } from '@zukhruf/parameterized-test';
 
 import { eventFields, serverPreset, withWideEvent } from './index.ts';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
+}
+
+function isAddressInfo(address: unknown): address is AddressInfo {
+  return isRecord(address) && typeof address.port === 'number';
 }
 
 // evlog keeps one config for the whole process (initLogger), so each test
@@ -219,7 +229,7 @@ describe('withWideEvent', () => {
     }
   });
 
-  test('a work that throws an error with a 4xx status is logged at error with its stack', async () => {
+  test('a work that throws an error with a 4xx status is logged at error with its stack, and the status is the one of the upstream response', async () => {
     try {
       const events = capture();
       // The shape of an Octokit RequestError or a GaxiosError: a job's upstream
@@ -235,8 +245,99 @@ describe('withWideEvent', () => {
       await assert.rejects(outcome, (error) => error === upstream);
       const error = events[0]?.error;
       assert.ok(isRecord(error));
+      assert.equal(events[0]?.status, undefined);
       assert.equal(events[0]?.level, 'error');
+      assert.equal(error.status, undefined);
+      assert.deepEqual(error.response, { status: 404 });
       assert.match(String(error.stack), /upstream said not found\n\s*at /);
+    } finally {
+      initLogger();
+    }
+  });
+
+  void test.each(['status', 'statusCode'], (key) =>
+    test(`a failed work whose error has a 4xx ${key} opens a Sentry issue`, async () => {
+      const envelopes: string[] = [];
+      const tracker = createServer((request, response) => {
+        void text(request).then((body) => {
+          envelopes.push(body);
+          response.end('{}');
+        });
+      });
+      try {
+        tracker.listen(0, '127.0.0.1');
+        await once(tracker, 'listening');
+        const address = tracker.address();
+        assert.ok(isAddressInfo(address));
+        // After the wait: another test's initLogger() can run during one.
+        const events = capture();
+        const upstream = Object.assign(new Error('gone'), { [key]: 404 });
+
+        await assert.rejects(
+          withWideEvent('nightly', () => Promise.reject(upstream)),
+          (error) => error === upstream,
+        );
+        await sendBatchToSentry(events, {
+          dsn: `http://key@127.0.0.1:${address.port}/1`,
+          issues: true,
+          metrics: false,
+        });
+
+        assert.match(envelopes.join('\n'), /"type":"event"/);
+      } finally {
+        tracker.close();
+        initLogger();
+      }
+    }),
+  );
+
+  test('a status that a failing work set itself stays', async () => {
+    try {
+      const events = capture();
+      const upstream = Object.assign(new Error('gone'), { status: 404 });
+
+      const outcome = withWideEvent('mail.send', async (log) => {
+        log.set({ status: 202 });
+        throw upstream;
+      });
+
+      await assert.rejects(outcome, (error) => error === upstream);
+      assert.partialDeepStrictEqual(events, [
+        { level: 'error', status: 202, error: { response: { status: 404 } } },
+      ]);
+    } finally {
+      initLogger();
+    }
+  });
+
+  test('a 4xx status that a successful work set itself stays', async () => {
+    try {
+      const events = capture();
+
+      await withWideEvent('link.check', async (log) => {
+        log.set({ status: 404 });
+      });
+
+      assert.partialDeepStrictEqual(events, [{ level: 'info', status: 404 }]);
+    } finally {
+      initLogger();
+    }
+  });
+
+  test('a thrown value that is no Error keeps its message and code and is thrown as it is', async () => {
+    try {
+      const events = capture();
+      const thrown = { message: 'boom', code: 'E9' };
+
+      const outcome = withWideEvent('repository.sync', async () => {
+        // An aborted signal throws its reason as it is.
+        AbortSignal.abort(thrown).throwIfAborted();
+      });
+
+      await assert.rejects(outcome, (error) => error === thrown);
+      assert.partialDeepStrictEqual(events, [
+        { level: 'error', error: { message: 'boom', code: 'E9' } },
+      ]);
     } finally {
       initLogger();
     }

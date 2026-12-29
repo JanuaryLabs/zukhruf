@@ -1,5 +1,7 @@
 # An error keeps its own scalar fields and those of its causes
 
+Amended on 2026-12-29 (#11950): the last error of an event replaces the one before it, where evlog 2.41.0 merges the two and an event had the name of one error with the `errno` of another. evlog 3 replaces it too. The plugin also reads an `error` in the fields of `set()` and of each level method, not only `logger.error()`.
+
 The file sink that this record names left the package on 2026-12-27 (#11645; [ADR 0009](./0009-each-sink-is-its-own-drain-plugin-and-the-fields-of-every-event-are-their-own-plugin.md), its first paragraph). The decision stays true.
 
 Status: Accepted 2026-12-21 (backlog #9489).

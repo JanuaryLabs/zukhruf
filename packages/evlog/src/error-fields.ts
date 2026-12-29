@@ -76,27 +76,60 @@ function errorFields(error: Error, depth: number): ErrorFields {
   return fields;
 }
 
-// logger.error() merges the serialized error into a plain-record `error` that
-// the context already holds (audit-*.mjs:1464), so the fields given as the
-// context's `error` land beside evlog's own name, message, stack and code, and
-// a copied cause merges into evlog's serialized cause. Redaction runs after,
-// over the whole event (audit-*.mjs:897-898).
+// The context methods of a request logger, beside set() and error().
+const LEVELS = ['trace', 'debug', 'info', 'warn', 'fatal'] as const;
+
+// evlog 2.41.0 merges an error into the `error` that the event already holds
+// (mergeInto), so a second one kept the fields of the first and doubled its
+// arrays. Each error starts from an empty `error` here, and its own fields go
+// in before evlog merges its name, message, stack, code and cause over them.
+// Redaction runs after, over the whole event.
 export const errorFieldsPlugin = definePlugin({
   name: 'error-fields',
   extendLogger(logger) {
+    const set = logger.set.bind(logger);
     const logError = logger.error.bind(logger);
+
+    // mergeInto() skips undefined and null and merges an object, so only a
+    // scalar takes the place of the earlier error. With no earlier error
+    // nothing is set, as set() warns when the event was already emitted.
+    const dropEarlierError = () => {
+      if (logger.getContext().error !== undefined) set({ error: '' });
+    };
+    const startError = (context?: Record<string, unknown>) => {
+      const error = context?.error;
+      if (!Error.isError(error)) return;
+      dropEarlierError();
+      set({ error: errorFields(error, 0) });
+    };
+
+    logger.set = (context) => {
+      startError(context);
+      set(context);
+    };
+    for (const level of LEVELS) {
+      const write = logger[level].bind(logger);
+      logger[level] = (message, context) => {
+        startError(context);
+        write(message, context);
+      };
+    }
     logger.error = (error, context) => {
-      const fields = Error.isError(error) ? errorFields(error, 0) : {};
-      if (Object.keys(fields).length === 0) {
-        logError(error, context);
-        return;
-      }
-      const own: unknown = context?.error;
-      const merged =
-        typeof own === 'object' && own !== null && !Array.isArray(own)
-          ? { ...own, ...fields }
-          : fields;
-      logError(error, { ...context, error: merged });
+      const given: unknown = context?.error;
+      const beside =
+        typeof given === 'object' &&
+        !Array.isArray(given) &&
+        !Error.isError(given)
+          ? given
+          : {};
+      dropEarlierError();
+      logError(error, {
+        ...context,
+        error: {
+          ...beside,
+          ...(Error.isError(error) ? errorFields(error, 0) : {}),
+        },
+      });
     };
   },
 });

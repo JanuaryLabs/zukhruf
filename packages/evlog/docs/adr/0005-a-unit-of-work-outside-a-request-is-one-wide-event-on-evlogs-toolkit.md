@@ -1,5 +1,7 @@
 # A unit of work outside a request is one wide event on evlog's toolkit
 
+Amended on 2026-12-29 (#11950): the event of a failed work has no `status` of the thrown error, because the work answers no client, and a 4xx of that error is at `error.response.status`. evlog's Sentry sender takes a 4xx in `error.status`, `error.statusCode` or `status` for a client's mistake, so a job that failed on an upstream's 404 opened no issue.
+
 Amended on 2026-12-17 (#6717) when unit 3 was built: the work's name is the event's `path`, with `method` `INTERNAL`, because `createMiddlewareLogger` requires both and evlog's own `eve` integration names a turn the same way (`dist/eve/index.mjs:516`); `createLoggerStorage` comes from `evlog/toolkit/storage`, because its `evlog/toolkit` re-export is deprecated and removed in evlog 3 (`dist/toolkit.mjs:37-39`); the work gets evlog's `AuditableLogger`, the type `useLogger()` of `evlog/hono` returns.
 
 Status: Accepted 2026-12-17 (backlog #6717).
