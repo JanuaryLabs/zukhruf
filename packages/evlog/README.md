@@ -79,7 +79,7 @@ The `@zukhruf/nx` node-app generator writes a fuller form of both files, with Op
 | evlog's middleware | Starts the wide event. It reads an incoming `x-request-id`, or makes one. It logs the error that the app's `onError` handled (`evlog/hono` `index.mjs:55`), so `onError` never logs it again.                                                                                                                                                                                                                                                                                                             |
 | request id         | Hono's `requestId()` with a generator that returns evlog's id. The `X-Request-Id` that a client reads finds the wide event. An incoming `x-request-id` that Hono's check refuses (more than 255 characters, or a character outside `[\w\-=]`) is replaced by a new id on the response and on the wide event: evlog takes the header unchecked.                                                                                                                                                            |
 | route template     | After the handler, sets `route` to the route that answered (`routePath()`), the OpenTelemetry `http.route`. A route that a handler set earlier wins, such as an auth operation behind a catch-all route. A request that no route answered (Hono's `notFound`) gets no `route`, unless the app registers a pass-through `app.use()` middleware after `requestLogging()`: then it gets that middleware's pattern, because Hono 5 records an `app.use()` middleware and an `app.all()` handler the same way. |
-| client left        | When the request's signal is aborted, the response is 499 (client closed request). The level rule logs it at `warn` when it has an error at `error`, thrown or logged by the handler; with no error, the event keeps the level of its log calls, as any 4xx does ([ADR 0002](./docs/adr/0002-the-level-of-a-request-follows-its-http-status.md)).                                                                                                                                                         |
+| client left        | When the client leaves before the answer starts, the response is 499 (client closed request). A client that leaves in the middle of a streamed answer keeps the status that the answer started with, such as 200. The level rule logs it at `warn` when it has an error at `error`, thrown or logged by the handler; with no error, the event keeps the level of its log calls, as any 4xx does ([ADR 0002](./docs/adr/0002-the-level-of-a-request-follows-its-http-status.md)).                          |
 
 The app registers `contextStorage()` of `hono/context-storage` before `requestLogging()`. Each Hono part of this package reads the request with `getContext()` or `tryGetContext()`, and takes no `Context` parameter.
 
@@ -106,15 +106,17 @@ A thrown 4xx and a returned 4xx after a logged error look the same to the rule: 
 
 ## Enrich each request
 
-`serverPreset()` registers evlog's default enrichers as the plugin `default-enrichers` (`createDefaultEnrichers()` of `evlog/enrichers`): the user agent, the request and response sizes, the trace context of an incoming `traceparent` header, and the geo data of platform headers. They are on in every app, Meddit included (Ezz, 2026-12-17; [ADR 0007](./docs/adr/0007-evlogs-default-enrichers-are-on-in-every-app.md)). They are a plugin, not the `enrich` option, because `toLoggerConfig()` keeps `plugins` and drops `enrich` (`define-*.mjs:93-112`).
+`serverPreset()` registers evlog's default enrichers as the plugin `default-enrichers` (`createDefaultEnrichers()` of `evlog/enrichers`): the user agent, the request and response sizes, the trace context of an incoming `traceparent` header, and the geo data of platform headers. They are on in every app, Meddit included (Ezz, 2026-12-17; [ADR 0007](./docs/adr/0007-evlogs-default-enrichers-are-on-in-every-app.md)). They are a plugin, not the `enrich` option, because `toLoggerConfig()` keeps `plugins` and drops `enrich`. evlog redacts an event before it enriches it, so the preset redacts what these enrichers add: a secret in the raw `User-Agent` header or in `tracestate` is masked. The browser, system and device that evlog reads from the user agent stay as they are.
 
 ## Redact secrets
 
 `serverPreset()` turns on redaction with:
 
 - evlog's built-in maskers: `bearer`, `iban`, `creditCard`, `email`, `ipv4`, `phone`, `jwt`, `secrets`, and the ones that evlog leaves off: `urlPassword`, `privateKey`, `apiKeys`.
-- The paths of every server: `authorization`, `cookie`, `set-cookie`, `apiKey`, `connectionString`, `databaseUrl`, `pwd`, `api_key`, `*_api_key`.
-- Patterns for secrets in free text: an environment assignment (`TOKEN=…`), a `key: value` secret, a `--password` flag, a header line, a token in a query string.
+- The paths of every server: `authorization`, `cookie`, `set-cookie`, `apiKey`, `connectionString`, `databaseUrl`, `pwd`, `api_key`, `api-key`, `x-api-key`, `*_api_key`, `*_API_KEY`, `*-api-key`, `*ApiKey`. A name without `*` matches in any letter case, a name with `*` only as written.
+- Patterns for secrets in free text: an environment assignment (`TOKEN=…`, also with a quoted value), a `key: value` secret, a `--password` flag, a header line, a token in a query string. The key of a `key: value` secret can be quoted JSON (`{"password":"…"}`) and can end a longer name (`db_password`, `accessToken`), so a text such as `next_page_token: abc` is masked too.
+
+The preset also writes each `bigint` of an event as its decimal string, in `redact.transform`: evlog writes events with `JSON.stringify`, which throws on a `bigint`, and the request would answer 500. An app that sets its own `redact.transform` replaces that one.
 
 An app adds its own paths in its config. evlog concatenates `redact.paths` and `redact.patterns` of the config with those of the preset (`defineEvlog` `extends`).
 
@@ -238,7 +240,7 @@ app.route(
 );
 ```
 
-The body is evlog/http's batch: a JSON array of `{ event }`, which `createHttpLogDrain()` of `evlog/browser` sends. Each `event` is evlog's `IngestPayload`: a `timestamp`, a `level` and the event's fields. The route follows the rest of the contract of evlog's own ingest route for Nuxt (`runtime/server/routes/_evlog/ingest.post.mjs`): it refuses a request whose `sec-fetch-site` is not `same-origin` (403), checks each event and its level (400), emits each event with `source: 'client'`, and calls the `onClientLog` hook of each plugin. The `timestamp` must be an ISO 8601 string, such as `2026-12-17T09:30:00.000Z` (400 otherwise): evlog's route also takes a number, which it checks against the wall clock. A body over 256 KiB is refused with 413. The route adds a budget of events for each time window (429 past it), because a broken page can send without end. The clock is an input (root [ADR 0004](../../docs/adr/0004-a-library-that-waits-takes-the-clock-as-an-input.md)).
+The body is evlog/http's batch: a JSON array of `{ event }`, which `createHttpLogDrain()` of `evlog/http` sends. Each `event` is evlog's `IngestPayload`: a `timestamp`, a `level` and the event's fields. The route follows the contract of evlog's own ingest route for Nuxt (`runtime/server/routes/_evlog/ingest.post.mjs`), with three rules of its own: it refuses a request whose `sec-fetch-site` is not `same-origin` (403), where evlog compares `Origin` or `Referer` with the host; its size limit; and its budget. It checks each event and its level (400), emits each event with `source: 'client'`, and calls the `onClientLog` hook of each plugin. The `timestamp` must be an ISO 8601 string, such as `2026-12-17T09:30:00.000Z` (400 otherwise): evlog's route also takes a number, which it checks against the wall clock. A body over 256 KiB is refused with 413. The route adds a budget of events for each time window (429 past it), because a broken page can send without end. The clock is an input (root [ADR 0004](../../docs/adr/0004-a-library-that-waits-takes-the-clock-as-an-input.md)).
 
 ## Link logs to traces
 
@@ -305,22 +307,28 @@ Ezz ruled on 2026-12-17 that the package works around the gaps of evlog 2.40.1 u
 
 - **It has no adapter for a service that evlog covers.** Better Stack, Sentry, OTLP, Axiom, Datadog, Loki and the others are evlog's adapters, and `RemoteSink` takes them.
 - **It does not set up OpenTelemetry tracing.** The NodeSDK and its instrumentations are traces, not logs; each app starts them, and gives `removeErrorText()` to its own SDK.
-- **It has no browser logger.** The browser side is `evlog/browser`.
+- **It has no browser logger.** The browser side is `evlog/http`.
 - **It does not choose an app's fields that leave the machine.** Each app lists them in its own `AllowedFields`. The package adds only `timestamp`, `level`, `service` and `environment`, and lets an object leave only through its listed scalar keys.
 - **It does not route alerts.** An alert channel, such as ntfy, is a `RemoteSink` over the app's own adapter.
 - **It does not support a framework other than Hono.** Every server in scope uses Hono (#6717).
 
 ## Who uses it
 
-| Consumer                                                      | How                                                                                                                                            | Record                            |
-| ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- |
-| `@zukhruf/nx` node-app                                        | The generated `logging.ts` and `app.ts` import the package instead of writing ~130 lines, and `instrumentation.ts` imports `removeErrorText()` | #6701, #11901                     |
-| Meddit backend                                                | An OTLP `RemoteSink`, `traceContext()`, `nameAuthOperation()`                                                                                  | meddit #9017                      |
-| text2sql (`@stdlib/logging`)                                  | `eventFields()`, an OTLP `RemoteSink`, `clientLogs()`, `betterAuthLogger()`                                                                    | text2sql #6707                    |
-| semantic-layer server                                         | `serverPreset()`, `requestLogging()`, an OTLP `RemoteSink` over `createOTLPDrain()`, a Sentry-protocol `RemoteSink`, `removeErrorText()`       | semantic-layer #9836              |
-| virtual-care                                                  | `createCloudLoggingDrain()`, `clientLogs()`                                                                                                    | virtual-care #6713                |
-| factory, blackboard, education, cold-ambulance, whatisgoingon | `serverPreset()`, `requestLogging()`; education and cold-ambulance also `withWideEvent()`                                                      | #6702, #6704, #6714, #6715, #6703 |
-| agent-plugin claude-pool                                      | Root export only                                                                                                                               | agent-plugin #9019                |
+| Consumer               | How                                                                                                                                            | Record               |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | -------------------- |
+| `@zukhruf/nx` node-app | The generated `logging.ts` and `app.ts` import the package instead of writing ~130 lines, and `instrumentation.ts` imports `removeErrorText()` | #6701, #11901        |
+| semantic-layer server  | `serverPreset()`, `requestLogging()`, an OTLP `RemoteSink` over `createOTLPDrain()`, a Sentry-protocol `RemoteSink`, `removeErrorText()`       | semantic-layer #9836 |
+
+These apps have an open item to move to the package, and do not import it yet:
+
+| App                                | What it will use                                                            | Item                  |
+| ---------------------------------- | --------------------------------------------------------------------------- | --------------------- |
+| Meddit backend                     | An OTLP `RemoteSink`, `traceContext()`, `nameAuthOperation()`               | meddit #9017          |
+| text2sql (`@stdlib/logging`)       | `eventFields()`, an OTLP `RemoteSink`, `clientLogs()`, `betterAuthLogger()` | text2sql #6707, #4435 |
+| virtual-care                       | `createCloudLoggingDrain()`, `clientLogs()`                                 | virtual-care #6713    |
+| factory, blackboard, whatisgoingon | `serverPreset()`, `requestLogging()`                                        | #6702, #6704, #6703   |
+| education, cold-ambulance          | `serverPreset()`, `requestLogging()`, `withWideEvent()`                     | #6714, #6715          |
+| agent-plugin claude-pool           | `serverPreset()`, with evlog's own file drain                               | agent-plugin #9019    |
 
 datahub and gi-backend keep their Winston and Logtail logging (Ezz, 2026-12-17).
 

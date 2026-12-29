@@ -37,7 +37,7 @@ The evlog config that every server `extends`: redaction, the level rule, the def
 _Avoid_: Base config, event policy
 
 **Redaction**:
-Masking a secret in an event before any output or sink sees it. evlog's `redact`: built-in maskers, paths and patterns.
+Masking a secret in an event before any output or sink sees it. evlog's `redact`: built-in maskers, paths, patterns and a transform.
 _Avoid_: Scrubbing, sanitizing
 
 **Enricher**:
