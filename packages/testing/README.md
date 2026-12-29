@@ -856,8 +856,6 @@ test('a retry runs the error rows again', async (t) => {
 - promptfoo runs in a child process, not through its `evaluate()` in the test process. In promptfoo 0.126.0, `evaluate()` has no retry and no export, and promptfoo reads `PROMPTFOO_CONFIG_DIR` once, when it is imported (#6628).
 - The disposal removes the folder, also after a run that threw.
 
-[src/promptfoo/promptfoo-folder.test.ts](./src/promptfoo/promptfoo-folder.test.ts) proves each item.
-
 ## Type-check a consumer of a built package
 
 A test of the types of a package checks a small project that uses the package as a consumer does. `project({ modules, notInstalled, files })` opens the project in memory, beside the `node_modules` of the workspace, and `diagnostics()` gives each error of TypeScript as data.

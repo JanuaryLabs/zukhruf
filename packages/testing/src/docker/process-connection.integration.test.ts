@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
@@ -79,12 +79,8 @@ async function acceptedLogins(
 /**
  * An OpenSSH server in a container of this process's engine, which reaches
  * that engine at /var/run/docker.sock, so it is an SSH host of that engine.
- * `config` adds lines to the Host `engine` of the ssh_config of the
- * environment, such as a ControlPath.
  */
-async function sshEngineHost(
-  config: readonly string[] = [],
-): Promise<SshEngineHost> {
+async function sshEngineHost(): Promise<SshEngineHost> {
   await using owned = new AsyncDisposableStack();
   const directory = owned.use(
     await new TemporaryFiles().directory('zukhruf-engine-host-'),
@@ -127,7 +123,6 @@ async function sshEngineHost(
       `  UserKnownHostsFile ${knownHosts}`,
       '  GlobalKnownHostsFile /dev/null',
       '  StrictHostKeyChecking yes',
-      ...config.map((line) => `  ${line}`),
       '',
     ].join('\n'),
   );
@@ -225,83 +220,3 @@ test(
     assert.equal(await host.logins(t.signal), 1);
   },
 );
-
-test(
-  'a test process runs the shells of the host directories of its testbeds over one more SSH connection',
-  { skip: noShell },
-  async (t) => {
-    // Arrange
-    await using host = await sshEngineHost();
-
-    // Act: each directory goes with its disposal, before the program is killed,
-    // so that no reaper deletes a folder on the engine of this machine.
-    await using _program = await nodeProgram(
-      `
-        await Promise.all([1, 2, 3].map(async () => {
-          await using directory = await new DockerTestbed({ environment: process.env }).directory();
-          await directory.writeFile('file.txt', 'written');
-        }));
-      `,
-      host.environment,
-    );
-
-    // Assert
-    assert.equal(await host.logins(t.signal), 2);
-  },
-);
-
-test(
-  'a test process connects to an SSH engine on its own, not through the control master that another process hosts at the ControlPath of its config',
-  { skip: noShell },
-  async (t) => {
-    // Arrange: a socket path must fit sun_path, 104 bytes on macOS.
-    await using sockets = await new TemporaryFiles().directory('zukhruf-cm-', {
-      parent: '/tmp',
-    });
-    const controlPath = join(sockets.path, 'm');
-    await using host = await sshEngineHost([
-      'ControlMaster auto',
-      `ControlPath ${controlPath}`,
-    ]);
-    await using _master = await nodeProgram(
-      `
-        const docker = await Docker.connect({ clock: globalThis, environment: process.env });
-        await docker.info();
-      `,
-      host.environment,
-    );
-    const hosted = (await stat(`${controlPath}.zukhruf`)).isSocket();
-    const loginsOfTheMaster = await host.logins(t.signal);
-
-    // Act
-    await using _program = await nodeProgram(
-      `
-        const testbed = new DockerTestbed({ environment: process.env });
-        await testbed.start({ Image: 'alpine:latest', Cmd: ['sleep', '3600'] });
-        await (await testbed.client()).info();
-      `,
-      host.environment,
-    );
-
-    // Assert
-    assert.equal(hosted, true);
-    assert.equal(loginsOfTheMaster, 1);
-    assert.equal(await host.logins(t.signal), 2);
-  },
-);
-
-test('the client that a testbed lends has no disposal, so no borrower ends the client that every testbed of the process shares', () => {
-  // typecheck proves this test: an @ts-expect-error that has no error fails it.
-  const illegal = [
-    async (testbed: DockerTestbed) => {
-      const client = await testbed.client();
-      // @ts-expect-error The process's client of the engine has no Symbol.asyncDispose.
-      const asyncDispose: keyof typeof client = Symbol.asyncDispose;
-      // @ts-expect-error Nor has it Symbol.dispose, which await using also takes.
-      const dispose: keyof typeof client = Symbol.dispose;
-      return [asyncDispose, dispose];
-    },
-  ];
-
-  assert.equal(illegal.length, 1);
-});

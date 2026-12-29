@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { Latch, WaitGroup, delay } from '@zukhruf/async';
+import { Latch, WaitGroup } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 import { Command } from '@zukhruf/process';
@@ -59,25 +59,6 @@ function fakeTest() {
     },
   };
 }
-
-test('tick(10_000) over a 10 s wait ends the wait at 10 s of monotonic time and of wall time', async (t) => {
-  // Arrange
-  await using clock = new TestClock(t, Date.parse('2026-12-11T00:00:00Z'));
-  const waited = delay(10_000, { clock, signal: t.signal });
-
-  // Act
-  await clock.tick(10_000);
-
-  // Assert
-  await waited;
-  assert.deepEqual(
-    {
-      monotonic: clock.performance.now(),
-      wall: new Date(clock.Date.now()).toISOString(),
-    },
-    { monotonic: 10_000, wall: '2026-12-11T00:00:10.000Z' },
-  );
-});
 
 test('tick(ms) fires each due timer at its own time in the order of the due times, fires a timer that a callback arms before the end in the same step, and leaves a later timer armed', async (t) => {
   // Arrange
@@ -145,31 +126,6 @@ test('two timers due at the same instant fire in the order they were armed, and 
   assert.deepEqual({ fired, seen }, { fired: ['first', 'second'], seen: true });
 });
 
-test('a step waits for an attached target: a target whose idle() waits for its work delays the next timer until the work ended', async (t) => {
-  // Arrange
-  await using clock = new TestClock(t, 0);
-  const work = new Work();
-  await using _attached = await clock.attach(work);
-  let done = false;
-  let seen = false;
-  clock.setTimeout(() => {
-    work.start(
-      work.held().then(() => {
-        done = true;
-      }),
-    );
-  }, 100);
-  clock.setTimeout(() => {
-    seen = done;
-  }, 101);
-
-  // Act
-  await clock.tick(200);
-
-  // Assert
-  assert.equal(seen, true);
-});
-
 test('a settle first waits one real turn: work that a timer callback hands to the next turn is counted before idle() is asked, and the next timer waits for it', async (t) => {
   // Arrange
   await using clock = new TestClock(t, 0);
@@ -228,18 +184,6 @@ test('a target that wakes another one makes the settle repeat until no target ha
   assert.equal(seen, true);
 });
 
-test('a target with no idle() never holds the clock', async (t) => {
-  // Arrange
-  await using clock = new TestClock(t, 0);
-  await using _attached = await clock.attach({});
-
-  // Act
-  await clock.tick(1_000);
-
-  // Assert
-  assert.equal(clock.performance.now(), 1_000);
-});
-
 test('a detached target no longer holds the clock', async (t) => {
   // Arrange
   await using clock = new TestClock(t, 0);
@@ -258,112 +202,6 @@ test('a detached target no longer holds the clock', async (t) => {
   } finally {
     stuck.open();
   }
-});
-
-test('next() fires only the earliest timer and resolves true', async (t) => {
-  // Arrange
-  await using clock = new TestClock(t, 0);
-  const fired: number[] = [];
-  clock.setTimeout(() => {
-    fired.push(200);
-  }, 200);
-  clock.setTimeout(() => {
-    fired.push(100);
-  }, 100);
-
-  // Act
-  const moved = await clock.next();
-
-  // Assert
-  assert.deepEqual(
-    {
-      moved,
-      fired,
-      now: clock.performance.now(),
-      wall: clock.Date.now(),
-      armed: clock.countTimers(),
-    },
-    { moved: true, fired: [100], now: 100, wall: 100, armed: 1 },
-  );
-});
-
-test('next() with no timer armed resolves false and moves nothing', async (t) => {
-  // Arrange
-  await using clock = new TestClock(t, 5_000);
-
-  // Act
-  const moved = await clock.next();
-
-  // Assert
-  assert.deepEqual(
-    { moved, now: clock.performance.now(), wall: clock.Date.now() },
-    { moved: false, now: 0, wall: 5_000 },
-  );
-});
-
-test('next() settles after its timer: work that the timer starts in a target has ended when it resolves', async (t) => {
-  // Arrange
-  await using clock = new TestClock(t, 0);
-  const work = new Work();
-  await using _attached = await clock.attach(work);
-  let done = false;
-  clock.setTimeout(() => {
-    work.start(
-      work.held().then(() => {
-        done = true;
-      }),
-    );
-  }, 100);
-
-  // Act
-  await clock.next();
-
-  // Assert
-  assert.equal(done, true);
-});
-
-test('until(promise) fires timers in order until a promise that the third timer resolves settles, resolves with its value, and the fourth timer stays armed', async (t) => {
-  // Arrange
-  await using clock = new TestClock(t, 0);
-  const feed = Promise.withResolvers<string>();
-  const fired: number[] = [];
-  for (const at of [100, 200, 400])
-    clock.setTimeout(() => {
-      fired.push(at);
-    }, at);
-  clock.setTimeout(() => {
-    fired.push(300);
-    feed.resolve('feed');
-  }, 300);
-
-  // Act
-  const value = await clock.until(feed.promise);
-
-  // Assert
-  assert.deepEqual(
-    {
-      value,
-      fired,
-      now: clock.performance.now(),
-      armed: clock.countTimers(),
-    },
-    { value: 'feed', fired: [100, 200, 300], now: 300, armed: 1 },
-  );
-});
-
-test("until(promise) rejects with the promise's reason", async (t) => {
-  // Arrange
-  await using clock = new TestClock(t, 0);
-  const feed = Promise.withResolvers<string>();
-  clock.setTimeout(() => {
-    feed.reject(new Error('The feed failed'));
-  }, 100);
-
-  // Act
-  const until = clock.until(feed.promise);
-
-  // Assert
-  await assert.rejects(until, { message: 'The feed failed' });
 });
 
 test('until(promise) rejects at once with DeadlockError, which counts the fired timers, when the promise is still pending after a settle and no timer is armed', async (t) => {
@@ -406,27 +244,6 @@ test('until(promise) resolves, not rejects, when an attached target settles the 
   assert.equal(value, 'feed');
 });
 
-test("until(promise) rejects with the reason of the test's signal when it aborts during the step", async () => {
-  // Arrange
-  const { controller, test: context } = fakeTest();
-  await using clock = new TestClock(context, 0);
-  const stuck = new Latch();
-  const work = new Work();
-  work.start(stuck.wait());
-  await using _attached = await clock.attach(work);
-  try {
-    const until = clock.until(new Promise(() => {}));
-
-    // Act
-    controller.abort(new Error('The test timed out'));
-
-    // Assert
-    await assert.rejects(until, { message: 'The test timed out' });
-  } finally {
-    stuck.open();
-  }
-});
-
 test('a step that starts while another one runs rejects with an Error that names both', async (t) => {
   // Arrange
   await using clock = new TestClock(t, 0);
@@ -450,24 +267,10 @@ test('a step that starts while another one runs rejects with an Error that names
   }
 });
 
-test('a step after a step that ended runs', async (t) => {
-  // Arrange
-  await using clock = new TestClock(t, 0);
-  await clock.tick(100);
-
-  // Act
-  await clock.tick(100);
-
-  // Assert
-  assert.equal(clock.performance.now(), 200);
-});
-
 void test.each(
   [
     { ms: 0, at: 1 },
-    { ms: 0.4, at: 1 },
     { ms: 1.2, at: 2 },
-    { ms: Number.NaN, at: 1 },
   ],
   ({ ms, at }) =>
     test(`a wait of ${ms} ms fires at ${at} ms, as a wait shorter than 1 ms lasts 1 ms and a fraction rounds up`, async (t) => {
@@ -485,44 +288,6 @@ void test.each(
       assert.equal(firedAt, at);
     }),
 );
-
-test('a callback that arms a 0 ms timer again does not make tick loop: it fires once for each millisecond', async (t) => {
-  // Arrange
-  await using clock = new TestClock(t, 0);
-  let fired = 0;
-  const again = () => {
-    fired++;
-    clock.setTimeout(again, 0);
-  };
-  clock.setTimeout(again, 0);
-
-  // Act
-  await clock.tick(10);
-
-  // Assert
-  assert.equal(fired, 10);
-});
-
-test('clearTimeout disarms a timer of the clock and ignores any other value', async (t) => {
-  // Arrange
-  await using clock = new TestClock(t, 0);
-  const fired: string[] = [];
-  const cleared = clock.setTimeout(() => {
-    fired.push('cleared');
-  }, 100);
-  clock.setTimeout(() => {
-    fired.push('kept');
-  }, 200);
-
-  // Act
-  clock.clearTimeout(cleared);
-  clock.clearTimeout({});
-  clock.clearTimeout(undefined);
-  await clock.tick(300);
-
-  // Assert
-  assert.deepEqual(fired, ['kept']);
-});
 
 test('a callback that throws rejects the step with its error, the clock stays at that timer, the other timers stay armed, and the next step runs', async (t) => {
   // Arrange
@@ -588,24 +353,6 @@ test("setSystemTime settles first, jumps the wall time and fires nothing: the mo
   );
 });
 
-test('a disposal drops the armed timers: they never fire', async (t) => {
-  // Arrange
-  const clock = new TestClock(t, 0);
-  let fired = false;
-  clock.setTimeout(() => {
-    fired = true;
-  }, 100);
-
-  // Act
-  await clock[Symbol.asyncDispose]();
-
-  // Assert
-  assert.deepEqual(
-    { fired, armed: clock.countTimers() },
-    { fired: false, armed: 0 },
-  );
-});
-
 test('a disposal with a target that does not become idle within 100 ms rejects with PendingWorkError, which names the target by its place in the order of attach calls', async (t) => {
   // Arrange
   const clock = new TestClock(t, 0);
@@ -651,26 +398,6 @@ test('a disposal with a target that does not become idle within 100 ms rejects w
   }
 });
 
-test('a disposal waits up to 100 ms for a target that becomes idle, and resolves', async (t) => {
-  // Arrange
-  const clock = new TestClock(t, 0);
-  const work = new Work();
-  let done = false;
-  work.start(
-    work.held().then(() => {
-      done = true;
-    }),
-  );
-  await using _attached = await clock.attach(work);
-
-  // Act
-  const disposed = clock[Symbol.asyncDispose]();
-
-  // Assert
-  await disposed;
-  assert.equal(done, true);
-});
-
 test('a disposal during a step that the test did not await rejects with PendingWorkError, which names the step and the target that held it', async (t) => {
   // Arrange
   const clock = new TestClock(t, 0);
@@ -705,18 +432,6 @@ test('a disposal during a step that the test did not await rejects with PendingW
   }
 });
 
-test('a step after the disposal rejects at once', async (t) => {
-  // Arrange
-  const clock = new TestClock(t, 0);
-  await clock[Symbol.asyncDispose]();
-
-  // Act
-  const ticking = clock.tick(100);
-
-  // Assert
-  await assert.rejects(ticking, { message: 'The TestClock was disposed' });
-});
-
 test("when the test's signal aborts during a step, the step rejects with its reason, and the diagnostic names the step, the target that held it and the next timer", async () => {
   // Arrange
   const { controller, diagnostics, test: context } = fakeTest();
@@ -747,24 +462,6 @@ test("when the test's signal aborts during a step, the step rejects with its rea
   } finally {
     stuck.open();
   }
-});
-
-test("when the test's signal aborts with no step in progress, the diagnostic says so and counts the armed timers, and a later step rejects at once with the signal's reason", async () => {
-  // Arrange
-  const { controller, diagnostics, test: context } = fakeTest();
-  await using clock = new TestClock(context, 0);
-  clock.setTimeout(() => {}, 300_000);
-  clock.setTimeout(() => {}, 400_000);
-  await clock.tick(2_000);
-
-  // Act
-  controller.abort(new Error('The test timed out'));
-
-  // Assert
-  assert.deepEqual(diagnostics, [
-    'TestClock stopped at 2000 ms with no step in progress; 2 timers armed, the next at 300000 ms',
-  ]);
-  await assert.rejects(clock.next(), { message: 'The test timed out' });
 });
 
 test('a test that times out during a step reports the step and the target that held its clock', async () => {

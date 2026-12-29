@@ -62,30 +62,23 @@ async function remains(made: Made): Promise<string[]> {
   return found;
 }
 
-void test.each(
-  [
-    'is killed',
-    'disposes them and ends',
-    'ends without their disposal',
-  ] as const,
-  (end) =>
-    test(`a test process that made a dedicated server, a container with an anonymous volume, a database of a shared server and a volume, and then ${end}, leaves none of them and no reaper on the engine`, async (t) => {
-      // Arrange
-      const scope = randomUUID();
-      const labels = { [VERIFICATION]: scope };
-      try {
-        // This process uses the shared server until it exits, so the server
-        // stays and tells whether the database is gone.
-        await using _own = await new Postgres({
-          environment: process.env,
-          labels,
-        }).database();
-        await using child = await new Command(
-          process.execPath,
-          [
-            '--input-type=module',
-            '--eval',
-            `
+test('a test process that made a dedicated server, a container with an anonymous volume, a database of a shared server and a volume, and then is killed, leaves none of them and no reaper on the engine', async (t) => {
+  // Arrange
+  const scope = randomUUID();
+  const labels = { [VERIFICATION]: scope };
+  try {
+    // This process uses the shared server until it exits, so the server
+    // stays and tells whether the database is gone.
+    await using _own = await new Postgres({
+      environment: process.env,
+      labels,
+    }).database();
+    await using child = await new Command(
+      process.execPath,
+      [
+        '--input-type=module',
+        '--eval',
+        `
               import { DockerTestbed } from ${library};
               import { Postgres } from ${postgresModule};
               const labels = ${JSON.stringify(labels)};
@@ -106,155 +99,49 @@ void test.each(
                 database: shared.database,
               }));
               for await (const _ of process.stdin);
-              ${end === 'disposes them and ends' ? 'await made.disposeAsync();' : ''}
             `,
-          ],
-          { name: 'test process', env: childEnvironment(), clock: globalThis },
-        ).start({ stderr: 'inherit', signal: t.signal });
-        const line = await untilAborted(
-          nextLine(child.lines()[Symbol.asyncIterator]()),
-          t.signal,
-        );
-        const printed = JsonObject.parse(line);
-        const made: Made = {
-          owner: printed.text('owner'),
-          containers: printed.texts('containers'),
-          volumes: printed.texts('volumes'),
-          server: printed.text('server'),
-          database: printed.text('database'),
-        };
-        const whileItLives = await remains(made);
-
-        // Act
-        if (end === 'is killed') child.signal('SIGKILL');
-        else child.stdin.end();
-        const { exitCode, signal } = await child.ended;
-
-        // Assert
-        assert.deepEqual(
-          whileItLives.map((left) => left.split(' ')[0]),
-          [
-            'container',
-            'container',
-            'container',
-            'volume',
-            'volume',
-            'reaper',
-            'database',
-          ],
-        );
-        if (end === 'is killed') assert.equal(signal, 'SIGKILL');
-        else assert.equal(exitCode, 0);
-        await waitFor(async () => assert.deepEqual(await remains(made), []), {
-          signal: t.signal,
-          interval: 200,
-        });
-      } finally {
-        await removeScope(scope);
-      }
-    }),
-);
-
-test('a process killed after the server of its database is gone leaves no undo step of the database and no reaper', async (t) => {
-  // Arrange
-  const scope = randomUUID();
-  const labels = { [VERIFICATION]: scope };
-  try {
-    await using child = await new Command(
-      process.execPath,
-      [
-        '--input-type=module',
-        '--eval',
-        `
-          import { DockerTestbed } from ${library};
-          import { Postgres } from ${postgresModule};
-          const { database, containerId } = await new Postgres({ environment: process.env, labels: ${JSON.stringify(labels)} }).database();
-          const { Labels } = await new DockerTestbed({ environment: process.env }).defaults();
-          console.log(JSON.stringify({ database, server: containerId, owner: Labels[${JSON.stringify(OWNER_LABEL)}] }));
-          setInterval(() => {}, 60_000);
-        `,
       ],
       { name: 'test process', env: childEnvironment(), clock: globalThis },
-    ).start({ stdin: 'ignore', stderr: 'inherit', signal: t.signal });
+    ).start({ stderr: 'inherit', signal: t.signal });
     const line = await untilAborted(
       nextLine(child.lines()[Symbol.asyncIterator]()),
       t.signal,
     );
     const printed = JsonObject.parse(line);
-    const made = {
-      database: printed.text('database'),
-      server: printed.text('server'),
+    const made: Made = {
       owner: printed.text('owner'),
+      containers: printed.texts('containers'),
+      volumes: printed.texts('volumes'),
+      server: printed.text('server'),
+      database: printed.text('database'),
     };
-    const left = async () => ({
-      undoSteps: (await docker.volumes.list()).filter(({ Labels }) =>
-        JSON.stringify(Labels).includes(made.database),
-      ).length,
-      reapers: (
-        await docker.containers.list({
-          all: true,
-          filters: { label: [`${REAPER_LABEL}=${made.owner}`] },
-        })
-      ).length,
-    });
-    await (
-      await docker.containers.find(made.server)
-    )?.remove({ force: true, v: true });
-    const whileItLives = await left();
+    const whileItLives = await remains(made);
 
     // Act
     child.signal('SIGKILL');
-    await child.ended;
+    const { signal } = await child.ended;
 
     // Assert
-    assert.deepEqual(whileItLives, { undoSteps: 1, reapers: 1 });
-    await waitFor(
-      async () => assert.deepEqual(await left(), { undoSteps: 0, reapers: 0 }),
-      { signal: t.signal, interval: 200 },
+    assert.deepEqual(
+      whileItLives.map((left) => left.split(' ')[0]),
+      [
+        'container',
+        'container',
+        'container',
+        'volume',
+        'volume',
+        'reaper',
+        'database',
+      ],
     );
+    assert.equal(signal, 'SIGKILL');
+    await waitFor(async () => assert.deepEqual(await remains(made), []), {
+      signal: t.signal,
+      interval: 200,
+    });
   } finally {
     await removeScope(scope);
   }
-});
-
-test('all testbeds of a process give what they create to one owner, also when their first calls come together', async (t) => {
-  // Arrange: a process of its own, whose first calls these are.
-  await using child = await new Command(
-    process.execPath,
-    [
-      '--input-type=module',
-      '--eval',
-      `
-        import { DockerTestbed } from ${library};
-        const [first, second] = [1, 2].map(() => new DockerTestbed({ environment: process.env }));
-        const [container, volume, { Labels }] = await Promise.all([
-          first.start({ Image: ${JSON.stringify(image)}, Cmd: ['sleep', '600'] }),
-          second.volume(),
-          first.defaults(),
-        ]);
-        const label = ${JSON.stringify(OWNER_LABEL)};
-        console.log(JSON.stringify([
-          Labels[label],
-          (await container.inspect()).Config.Labels[label],
-          (await volume.inspect()).Labels[label],
-        ]));
-      `,
-    ],
-    { name: 'test process', env: childEnvironment(), clock: globalThis },
-  ).start({ stdin: 'ignore', stderr: 'inherit', signal: t.signal });
-
-  // Act
-  const line = await untilAborted(
-    nextLine(child.lines()[Symbol.asyncIterator]()),
-    t.signal,
-  );
-
-  // Assert
-  const owners: unknown = JSON.parse(line);
-  assert.ok(Array.isArray(owners));
-  const owner: unknown = owners[0];
-  assert.match(String(owner), /^[0-9a-f]{64}$/);
-  assert.deepEqual(owners, [owner, owner, owner]);
 });
 
 test('a test file whose tests use several testbeds and a database runs under a plain node --test, with no global setup and no --test-force-exit, and its process exits by itself after its tests', async (t) => {

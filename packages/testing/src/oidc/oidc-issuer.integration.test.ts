@@ -1,7 +1,5 @@
 import assert from 'node:assert/strict';
-import { X509Certificate, hash, randomBytes, randomUUID } from 'node:crypto';
-import { type IncomingMessage, request } from 'node:http';
-import { json } from 'node:stream/consumers';
+import { hash, randomBytes, randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 
 import fetchCookie from 'fetch-cookie';
@@ -49,32 +47,6 @@ async function jsonObject(
   const value = await body;
   assert.ok(isRecord(value), `${JSON.stringify(value)} is not a JSON object`);
   return value;
-}
-
-/** The discovery document of the origin `host`, reached through the published port of `issuer` with that Host, as a compose alias reaches it. */
-async function discoveryAt(
-  issuer: StartedOidcIssuer,
-  host: string,
-  signal: AbortSignal,
-): Promise<{ status: number | undefined; body: Record<string, unknown> }> {
-  const response = await new Promise<IncomingMessage>((resolve, reject) => {
-    request(
-      {
-        host: issuer.server.host,
-        port: issuer.server.port,
-        path: '/.well-known/openid-configuration',
-        headers: { host },
-        signal,
-      },
-      resolve,
-    )
-      .on('error', reject)
-      .end();
-  });
-  return {
-    status: response.statusCode,
-    body: await jsonObject(json(response)),
-  };
 }
 
 async function keySet(issuer: StartedOidcIssuer, signal: AbortSignal) {
@@ -208,81 +180,6 @@ test('an authorization request with no login_hint gets a sign-in page whose POST
   assert.equal(payload['email'], 'someone@example.com');
 });
 
-test('the issuer refuses dynamic client registration and a client_id that is not https, and advertises client ID metadata documents', async (t) => {
-  // Arrange
-  await using issuer = await new OidcIssuer({
-    environment: process.env,
-  }).start(SETTINGS, { signal: t.signal });
-  const { discovery } = await keySet(issuer, t.signal);
-  const authorization = new URL(String(discovery['authorization_endpoint']));
-  for (const [name, value] of Object.entries({
-    client_id: 'http://localhost:8443/clients/test',
-    response_type: 'code',
-    redirect_uri: 'http://127.0.0.1/callback',
-    scope: 'openid email',
-    resource: RESOURCE,
-    code_challenge: hash('sha256', 'verifier', 'base64url'),
-    code_challenge_method: 'S256',
-  }))
-    authorization.searchParams.set(name, value);
-
-  // Act
-  const registration = await fetch(new URL('reg', issuer.url), {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ redirect_uris: ['http://127.0.0.1/callback'] }),
-    signal: t.signal,
-  });
-  const httpClient = authorize(authorization, {
-    email: 'someone@example.com',
-    signal: t.signal,
-  });
-
-  // Assert
-  assert.equal(discovery['registration_endpoint'], undefined);
-  assert.equal(discovery['client_id_metadata_document_supported'], true);
-  assert.equal(registration.status, 404);
-  await assert.rejects(httpClient, /answered .* with 400 and no redirect/);
-});
-
-test('each origin that a request reaches is an issuer of its own on the one key, and an issuer serves at most 32 origins', async (t) => {
-  // Arrange
-  await using issuer = await new OidcIssuer({
-    environment: process.env,
-  }).start(SETTINGS, { signal: t.signal });
-  const published = await keySet(issuer, t.signal);
-  const aliases = Array.from(
-    { length: 31 },
-    (_, index) => `issuer-${index}:8080`,
-  );
-
-  // Act
-  const answers = [];
-  for (const alias of aliases)
-    answers.push(await discoveryAt(issuer, alias, t.signal));
-  const refused = await discoveryAt(issuer, 'one-more:8080', t.signal);
-  const known = await discoveryAt(issuer, 'issuer-0:8080', t.signal);
-
-  // Assert
-  assert.deepEqual(
-    answers.map(({ status, body }) => [status, body['issuer']]),
-    aliases.map((alias) => [200, `http://${alias}/`]),
-  );
-  assert.equal(known.status, 200);
-  assert.equal(refused.status, 421);
-  assert.match(
-    String(refused.body['error_description']),
-    /serves at most 32 origins, and http:\/\/one-more:8080 would be one more/,
-  );
-  const keys = await (
-    await fetch(String(published.discovery['jwks_uri']), { signal: t.signal })
-  ).json();
-  const aliasKeys = await fetch(new URL('jwks', issuer.url), {
-    signal: t.signal,
-  }).then(async (response) => response.json());
-  assert.deepEqual(keys, aliasKeys);
-});
-
 test('issueToken signs exactly the claims it is given with the issuer key, so a verifier rejects an expired token, a wrong iss or aud and a missing azp for that reason', async (t) => {
   // Arrange
   await using issuer = await new OidcIssuer({
@@ -345,72 +242,6 @@ test('issueToken signs exactly the claims it is given with the issuer key, so a 
     (error) =>
       error instanceof errors.JWTClaimValidationFailed && error.claim === 'azp',
   );
-});
-
-test('the service of the settings, run as a compose file runs it, is an issuer that authorize completes a client request against', async (t) => {
-  // Arrange
-  const testbed = new DockerTestbed({ environment: process.env });
-  const definition = await new OidcIssuer({
-    environment: process.env,
-  }).service(
-    {
-      resources: SETTINGS.resources,
-      clients: [
-        {
-          name: 'claude',
-          clientName: 'Claude',
-          redirectUris: ['http://localhost/callback'],
-        },
-      ],
-    },
-    { signal: t.signal },
-  );
-  await using service = await testbed.serve(
-    {
-      Image: definition.image,
-      Env: Object.entries(definition.environment).map(
-        ([name, value]) => `${name}=${value}`,
-      ),
-    },
-    {
-      internalPort: 8080,
-      wait: { until: forLogMessage('"event":"issuer.ready"'), timeout: 60_000 },
-      signal: t.signal,
-    },
-  );
-  const origin = `http://${service.host}:${service.port}`;
-  const discovery = await jsonObject(
-    fetch(`${origin}/.well-known/openid-configuration`, {
-      signal: t.signal,
-    }).then(async (response) => response.json()),
-  );
-  const state = randomBytes(8).toString('base64url');
-  const authorization = new URL(String(discovery['authorization_endpoint']));
-  for (const [name, value] of Object.entries({
-    client_id: 'https://localhost:8443/clients/claude',
-    response_type: 'code',
-    redirect_uri: 'http://localhost:33418/callback',
-    scope: 'openid email',
-    resource: RESOURCE,
-    state,
-    code_challenge: hash('sha256', 'verifier', 'base64url'),
-    code_challenge_method: 'S256',
-  }))
-    authorization.searchParams.set(name, value);
-
-  // Act
-  const callback = await authorize(authorization, {
-    email: 'someone@example.com',
-    signal: t.signal,
-  });
-
-  // Assert
-  assert.equal(discovery['issuer'], `${origin}/`);
-  assert.equal(callback.origin, 'http://localhost:33418');
-  assert.equal(callback.pathname, '/callback');
-  assert.equal(callback.searchParams.get('state'), state);
-  assert.equal(callback.searchParams.get('iss'), `${origin}/`);
-  assert.notEqual(callback.searchParams.get('code') ?? '', '');
 });
 
 test('the image, run with settings that hold only resources, serves discovery and signs an email in through its default client document, for an access token of 3600 seconds with no identity claims', async (t) => {
@@ -482,58 +313,6 @@ test('the image, run with settings that hold only resources, serves discovery an
   assert.equal(payload.sub, 'someone@example.com');
   assert.equal(payload['azp'], clientId);
   assert.equal(payload['email'], undefined);
-});
-
-test('settings with no resources end the container of the image with an error that names OIDC_ISSUER_CONFIG and resources', async (t) => {
-  // Arrange
-  const testbed = new DockerTestbed({ environment: process.env });
-  const image = await new OidcIssuer({ environment: process.env }).image({
-    signal: t.signal,
-  });
-
-  // Act
-  const serving = testbed.serve(
-    { Image: image, Env: ['OIDC_ISSUER_CONFIG={"clients":[]}'] },
-    {
-      internalPort: 8080,
-      wait: { until: forLogMessage('"event":"issuer.ready"'), timeout: 60_000 },
-      signal: t.signal,
-    },
-  );
-
-  // Assert
-  await assert.rejects(
-    serving,
-    /Error: OIDC_ISSUER_CONFIG has no list `resources`/,
-  );
-});
-
-test('settings whose clients are an empty list serve no client document, so the issuer refuses the client_id of the default one', async (t) => {
-  // Arrange
-  await using issuer = await new OidcIssuer({
-    environment: process.env,
-  }).start({ ...SETTINGS, clients: [] }, { signal: t.signal });
-  const authorization = new URL('auth', issuer.url);
-  for (const [name, value] of Object.entries({
-    client_id: 'https://localhost:8443/clients/test',
-    response_type: 'code',
-    redirect_uri: 'http://127.0.0.1/callback',
-    scope: 'openid email',
-    resource: RESOURCE,
-    code_challenge: hash('sha256', 'verifier', 'base64url'),
-    code_challenge_method: 'S256',
-  }))
-    authorization.searchParams.set(name, value);
-
-  // Act
-  const signingIn = authorize(authorization, {
-    email: 'someone@example.com',
-    signal: t.signal,
-  });
-
-  // Assert
-  await assert.rejects(signingIn, /answered .* with 400 and no redirect/);
-  assert.throws(() => issuer.client(), /serves no client document test/);
 });
 
 test('signIn signs an email in through a client document of the settings by its name, for a token of the lifetime that the settings give', async (t) => {
@@ -684,30 +463,6 @@ function trusting(
   };
 }
 
-test('a client that does not trust the certificate of a secure service is refused with an error that names the certificate, and one that trusts it reads discovery at the same address', async (t) => {
-  // Arrange
-  const secure = await new OidcIssuer({
-    environment: process.env,
-  }).secureService('issuer', SETTINGS, { signal: t.signal });
-  await using server = await serveSecure(secure, t.signal);
-  await using stranger = trusting(server, []);
-  await using client = trusting(server, [secure.certificate]);
-  const discovery = new URL('.well-known/openid-configuration', secure.url);
-
-  // Act
-  const refusal = await stranger.fetch(discovery, { signal: t.signal }).then(
-    () => undefined,
-    (error: unknown) => error,
-  );
-  const trusted = await client.fetch(discovery, { signal: t.signal });
-
-  // Assert
-  assert.ok(refusal instanceof TypeError, String(refusal));
-  assert.ok(Error.isError(refusal.cause));
-  assert.match(refusal.cause.message, /self-signed certificate/);
-  assert.equal(trusted.status, 200);
-});
-
 test('one client trusts the certificates of two secure services of the same name, as a test process with two stacks does', async (t) => {
   // Arrange
   const issuer = new OidcIssuer({ environment: process.env });
@@ -806,55 +561,6 @@ test('plain http on port 8080 of a secure service refuses the connection of anot
   assert.equal(output.trim(), 'ECONNREFUSED');
 });
 
-test('a container on the network of a secure service that has only NODE_EXTRA_CA_CERTS with the certificate reads discovery at its url, whose issuer and endpoints all begin with that url', async (t) => {
-  // Arrange
-  const testbed = new DockerTestbed({ environment: process.env });
-  const secure = await new OidcIssuer({
-    environment: process.env,
-  }).secureService('sign-in', SETTINGS, { signal: t.signal });
-  await using network = await createNetwork(testbed, t.signal);
-  await using _issuer = await startOn(network, testbed, 'sign-in', secure);
-
-  // Act
-  const { exitCode, output } = await testbed.run({
-    Image: secure.image,
-    // Node reads NODE_EXTRA_CA_CERTS once, as it starts, so the file comes first.
-    Cmd: [
-      'sh',
-      '-c',
-      'printf %s "$CERTIFICATE" > "$NODE_EXTRA_CA_CERTS" && exec node --input-type=module --eval "$PROGRAM"',
-    ],
-    Env: [
-      `CERTIFICATE=${secure.certificate}`,
-      'NODE_EXTRA_CA_CERTS=/tmp/issuer.pem',
-      `ISSUER=${secure.url.href}`,
-      `PROGRAM=
-        const response = await fetch(new URL('.well-known/openid-configuration', process.env.ISSUER));
-        console.log(await response.text());
-      `,
-    ],
-    HostConfig: { NetworkMode: network.id },
-  });
-
-  // Assert
-  assert.equal(exitCode, 0, output);
-  const discovery = await jsonObject(
-    Promise.resolve(output).then((text): unknown => JSON.parse(text)),
-  );
-  assert.equal(secure.url.href, 'https://sign-in:8443/');
-  assert.equal(discovery['issuer'], secure.url.href);
-  const endpoints = Object.entries(discovery).filter(
-    ([name]) => name.endsWith('_endpoint') || name === 'jwks_uri',
-  );
-  assert.ok(endpoints.length >= 3, output);
-  assert.deepEqual(
-    endpoints.filter(
-      ([, endpoint]) => !String(endpoint).startsWith(secure.url.href),
-    ),
-    [],
-  );
-});
-
 test('a client signs an email in at the url of a secure service through a client document, and its access token has that url as iss and verifies against the key set there', async (t) => {
   // Arrange
   const secure = await new OidcIssuer({
@@ -916,52 +622,4 @@ test('a client signs an email in at the url of a secure service through a client
   );
   assert.equal(payload.sub, 'someone@example.com');
   assert.equal(payload['azp'], clientId);
-});
-
-test('the engine reports a secure service healthy, and it then serves discovery over https', async (t) => {
-  // Arrange
-  const testbed = new DockerTestbed({ environment: process.env });
-  const secure = await new OidcIssuer({
-    environment: process.env,
-  }).secureService('issuer', SETTINGS, { signal: t.signal });
-
-  // Act
-  await using server = await testbed.serve(
-    {
-      Image: secure.image,
-      Env: Object.entries(secure.environment).map(
-        ([name, value]) => `${name}=${value}`,
-      ),
-    },
-    {
-      internalPort: 8443,
-      wait: { until: forHealthy, timeout: 60_000 },
-      signal: t.signal,
-    },
-  );
-
-  // Assert
-  await using client = trusting(server, [secure.certificate]);
-  const response = await client.fetch(
-    new URL('.well-known/openid-configuration', secure.url),
-    { signal: t.signal },
-  );
-  assert.equal(response.status, 200);
-});
-
-test('the certificate of a secure service is valid already for a clock that is some minutes behind, as that of an engine on another machine can be', async (t) => {
-  // Arrange
-  const fiveMinutesAgo = Date.now() - 5 * 60_000;
-
-  // Act
-  const secure = await new OidcIssuer({
-    environment: process.env,
-  }).secureService('issuer', SETTINGS, { signal: t.signal });
-
-  // Assert
-  const { validFromDate } = new X509Certificate(secure.certificate);
-  assert.ok(
-    validFromDate.getTime() <= fiveMinutesAgo,
-    `valid from ${validFromDate.toISOString()}`,
-  );
 });

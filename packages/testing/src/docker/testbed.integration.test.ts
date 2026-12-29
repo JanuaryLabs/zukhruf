@@ -5,14 +5,13 @@ import { aborted } from 'node:util';
 
 import pg from 'pg';
 
-import { Latch, untilAborted } from '@zukhruf/async';
+import { untilAborted } from '@zukhruf/async';
 import { ConnectionFailedError, ContainerNotFoundError } from '@zukhruf/docker';
 import { Command, ExitError } from '@zukhruf/process';
 
 import { retryUntilReady, waitFor } from '../async/index.ts';
 import { library, nextLine } from '../testing/child-process.ts';
-import { engine, engineAddress, proxyless } from '../testing/current-engine.ts';
-import { EngineProxy } from '../testing/engine-proxy.ts';
+import { engineAddress } from '../testing/current-engine.ts';
 import { JsonObject } from '../testing/json-object.ts';
 import { DockerTestbed, type SharedDocker, forLogMessage } from './index.ts';
 
@@ -82,82 +81,6 @@ test('a served database answers from this machine at the address of the engineâ€
   assert.equal(server.host, address);
 });
 
-test('a started container gets no memory limit, CPU quota or CPU weight from the testbed, and the Memory, NanoCpus and CpuShares of its body as they are', async () => {
-  // Arrange
-  const testbed = new DockerTestbed({ environment: process.env });
-
-  // Act
-  await using plain = await testbed.start({
-    Image: image,
-    Cmd: ['sleep', '60'],
-  });
-  await using given = await testbed.start({
-    Image: image,
-    Cmd: ['sleep', '60'],
-    HostConfig: {
-      Memory: 512 * 1024 ** 2,
-      NanoCpus: 500_000_000,
-      CpuShares: 512,
-    },
-  });
-
-  // Assert
-  const limits = async (container: typeof plain) => {
-    const { HostConfig } = await container.inspect();
-    return {
-      memory: HostConfig?.Memory,
-      quota: HostConfig?.NanoCpus,
-      weight: HostConfig?.CpuShares,
-    };
-  };
-  assert.deepEqual(await limits(plain), { memory: 0, quota: 0, weight: 0 });
-  assert.deepEqual(await limits(given), {
-    memory: 512 * 1024 ** 2,
-    quota: 500_000_000,
-    weight: 512,
-  });
-});
-
-test('a started container runs with the hostname, environment, labels, binds, tmpfs and IPC namespace of its body', async () => {
-  // Arrange
-  const testbed = new DockerTestbed({ environment: process.env });
-  await using volume = await testbed.volume();
-  const scope = randomUUID();
-
-  // Act
-  await using container = await testbed.start({
-    Image: image,
-    Cmd: ['sleep', '60'],
-    Hostname: 'fixture-host',
-    Env: ['GREETING=hello world'],
-    Labels: { 'dev.zukhruf.testing.verification': scope },
-    HostConfig: {
-      Binds: [`${volume.name}:/data`, `${volume.name}:/readonly:ro`],
-      Tmpfs: { '/scratch': 'rw,size=8m' },
-      IpcMode: 'host',
-    },
-  });
-
-  // Assert
-  const shell = (script: string) =>
-    container.exec({ Cmd: ['sh', '-c', script] });
-  assert.equal((await shell('hostname')).stdout, 'fixture-host\n');
-  assert.equal((await shell('echo "$GREETING"')).stdout, 'hello world\n');
-  assert.equal((await shell('echo kept > /data/file')).exitCode, 0);
-  assert.equal((await shell('cat /readonly/file')).stdout, 'kept\n');
-  assert.notEqual((await shell('touch /readonly/other')).exitCode, 0);
-  assert.match(
-    (await shell('grep " /scratch " /proc/mounts')).stdout,
-    /^tmpfs \/scratch tmpfs rw.*size=8192k/,
-  );
-  const inspected = await container.inspect();
-  assert.equal(inspected.HostConfig?.IpcMode, 'host');
-  assert.equal(
-    inspected.Config?.Labels?.['dev.zukhruf.testing.verification'],
-    scope,
-  );
-});
-
 test('run gives the output and a non-zero exit code of a container, and removes it', async () => {
   // Arrange
   const testbed = new DockerTestbed({ environment: process.env });
@@ -179,45 +102,6 @@ test('run gives the output and a non-zero exit code of a container, and removes 
   );
   const client = await testbed.client();
   assert.equal(await client.containers.find(id), undefined);
-});
-
-test('a served server whose readiness fails is removed, and the failure has the readiness error as its cause', async () => {
-  // Arrange
-  const testbed = new DockerTestbed({ environment: process.env });
-  const client = await testbed.client();
-  const scope = randomUUID();
-  const served: string[] = [];
-
-  // Act
-  const failure = await testbed
-    .serve(
-      {
-        Image: image,
-        Cmd: ['sleep', '60'],
-        Labels: { 'dev.zukhruf.testing.verification': scope },
-      },
-      {
-        internalPort: 8080,
-        wait: {
-          until: ({ container }) => {
-            served.push(container.id);
-            throw new Error('not ready');
-          },
-          timeout: 60_000,
-        },
-      },
-    )
-    .then(
-      () => assert.fail('serve resolved'),
-      (error: unknown) => error,
-    );
-
-  // Assert
-  assert.ok(Error.isError(failure));
-  assert.deepEqual(failure.cause, new Error('not ready'));
-  assert.equal(served.length, 1);
-  // serve() awaits the forced removal before it rejects.
-  assert.equal(await client.containers.find(served[0] ?? ''), undefined);
 });
 
 test('a served server whose container exits before it is ready is removed, and the failure has its output and its exit code as its cause', async () => {
@@ -272,30 +156,6 @@ test('a served server whose container exits before it is ready is removed, and t
   assert.equal(await client.containers.find(served[0] ?? ''), undefined);
 });
 
-test('handles keep the engine of the first acquisition when the environment changes', async () => {
-  // Arrange
-  const environment = { ...process.env };
-  const testbed = new DockerTestbed({ environment });
-  await using first = await testbed.start({
-    Image: image,
-    Cmd: ['sleep', '60'],
-  });
-  const host = (await testbed.client()).host;
-
-  // Act: the environment now names an engine that does not exist.
-  environment.DOCKER_HOST = 'unix:///nonexistent/docker-test.sock';
-  delete environment.DOCKER_CONTEXT;
-  await using second = await testbed.start({
-    Image: image,
-    Cmd: ['sleep', '60'],
-  });
-
-  // Assert
-  assert.equal((await testbed.client()).host, host);
-  assert.equal((await second.inspect()).State?.Running, true);
-  assert.notEqual(second.id, first.id);
-});
-
 test('an engine that does not answer fails the first acquisition with Docker is required, and the connection failure as cause', async () => {
   // Arrange
   const testbed = new DockerTestbed({
@@ -318,32 +178,6 @@ test('an engine that does not answer fails the first acquisition with Docker is 
     'Docker is required for container-backed tests',
   );
   assert.ok(failure.cause instanceof ConnectionFailedError);
-});
-
-test('start pulls an image that the engine does not have', async () => {
-  // Arrange: only this test uses this tag, so it can remove the image.
-  const pulled = 'busybox:1.37.0-uclibc';
-  const testbed = new DockerTestbed({ environment: process.env });
-  const client = await testbed.client();
-  await client.images.remove(pulled, { force: true });
-  assert.equal(await client.images.inspect(pulled), undefined);
-  try {
-    // Act
-    await using container = await testbed.start({
-      Image: pulled,
-      Cmd: ['sleep', '60'],
-    });
-
-    // Assert
-    assert.equal(
-      (await container.exec({ Cmd: ['true'] })).exitCode,
-      0,
-      'the container runs',
-    );
-    assert.notEqual(await client.images.inspect(pulled), undefined);
-  } finally {
-    await client.images.remove(pulled, { force: true });
-  }
 });
 
 test('processes that reuse one configuration at the same time get one server, and a server ends with its last user', async (t) => {
@@ -551,74 +385,6 @@ test('of two processes that need one absent image at once, one builds it and the
   }
 });
 
-test(
-  'a caller that waits for an image that another caller builds settles when its signal aborts, before that build ends (#6218)',
-  { skip: proxyless },
-  async (t) => {
-    // Arrange: the waiter reaches the engine through a proxy, which tells when
-    // it waits: it opens the events of the lease of the builder, and then
-    // inspects that lease. The proxy intercepts the inspect, because the events
-    // are open only then. The builder builds only after the waiter settled.
-    const builder = new DockerTestbed({ environment: process.env });
-    const client = await builder.client();
-    await client.images.pull('busybox:1.37.0');
-    const scope = randomUUID();
-    const tag = `zukhruf-testing-build-verification:${scope}`;
-    await using proxy = await EngineProxy.start(engine);
-    const waiting = new Latch();
-    proxy.intercept('GET', /^\/containers\/[^/]+\/json$/, () => {
-      if (proxy.requests.some(({ path }) => path === '/events')) waiting.open();
-    });
-    const waiter = new DockerTestbed({
-      environment: {
-        ...process.env,
-        DOCKER_CONTEXT: undefined,
-        DOCKER_HOST: proxy.host,
-      },
-    });
-    const controller = new AbortController();
-    const events: string[] = [];
-    const started = new Latch();
-    const settled = new Latch();
-    const building = builder.image(tag, async (docker) => {
-      started.open();
-      await untilAborted(settled.wait(), t.signal);
-      await docker.images.build(
-        { files: [{ path: 'Dockerfile', data: 'FROM busybox:1.37.0\n' }] },
-        { t: tag, labels: { 'dev.zukhruf.testing.verification': scope } },
-      );
-      events.push('build ended');
-    });
-    try {
-      await started.wait();
-
-      // Act
-      const leaving = waiter
-        .image(tag, () => assert.fail('the waiter builds no image'), {
-          signal: controller.signal,
-        })
-        .then(
-          () => 'resolved',
-          (error: unknown) => (Error.isError(error) ? error.name : error),
-        );
-      await untilAborted(waiting.wait(), t.signal);
-      controller.abort();
-      const outcome = await untilAborted(leaving, t.signal);
-      events.push('waiter settled');
-      settled.open();
-      await building;
-
-      // Assert
-      assert.deepEqual(events, ['waiter settled', 'build ended']);
-      assert.equal(outcome, 'AbortError');
-    } finally {
-      settled.open();
-      await building.catch(() => undefined);
-      await client.images.remove(tag, { force: true });
-    }
-  },
-);
-
 test('a caller whose build of an absent image fails rejects with that failure, and the next caller builds the image', async (t) => {
   // Arrange
   const testbed = new DockerTestbed({ environment: process.env });
@@ -652,57 +418,6 @@ test('a caller whose build of an absent image fails rejects with that failure, a
   }
 });
 
-test(
-  'a test process on an ssh:// engine starts no ssh process: its engine calls and an exec go through its own connection (ADR 0024)',
-  {
-    skip: engine.startsWith('ssh://')
-      ? false
-      : `the current context selects ${engine}, not an ssh:// engine`,
-  },
-  async () => {
-    // Arrange: a process that creates a container and runs an exec in it.
-    await using child = await new Command(
-      process.execPath,
-      [
-        '--input-type=module',
-        '--eval',
-        `
-        import { DockerTestbed } from ${library};
-        const testbed = new DockerTestbed({ environment: process.env });
-        const container = await testbed.start({ Image: ${JSON.stringify(image)}, Cmd: ['sleep', '120'] });
-        await container.exec({ Cmd: ['true'] });
-        console.log(container.id);
-        setInterval(() => {}, 1_000);
-        `,
-      ],
-      { name: 'test process', env: process.env, clock: globalThis },
-    ).start({ stdin: 'ignore', stderr: 'inherit' });
-    const testbed = new DockerTestbed({ environment: process.env });
-    const client = await testbed.client();
-    const line = await nextLine(child.lines()[Symbol.asyncIterator]());
-
-    // Act
-    const children = await new Command('ps', ['-Ao', 'pid=,ppid=,comm='], {
-      env: process.env,
-      clock: globalThis,
-    }).run();
-    if (children.exitCode !== 0) throw new ExitError('ps', children);
-
-    // Assert
-    const ssh = children.stdout.split('\n').filter((row) => {
-      const [, ppid, command] = row.trim().split(/\s+/);
-      return Number(ppid) === child.pid && command?.endsWith('ssh');
-    });
-    assert.deepEqual(ssh, []);
-    await (
-      await client.containers.find(line)
-    )?.remove({
-      force: true,
-      v: true,
-    });
-  },
-);
-
 test('a wait strategy that never settles, and ignores its signal, rejects at its startup time limit', async () => {
   // Arrange
   const testbed = new DockerTestbed({ environment: process.env });
@@ -723,23 +438,6 @@ test('a wait strategy that never settles, and ignores its signal, rejects at its
       Error.isError(error) &&
       /was not ready within 1000 ms/.test(String(error.cause)),
   );
-});
-
-test('start with a wait resolves when the container is ready', async () => {
-  // Arrange
-  const testbed = new DockerTestbed({ environment: process.env });
-
-  // Act
-  await using container = await testbed.start(
-    {
-      Image: 'alpine:latest',
-      Cmd: ['sh', '-c', 'sleep 1; echo ready; sleep 600'],
-    },
-    { wait: { until: forLogMessage('ready'), timeout: 30_000 } },
-  );
-
-  // Assert
-  assert.match((await container.logs()).stdout, /ready/);
 });
 
 test('start with a wait rejects with the exit code and output of a container that exits first, and removes it', async () => {

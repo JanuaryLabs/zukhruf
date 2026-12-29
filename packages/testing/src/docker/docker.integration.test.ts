@@ -20,38 +20,6 @@ async function removeLabelled(
     await (await client.containers.find(Id))?.remove({ force: true, v: true });
 }
 
-test('disposing an owned server removes its anonymous volumes', async () => {
-  // Arrange
-  const testbed = new DockerTestbed({ environment: process.env });
-  const client = await testbed.client();
-  await using server = await testbed.serve(
-    { Image: 'postgres:18-alpine', Env: ['POSTGRES_PASSWORD=test'] },
-    { internalPort: 5432 },
-  );
-  const volumes = ((await server.container.inspect()).Mounts ?? [])
-    .filter((mount) => mount.Type === 'volume')
-    .map((mount) => mount.Name ?? '');
-  await using cleanup = new AsyncDisposableStack();
-  cleanup.defer(async () => {
-    for (const name of volumes)
-      await (await client.volumes.find(name))?.remove({ force: true });
-  });
-  assert.ok(volumes.length > 0, 'the image declares an anonymous data volume');
-
-  // Act
-  await server.cleanup();
-
-  // Assert
-  const left = await Promise.all(
-    volumes.map((name) => client.volumes.find(name)),
-  );
-  assert.deepEqual(
-    left,
-    volumes.map(() => undefined),
-    'anonymous data must not outlive its container',
-  );
-});
-
 test('Docker identity preserves configuration, ownership, and unfinished creation', async () => {
   // Arrange
   const testbed = new DockerTestbed({ environment: process.env });

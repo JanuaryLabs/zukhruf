@@ -77,8 +77,6 @@ export class EngineProxy implements AsyncDisposable {
   /** Broadcasts when the engine answers an intercepted request. */
   readonly #answers = new Cond();
   readonly #server: Server;
-  /** Each request in the order its whole body arrived, also the ones refused. */
-  readonly requests: ProxiedRequest[] = [];
 
   private constructor(engine: string, directory: TemporaryDirectory) {
     this.#engine = engine;
@@ -196,7 +194,6 @@ export class EngineProxy implements AsyncDisposable {
       ...requestLine(request),
       body: Buffer.concat(chunks).toString('utf8'),
     };
-    this.requests.push(proxied);
     const matching = this.#intercepts.filter(
       ({ method, path }) =>
         method === proxied.method &&
@@ -277,10 +274,6 @@ export class EngineProxy implements AsyncDisposable {
       client.destroy();
       return;
     }
-    this.requests.push({
-      ...requestLine(request),
-      body: Buffer.concat(chunks).toString('utf8'),
-    });
     const engine = connect(this.#engine);
     this.#track(engine);
     const headers: string[] = [];

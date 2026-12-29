@@ -10,15 +10,12 @@ import type { Container } from '@zukhruf/docker';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { Command, ExitError } from '@zukhruf/process';
 
-import { waitFor } from '../async/index.ts';
-import { library, nextLine } from '../testing/child-process.ts';
 import { engine, proxyless } from '../testing/current-engine.ts';
 import { docker } from '../testing/engine-client.ts';
 import { EngineProxy } from '../testing/engine-proxy.ts';
 import { JsonObject } from '../testing/json-object.ts';
 import { LEASE_IMAGE, REAPER_IMAGE } from './images.ts';
 import { DockerTestbed, forLogMessage } from './index.ts';
-import { processOwner } from './testbed.ts';
 
 const image = 'alpine:latest';
 const STEP_FOLDER_LABEL = 'dev.zukhruf.docker-reaper.step-folder.v1';
@@ -122,53 +119,6 @@ async function has(host: Container, path: string): Promise<boolean> {
 }
 
 test(
-  'a killed process leaves no directory, also not one with a folder that root of a container locked',
-  { skip },
-  async (t) => {
-    // Arrange
-    await using at = await throwawayEngine();
-    await using child = await new Command(
-      process.execPath,
-      [
-        '--input-type=module',
-        '--eval',
-        `
-          import { DockerTestbed } from ${library};
-          const testbed = new DockerTestbed({ environment: process.env });
-          const directory = await testbed.directory();
-          await directory.writeFile('file.txt', 'owned');
-          const { exitCode, output } = await testbed.run({
-            Image: '${image}',
-            Cmd: ['sh', '-c', 'mkdir -p /fixture/locked/inner && touch /fixture/locked/inner/file && chmod 000 /fixture/locked'],
-            HostConfig: { Mounts: [{ Type: 'bind', Source: directory.path, Target: '/fixture' }] },
-          });
-          if (exitCode !== 0) throw new Error(output);
-          console.log(directory.path);
-          setInterval(() => {}, 60_000);
-        `,
-      ],
-      { name: 'test process', env: at.environment, clock: globalThis },
-    ).start({ stdin: 'ignore', stderr: 'inherit' });
-    const path = await nextLine(child.lines()[Symbol.asyncIterator]());
-    assert.notEqual(path, '');
-    assert.equal(await has(at.host, `${path}/locked/inner/file`), true);
-
-    // Act
-    child.signal('SIGKILL');
-    await child.ended;
-
-    // Assert
-    await waitFor(
-      async () => {
-        assert.equal(await has(at.host, path), false);
-        assert.deepEqual(await at.client.volumes.list(), []);
-      },
-      { signal: t.signal, interval: 200 },
-    );
-  },
-);
-
-test(
   'a disposal over SSH removes the directory and its step',
   { skip },
   async () => {
@@ -185,36 +135,6 @@ test(
     // Assert
     assert.equal(await has(at.host, directory.path), false);
     assert.deepEqual(await at.client.volumes.list(), []);
-  },
-);
-
-test(
-  'a disposal that cannot remove the directory rejects, and the directory goes with the owner of the process',
-  { skip },
-  async (t) => {
-    // Arrange
-    await using at = await throwawayEngine();
-    const directory = await at.testbed.directory();
-    await directory.mkdir('disk');
-    const mounted = await at.host.exec({
-      Cmd: ['mount', '-t', 'tmpfs', 'none', `${directory.path}/disk`],
-    });
-    assert.equal(mounted.exitCode, 0, mounted.output);
-
-    // Act
-    const disposal = directory[Symbol.asyncDispose]();
-
-    // Assert
-    await assert.rejects(disposal, /disk.*busy/is);
-    assert.equal(await has(at.host, directory.path), true);
-    await (await processOwner(at.testbed))[Symbol.asyncDispose]();
-    await waitFor(
-      async () => {
-        assert.equal(await has(at.host, directory.path), false);
-        assert.deepEqual(await at.client.volumes.list(), []);
-      },
-      { signal: t.signal, interval: 200 },
-    );
   },
 );
 

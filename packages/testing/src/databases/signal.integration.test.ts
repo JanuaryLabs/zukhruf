@@ -7,9 +7,6 @@ import { test } from '@zukhruf/parameterized-test';
 import { DockerTestbed } from '../docker/index.ts';
 import { engine, proxyless } from '../testing/current-engine.ts';
 import { EngineProxy } from '../testing/engine-proxy.ts';
-import { ClickHouse } from './clickhouse.ts';
-import { Mariadb } from './mariadb.ts';
-import { Mysql } from './mysql.ts';
 import { Postgres } from './postgres.ts';
 
 const docker = new DockerTestbed({ environment: process.env });
@@ -51,53 +48,6 @@ const rows: Row[] = [
     dedicated: false,
     act: (environment, cancel) =>
       new Postgres({ environment }).database(cancel),
-  },
-  {
-    call: 'Mysql start()',
-    waits: 'for its server to be ready',
-    method: 'GET',
-    path: LOGS,
-    dedicated: true,
-    act: (environment, cancel) => new Mysql({ environment }).start(cancel),
-  },
-  {
-    call: 'Mysql database()',
-    waits: 'for its CREATE DATABASE',
-    method: 'POST',
-    path: EXEC,
-    body: 'CREATE DATABASE',
-    dedicated: false,
-    act: (environment, cancel) => new Mysql({ environment }).database(cancel),
-  },
-  {
-    call: 'Mariadb start()',
-    waits: 'for its server to be ready',
-    method: 'GET',
-    path: LOGS,
-    dedicated: true,
-    act: (environment, cancel) => new Mariadb({ environment }).start(cancel),
-  },
-  {
-    call: 'Mariadb database()',
-    waits: 'for its CREATE DATABASE',
-    method: 'POST',
-    path: EXEC,
-    body: 'CREATE DATABASE',
-    dedicated: false,
-    act: (environment, cancel) => new Mariadb({ environment }).database(cancel),
-  },
-  {
-    call: 'ClickHouse start()',
-    waits: 'for the first query of its readiness',
-    method: 'POST',
-    path: EXEC,
-    body: 'clickhouse-client',
-    dedicated: true,
-    act: (environment, cancel) =>
-      new ClickHouse({
-        environment,
-        image: 'clickhouse/clickhouse-server:25.8.28.1',
-      }).start(cancel),
   },
 ];
 

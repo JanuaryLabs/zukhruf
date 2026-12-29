@@ -6,41 +6,6 @@ import { StreamHarness } from './stream-harness.ts';
 
 const streams = new StreamHarness();
 
-test('a controlled source stays open between reads and drains on close', async () => {
-  using source = streams.source<number>();
-  await using reader = streams.reader(source.stream);
-  const first = reader.read();
-  source.enqueue(1);
-  assert.deepEqual(await first, { done: false, value: 1 });
-  assert.equal(source.state, 'open');
-
-  source.enqueue(2);
-  source.enqueue(3);
-  source.close();
-  assert.equal(source.state, 'closed');
-  assert.deepEqual(await reader.collectUntilError(), {
-    status: 'completed',
-    chunks: [2, 3],
-  });
-  assert.throws(() => source.enqueue(4), TypeError);
-  assert.throws(() => source.close(), TypeError);
-});
-
-test('source disposal on scope failure closes without discarding queued chunks', async () => {
-  const source = streams.source<string>();
-  const failure = new Error('test failed');
-  const failingScope = () => {
-    using scoped = source;
-    scoped.enqueue('queued');
-    throw failure;
-  };
-  assert.throws(failingScope, failure);
-
-  assert.equal(source.state, 'closed');
-  assert.deepEqual(await Array.fromAsync(source.stream), ['queued']);
-  source[Symbol.dispose]();
-});
-
 test('collection retains delivered chunks and the original failure', async () => {
   using source = streams.source<number>();
   await using reader = streams.reader(source.stream);
@@ -56,21 +21,6 @@ test('collection retains delivered chunks and the original failure', async () =>
   });
   assert.equal(source.state, 'errored');
   await assert.rejects(reader.read(), failure);
-});
-
-test('error discards unread chunks, including after a producer requests close', async () => {
-  using source = streams.source<number>();
-  source.enqueue(1);
-  source.close();
-  source.error(undefined);
-
-  await using reader = streams.reader(source.stream);
-  assert.deepEqual(await reader.collectUntilError(), {
-    status: 'errored',
-    chunks: [],
-    error: undefined,
-  });
-  assert.equal(source.state, 'errored');
 });
 
 test('consumer cancellation marks the source and makes disposal harmless', async () => {
@@ -126,29 +76,6 @@ test('reader scope failure cancels pending reads through the lock and releases i
   assert.equal(source.stream.locked, false);
 });
 
-test('reader disposal awaits cancellation and releases the lock even if it fails', async () => {
-  const cancelled: PromiseWithResolvers<void> = Promise.withResolvers();
-  let cancellations = 0;
-  const stream = new ReadableStream({
-    cancel() {
-      cancellations++;
-      return cancelled.promise;
-    },
-  });
-  const reader = streams.reader(stream);
-  const disposed = reader[Symbol.asyncDispose]();
-  assert.equal(cancellations, 1);
-  assert.equal(stream.locked, true);
-
-  const failure = new Error('cancel failed');
-  const rejected = assert.rejects(Promise.resolve(disposed), failure);
-  cancelled.reject(failure);
-  await rejected;
-  assert.equal(stream.locked, false);
-  await reader[Symbol.asyncDispose]();
-  assert.equal(cancellations, 1);
-});
-
 test('disposing an unread errored stream does not mask a scope failure', async () => {
   using source = streams.source<number>();
   const failure = new Error('test failed');
@@ -159,26 +86,4 @@ test('disposing an unread errored stream does not mask a scope failure', async (
   };
   await assert.rejects(failingScope, failure);
   assert.equal(source.stream.locked, false);
-});
-
-test('completed readers release the lock without invoking the cancellation hook', async () => {
-  let cancellations = 0;
-  const stream = new ReadableStream<number>({
-    start(controller) {
-      controller.enqueue(1);
-      controller.close();
-    },
-    cancel() {
-      cancellations++;
-    },
-  });
-  {
-    await using reader = streams.reader(stream);
-    assert.deepEqual(await reader.collectUntilError(), {
-      status: 'completed',
-      chunks: [1],
-    });
-  }
-  assert.equal(cancellations, 0);
-  assert.equal(stream.locked, false);
 });

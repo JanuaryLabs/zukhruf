@@ -49,12 +49,6 @@ export class JsonObject {
     return new JsonObject(this.value(key));
   }
 
-  objects(key: string): JsonObject[] {
-    const value = this.value(key);
-    if (!Array.isArray(value)) throw this.#other(key, 'an array');
-    return value.map((each: unknown) => new JsonObject(each));
-  }
-
   #other(key: string, wanted: string): Error {
     return new Error(
       `${key} is not ${wanted}: ${JSON.stringify(this.value(key))}`,

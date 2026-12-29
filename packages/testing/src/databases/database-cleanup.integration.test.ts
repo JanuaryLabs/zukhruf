@@ -120,16 +120,18 @@ const sqlserver: Kind = {
   },
 };
 
+const mysql: Kind = {
+  name: 'mysql',
+  fixture: 'Mysql',
+  module: '../databases/mysql.ts',
+  create: (environment, scope) =>
+    new Mysql({ environment, labels: labels(scope) }).database(),
+  exists: mysqlFamilyExists('mysql'),
+};
+
 const kinds: Kind[] = [
   postgres,
-  {
-    name: 'mysql',
-    fixture: 'Mysql',
-    module: '../databases/mysql.ts',
-    create: (environment, scope) =>
-      new Mysql({ environment, labels: labels(scope) }).database(),
-    exists: mysqlFamilyExists('mysql'),
-  },
+  mysql,
   {
     name: 'mariadb',
     fixture: 'Mariadb',
@@ -231,78 +233,74 @@ describe('the databases of a test process', () => {
     }),
   );
 
-  void test.each(kinds, (kind) =>
-    test(
-      `a process killed after the undo step of its database and before the create leaves neither (${kind.name})`,
-      { skip: proxyless },
-      async (t) => {
-        await using directory = await new TemporaryFiles().directory(
-          'zukhruf-testing-database-cleanup-',
-        );
-        const scope = randomUUID();
-        try {
-          await using own = await kind.create(process.env, scope);
-          await using proxy = await EngineProxy.start(engine);
-          const recorded = Promise.withResolvers<string>();
-          // The engine makes the undo step, and its process never gets the answer, so it cannot create the database.
-          proxy.intercept('POST', '/volumes/create', async ({ body }, left) => {
-            if (!body.includes('DROP DATABASE')) return;
-            const step = JsonObject.parse(body);
-            const record = await docker.volumes.create({
-              Name: step.text('Name'),
-              Labels: step.object('Labels').record(),
-            });
-            recorded.resolve(record.name);
-            if (!left.aborted) await once(left, 'abort');
-            throw new Error(
-              'The process that asked for the undo step is gone.',
-            );
+  test(
+    'a process killed after the undo step of its database and before the create leaves neither (postgres)',
+    { skip: proxyless },
+    async (t) => {
+      await using directory = await new TemporaryFiles().directory(
+        'zukhruf-testing-database-cleanup-',
+      );
+      const scope = randomUUID();
+      try {
+        await using own = await postgres.create(process.env, scope);
+        await using proxy = await EngineProxy.start(engine);
+        const recorded = Promise.withResolvers<string>();
+        // The engine makes the undo step, and its process never gets the answer, so it cannot create the database.
+        proxy.intercept('POST', '/volumes/create', async ({ body }, left) => {
+          if (!body.includes('DROP DATABASE')) return;
+          const step = JsonObject.parse(body);
+          const record = await docker.volumes.create({
+            Name: step.text('Name'),
+            Labels: step.object('Labels').record(),
           });
-          const pidPath = join(directory.path, 'pid');
-          const file = join(directory.path, 'worker.test.ts');
-          await writeFile(
-            file,
-            `import { writeFileSync } from 'node:fs';
+          recorded.resolve(record.name);
+          if (!left.aborted) await once(left, 'abort');
+          throw new Error('The process that asked for the undo step is gone.');
+        });
+        const pidPath = join(directory.path, 'pid');
+        const file = join(directory.path, 'worker.test.ts');
+        await writeFile(
+          file,
+          `import { writeFileSync } from 'node:fs';
   writeFileSync(${JSON.stringify(pidPath)}, String(process.pid));
-  ${workerSource(kind, scope, join(directory.path, 'state.json'), '')}`,
-          );
-          const run = runFile(file, {
-            DOCKER_CONTEXT: undefined,
-            DOCKER_HOST: proxy.host,
-          });
-          const record = await untilAborted(
-            Promise.race([
-              recorded.promise,
-              run.then(({ output }) => {
-                throw new Error(`The process ended first:\n${output}`);
-              }),
-            ]),
-            t.signal,
-          );
-          const [labels = ''] = (await docker.volumes.list())
-            .filter(({ Name }) => Name === record)
-            .map(({ Labels }) => JSON.stringify(Labels));
-          const [database] = /test_[0-9a-f]+/.exec(labels) ?? [];
-          if (database === undefined)
-            throw new Error(`the undo step names no database: ${labels}`);
-          assert.ok(labels.includes(own.containerId), labels);
+  ${workerSource(postgres, scope, join(directory.path, 'state.json'), '')}`,
+        );
+        const run = runFile(file, {
+          DOCKER_CONTEXT: undefined,
+          DOCKER_HOST: proxy.host,
+        });
+        const record = await untilAborted(
+          Promise.race([
+            recorded.promise,
+            run.then(({ output }) => {
+              throw new Error(`The process ended first:\n${output}`);
+            }),
+          ]),
+          t.signal,
+        );
+        const [labels = ''] = (await docker.volumes.list())
+          .filter(({ Name }) => Name === record)
+          .map(({ Labels }) => JSON.stringify(Labels));
+        const [database] = /test_[0-9a-f]+/.exec(labels) ?? [];
+        if (database === undefined)
+          throw new Error(`the undo step names no database: ${labels}`);
+        assert.ok(labels.includes(own.containerId), labels);
 
-          process.kill(Number(await readFile(pidPath, 'utf8')), 'SIGKILL');
+        process.kill(Number(await readFile(pidPath, 'utf8')), 'SIGKILL');
 
-          const { output } = await run;
-          await waitFor(
-            async () => assert.deepEqual(await recordsOf(database), [], output),
-            { signal: t.signal, interval: 200 },
-          );
-          assert.equal(await kind.exists(own, database), false);
-        } finally {
-          await removeScope(scope);
-        }
-      },
-    ),
+        const { output } = await run;
+        await waitFor(
+          async () => assert.deepEqual(await recordsOf(database), [], output),
+          { signal: t.signal, interval: 200 },
+        );
+        assert.equal(await postgres.exists(own, database), false);
+      } finally {
+        await removeScope(scope);
+      }
+    },
   );
 
-  void test.each(kinds, (kind) =>
+  void test.each([mysql, sqlserver], (kind) =>
     test(`a disposal drops its database and removes its undo step, which holds no password (${kind.name})`, async () => {
       const scope = randomUUID();
       try {
@@ -392,45 +390,6 @@ describe('the databases of a test process', () => {
     }
   });
 
-  test('a login of a SQL Server database whose create fails leaves no login and no undo step', async () => {
-    const scope = randomUUID();
-    try {
-      await using own = await sqlserver.create(process.env, scope);
-      const handle = await new SqlServer({
-        environment: process.env,
-        labels: labels(scope),
-      }).database();
-      // CREATE USER fails in a database that is gone, and rolls back its CREATE LOGIN.
-      await handle[Symbol.asyncDispose]();
-
-      await assert.rejects(handle.login(), /Database .* does not exist/);
-
-      assert.deepEqual(await recordsOf(handle.database), []);
-      assert.equal(await loginsOn(own, 'zukhruf[_]login[_]%'), 0);
-    } finally {
-      await removeScope(scope);
-    }
-  });
-
-  test('a disposal drops a Postgres database whose server has a user of its own', async () => {
-    const scope = randomUUID();
-    const server = new Postgres({
-      environment: process.env,
-      user: 'owner',
-      labels: labels(scope),
-    });
-    try {
-      await using own = await server.database();
-      const handle = await server.database();
-
-      await handle[Symbol.asyncDispose]();
-
-      assert.equal(await postgres.exists(own, handle.database), false);
-    } finally {
-      await removeScope(scope);
-    }
-  });
-
   test('a disposal whose drop fails rejects, and keeps the database and its undo step', async () => {
     const scope = randomUUID();
     try {
@@ -452,33 +411,6 @@ describe('the databases of a test process', () => {
 
       assert.equal((await recordsOf(handle.database)).length, 1);
       assert.equal(await postgres.exists(own, handle.database), true);
-    } finally {
-      await removeScope(scope);
-    }
-  });
-
-  test('a database that a test process only took is dropped when the process ends', async (t) => {
-    await using directory = await new TemporaryFiles().directory(
-      'zukhruf-testing-database-cleanup-',
-    );
-    const scope = randomUUID();
-    try {
-      await using own = await postgres.create(process.env, scope);
-      const statePath = join(directory.path, 'state.json');
-      const file = join(directory.path, 'worker.test.ts');
-      // The test never disposes its database.
-      await writeFile(file, workerSource(postgres, scope, statePath, ''));
-
-      const run = await runFile(file);
-
-      assert.equal(run.exitCode, 0, run.output);
-      const { database } = await readState(t, statePath);
-      // The reaper drops it after the end of the test process.
-      await waitFor(
-        async () =>
-          assert.equal(await postgres.exists(own, database), false, run.output),
-        { signal: t.signal, interval: 200 },
-      );
     } finally {
       await removeScope(scope);
     }

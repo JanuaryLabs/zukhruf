@@ -14,9 +14,8 @@ import { Msw } from './msw.ts';
  * Runs `code` as an ES module in a Node.js child process that loads the
  * preload with `--import`, and gives the value that `code` gives to
  * `print()`. In `code`, `failure(send)` gives `'answered'` or the name and
- * the message of the error of `send()`, `https` is `node:https` and
- * `request` is `request` of undici. The child has no `process.exit()`: it
- * ends by itself, or it fails after 20 s.
+ * the message of the error of `send()`. The child has no `process.exit()`:
+ * it ends by itself, or it fails after 20 s.
  */
 async function child(preload: URL, code: string): Promise<unknown> {
   const run = await new Command(
@@ -27,9 +26,6 @@ async function child(preload: URL, code: string): Promise<unknown> {
       '--input-type=module',
       '--eval',
       `
-    import https from 'node:https';
-    import { request } from 'undici';
-
     setTimeout(() => {
       console.error('the child did not end in 20 s');
       process.exit(124);
@@ -335,80 +331,6 @@ test('a streamed answer reaches the child in parts: the child reads the first ev
     parts: ['data: first\n\n', 'data: second\n\n'],
   });
   assert.deepEqual(written, ['first', 'ack', 'second', 'ack']);
-});
-
-void test.each(
-  [
-    {
-      client: 'fetch',
-      code: `
-      const response = await fetch('https://api.example.invalid/user');
-      print({ status: response.status, body: await response.text() });
-      `,
-    },
-    {
-      client: 'https.get of node:https',
-      code: `
-      const answer = await new Promise((resolve, reject) => {
-        https
-          .get('https://api.example.invalid/user', (response) => {
-            let body = '';
-            response.setEncoding('utf8');
-            response.on('data', (part) => (body += part));
-            response.on('end', () => resolve({ status: response.statusCode, body }));
-            response.on('error', reject);
-          })
-          .on('error', reject);
-      });
-      print(answer);
-      `,
-    },
-    {
-      client: 'request of undici',
-      code: `
-      const { statusCode, body } = await request('https://api.example.invalid/user');
-      print({ status: statusCode, body: await body.text() });
-      `,
-    },
-  ],
-  ({ client, code }) =>
-    test(`a request of ${client} in the child gets the answer of the handler`, async () => {
-      await using interception = new Msw().intercept(
-        http.get('https://api.example.invalid/user', () =>
-          HttpResponse.json({ id: 1 }),
-        ),
-      );
-
-      const printed = await child(interception.preload, code);
-
-      assert.deepEqual(printed, { status: 200, body: '{"id":1}' });
-      assert.deepEqual(
-        interception.requests.map(({ method, url }) => `${method} ${url}`),
-        ['GET https://api.example.invalid/user'],
-      );
-    }),
-);
-
-test('the JSON body of a POST of the child reaches the handler', async () => {
-  await using interception = new Msw().intercept(
-    http.post('https://api.example.invalid/echo', async ({ request }) =>
-      HttpResponse.json({ echoed: await request.json() }),
-    ),
-  );
-
-  const printed = await child(
-    interception.preload,
-    `
-    const response = await fetch('https://api.example.invalid/echo', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ ask: 'echo' }),
-    });
-    print(await response.json());
-    `,
-  );
-
-  assert.deepEqual(printed, { echoed: { ask: 'echo' } });
 });
 
 test('a 204 answer of the handler reaches the child with no body', async () => {

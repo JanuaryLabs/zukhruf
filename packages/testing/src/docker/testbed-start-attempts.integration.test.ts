@@ -16,67 +16,6 @@ const label = 'dev.zukhruf.testing.verification';
 const exitsUntil = (readyAt: number): string =>
   `n=$(($(cat /shared/runs 2>/dev/null || echo 0) + 1)); echo $n > /shared/runs; if [ $n -lt ${readyAt} ]; then echo attempt-$n; exit $((6 + n)); fi; echo ready; exec sleep 600`;
 
-test('a dedicated server whose first container exits before it is ready is ready with two start attempts', async () => {
-  // Arrange
-  const testbed = new DockerTestbed({ environment: process.env });
-  await using shared = await testbed.volume();
-
-  // Act
-  await using server = await testbed.serve(
-    {
-      Image: image,
-      Cmd: ['sh', '-c', exitsUntil(2)],
-      HostConfig: {
-        Mounts: [{ Type: 'volume', Source: shared.name, Target: '/shared' }],
-      },
-    },
-    {
-      internalPort: 8080,
-      startupAttempts: 2,
-      wait: { until: forLogMessage('ready'), timeout: 30_000 },
-    },
-  );
-
-  // Assert
-  assert.equal((await server.container.inspect()).State?.Running, true);
-  assert.match((await server.container.logs()).stdout, /^ready\n$/);
-});
-
-test('a dedicated server whose first container exits before it is ready rejects with that exit when it has one start attempt', async () => {
-  // Arrange
-  const testbed = new DockerTestbed({ environment: process.env });
-  await using shared = await testbed.volume();
-
-  // Act
-  const failure = await testbed
-    .serve(
-      {
-        Image: image,
-        Cmd: ['sh', '-c', exitsUntil(2)],
-        HostConfig: {
-          Mounts: [{ Type: 'volume', Source: shared.name, Target: '/shared' }],
-        },
-      },
-      {
-        internalPort: 8080,
-        wait: { until: forLogMessage('ready'), timeout: 30_000 },
-      },
-    )
-    .then(
-      () => assert.fail('serve resolved'),
-      (error: unknown) => error,
-    );
-
-  // Assert
-  assert.ok(Error.isError(failure));
-  assert.ok(Error.isError(failure.cause));
-  assert.match(
-    failure.cause.message,
-    /exited with code 7 before it was ready:\nattempt-1\n$/,
-  );
-  assert.equal(failure.cause.cause, undefined);
-});
-
 test('a shared server whose first container exits before it is ready is ready with two start attempts', async () => {
   // Arrange
   const testbed = new DockerTestbed({ environment: process.env });

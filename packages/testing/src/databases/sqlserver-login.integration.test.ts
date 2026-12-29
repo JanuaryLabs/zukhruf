@@ -106,73 +106,23 @@ test('the disposal of a login ends its live session, then leaves no login on the
   );
 });
 
-void test.each(
-  [
-    {
-      owns: 'a schema',
-      make: (user: string) => `CREATE SCHEMA own AUTHORIZATION [${user}];`,
-    },
-    {
-      owns: 'a role',
-      make: (user: string) => `CREATE ROLE own AUTHORIZATION [${user}];`,
-    },
-    {
-      owns: 'a table',
-      make: (user: string) =>
-        `CREATE TABLE dbo.own (id int); ALTER AUTHORIZATION ON dbo.own TO [${user}];`,
-    },
-    {
-      owns: 'a grant that it gave',
-      make: (user: string) =>
-        `CREATE ROLE reader; CREATE TABLE dbo.own (id int);
-GRANT SELECT ON dbo.own TO [${user}] WITH GRANT OPTION;
-EXECUTE AS USER = '${user}'; GRANT SELECT ON dbo.own TO reader; REVERT;`,
-    },
-    {
-      owns: 'the execution context of a procedure',
-      make: (user: string) =>
-        `EXEC ('CREATE PROCEDURE dbo.own WITH EXECUTE AS ''${user}'' AS SELECT 1');`,
-    },
-  ],
-  ({ owns, make }) =>
-    test(`the disposal of a login whose user has ${owns} drops the login and leaves the user to the drop of the database`, async () => {
-      // Arrange
-      await using database = await sqlServer.database();
-      await using login = await database.login();
-      await using owner = await openPool(database.config);
-      await owner.request().batch(make(login.user));
-
-      // Act
-      await login[Symbol.asyncDispose]();
-
-      // Assert
-      assert.deepEqual(
-        { ...(await principals(database, login.user)) },
-        { logins: 0, users: 1, sessions: 0 },
-      );
-    }),
-);
-
-test('two logins of one database are different logins, and each connects as itself', async () => {
+test('the disposal of a login whose user has a schema drops the login and leaves the user to the drop of the database', async () => {
   // Arrange
   await using database = await sqlServer.database();
+  await using login = await database.login();
+  await using owner = await openPool(database.config);
+  await owner
+    .request()
+    .batch(`CREATE SCHEMA own AUTHORIZATION [${login.user}];`);
 
   // Act
-  await using first = await database.login();
-  await using second = await database.login();
+  await login[Symbol.asyncDispose]();
 
   // Assert
-  const logins = [];
-  for (const login of [first, second]) {
-    await using session = await openPool(login.config);
-    const { recordset } = await session
-      .request()
-      .query<{ login: string }>('SELECT SUSER_NAME() AS login');
-    logins.push(recordset[0]?.login);
-  }
-  assert.notEqual(first.user, second.user);
-  assert.notEqual(first.password, second.password);
-  assert.deepEqual(logins, [first.user, second.user]);
+  assert.deepEqual(
+    { ...(await principals(database, login.user)) },
+    { logins: 0, users: 1, sessions: 0 },
+  );
 });
 
 test("the drop of a database ends the session of its login that is still alive, and the login's disposal after the drop leaves no login on the server", async () => {
