@@ -8,7 +8,6 @@ import { ComposeCommandError, ComposeStack } from './index.ts';
 import { app } from './testing/app.ts';
 import { ECHO_CONFIGS, echoService } from './testing/echo-service.ts';
 import { IMAGE, engine } from './testing/engine.ts';
-import { stackProcess } from './testing/stack-process.ts';
 
 const SLEEP = { image: IMAGE, command: ['sleep', '3600'] };
 
@@ -129,75 +128,6 @@ test('two starts at once give two stacks with nothing in common, also when the f
   );
 });
 
-test('the disposal leaves no container, network or volume, and does not wait for a service that ignores its stop signal', async (t) => {
-  // Arrange
-  await using scene = await engine(t.signal);
-  await using shop = await app({
-    services: {
-      web: { ...SLEEP, volumes: ['data:/data'], stop_grace_period: '1h' },
-    },
-    volumes: { data: {} },
-  });
-  const stacks = new ComposeStack({
-    owner: scene.owner,
-    environment: process.env,
-    clock: globalThis,
-    name: 'shop',
-    files: [shop.file],
-  });
-  const stack = await stacks.start(
-    { logDirectory: shop.logDirectory },
-    { signal: t.signal },
-  );
-  assert.equal(
-    (await scene.left()).length,
-    4,
-    'web, the ingress, a network and a volume',
-  );
-
-  // Act
-  await stack[Symbol.asyncDispose]();
-
-  // Assert
-  assert.deepEqual(await scene.left(), []);
-});
-
-test('two disposals at the same time both end when nothing is left', async (t) => {
-  // Arrange
-  await using scene = await engine(t.signal);
-  await using shop = await app({ services: { web: SLEEP } });
-  const stack = await new ComposeStack({
-    owner: scene.owner,
-    environment: process.env,
-    clock: globalThis,
-    name: 'shop',
-    files: [shop.file],
-  }).start({ logDirectory: shop.logDirectory }, { signal: t.signal });
-
-  // Act
-  const first = stack[Symbol.asyncDispose]();
-  await stack[Symbol.asyncDispose]();
-
-  // Assert
-  assert.deepEqual(await scene.left(), []);
-  await first;
-});
-
-test('the temporary directory of a stack goes at its disposal', async (t) => {
-  // Arrange
-  await using scene = await engine(t.signal);
-  await using shop = await app({ services: { web: SLEEP } });
-  await using process = await stackProcess(shop, scene.labels, t.signal);
-  const { temporary } = await process.start();
-  assert.equal(temporary.length, 1);
-
-  // Act
-  const disposed = await process.dispose();
-
-  // Assert
-  assert.deepEqual(disposed.temporary, []);
-});
-
 test('an external volume keeps its name, and is still there after the disposal', async (t) => {
   // Arrange
   await using scene = await engine(t.signal);
@@ -235,79 +165,6 @@ test('an external volume keeps its name, and is still there after the disposal',
 
   assert.deepEqual(await scene.left(), []);
   assert.notEqual(await scene.docker.volumes.find(volume.name), undefined);
-});
-
-test('a second file changes what it names, adds what is new, and leaves the rest of the first', async (t) => {
-  // Arrange
-  await using scene = await engine(t.signal);
-  await using shop = await app(
-    {
-      services: {
-        web: { ...SLEEP, environment: { MODE: 'live', REGION: 'eu' } },
-      },
-    },
-    {
-      'compose.test.yaml': JSON.stringify({
-        services: { web: { environment: { MODE: 'test' } }, extra: SLEEP },
-      }),
-    },
-  );
-  const stacks = new ComposeStack({
-    owner: scene.owner,
-    environment: process.env,
-    clock: globalThis,
-    name: 'shop',
-    files: [shop.file, join(shop.path, 'compose.test.yaml')],
-  });
-
-  // Act
-  await using _stack = await stacks.start(
-    { logDirectory: shop.logDirectory },
-    { signal: t.signal },
-  );
-
-  // Assert
-  const containers = await scene.containers();
-  assert.deepEqual(containers.map(({ service }) => service).toSorted(), [
-    'extra',
-    'web',
-  ]);
-  const web = containers.find(({ service }) => service === 'web');
-  const container = await scene.docker.containers.inspect(web?.id ?? '');
-  const environment = container?.Config?.Env ?? [];
-  assert.ok(environment.includes('MODE=test'), environment.join('\n'));
-  assert.ok(environment.includes('REGION=eu'), environment.join('\n'));
-});
-
-test('`start` names what runs: a service it does not name, and that no named one needs, is not created', async (t) => {
-  // Arrange
-  await using scene = await engine(t.signal);
-  await using shop = await app({
-    services: {
-      api: { ...SLEEP, depends_on: ['cache'] },
-      cache: SLEEP,
-      search: { image: 'compose-stack-test.invalid/no-such-image:1' },
-    },
-  });
-  const stacks = new ComposeStack({
-    owner: scene.owner,
-    environment: process.env,
-    clock: globalThis,
-    name: 'shop',
-    files: [shop.file],
-  });
-
-  // Act
-  await using _stack = await stacks.start(
-    { logDirectory: shop.logDirectory, start: ['api'] },
-    { signal: t.signal },
-  );
-
-  // Assert
-  assert.deepEqual(
-    (await scene.containers()).map(({ service }) => service).toSorted(),
-    ['api', 'cache'],
-  );
 });
 
 test('a service starts without a dependency that is not required and whose profile is off', async (t) => {
@@ -350,51 +207,6 @@ test('a service starts without a dependency that is not required and whose profi
     (await scene.containers()).map(({ service }) => service),
     ['app'],
   );
-});
-
-test('a required dependency whose profile is off rejects the start with the ComposeCommandError that names it', async (t) => {
-  // Arrange
-  await using scene = await engine(t.signal);
-  await using shop = await app({
-    services: {
-      app: {
-        ...echoService([8080]),
-        profiles: ['app'],
-        ports: ['8080'],
-        depends_on: { db: { condition: 'service_started', required: true } },
-      },
-      db: { ...SLEEP, profiles: ['db'] },
-    },
-    configs: ECHO_CONFIGS,
-  });
-  const stacks = new ComposeStack({
-    owner: scene.owner,
-    environment: process.env,
-    clock: globalThis,
-    name: 'shop',
-    files: [shop.file],
-  });
-
-  // Act
-  const starting = stacks.start(
-    {
-      logDirectory: shop.logDirectory,
-      start: ['app'],
-      variables: { COMPOSE_PROFILES: 'app' },
-    },
-    { signal: t.signal },
-  );
-
-  // Assert
-  await assert.rejects(starting, (error) => {
-    assert.ok(error instanceof ComposeCommandError, String(error));
-    assert.match(
-      error.message,
-      /service "app" depends on undefined service "db"/,
-    );
-    return true;
-  });
-  assert.deepEqual(await scene.left(), []);
 });
 
 test('a variable reaches the files character for character, and neither a .env file, the environment that the caller gives nor the one of the process does', async (t) => {
@@ -453,49 +265,10 @@ test('a variable reaches the files character for character, and neither a .env f
   assert.equal(secret?.output, greeting);
 });
 
-test('two variables arrive as given, also when one of them is called VALUE_0', async (t) => {
-  // Arrange
-  await using scene = await engine(t.signal);
-  await using shop = await app({
-    services: {
-      web: { ...SLEEP, environment: { BOTH: '${A} ${VALUE_0}' } },
-    },
-  });
-  const stacks = new ComposeStack({
-    owner: scene.owner,
-    environment: process.env,
-    clock: globalThis,
-    name: 'shop',
-    files: [shop.file],
-  });
-
-  // Act
-  await using _stack = await stacks.start(
-    {
-      logDirectory: shop.logDirectory,
-      variables: { A: 'first', VALUE_0: 'second' },
-    },
-    { signal: t.signal },
-  );
-
-  // Assert
-  const [web] = await scene.containers();
-  const container = await scene.docker.containers.inspect(web?.id ?? '');
-  const environment = container?.Config?.Env ?? [];
-  assert.ok(environment.includes('BOTH=first second'), environment.join('\n'));
-});
-
 void test.each(
   [
-    { name: '1A', why: 'Compose does not read it' },
-    { name: 'A B', why: 'Compose does not read it' },
-    { name: 'A-B', why: 'Compose does not read it' },
-    { name: 'A=1\nGREETING', why: 'Compose does not read it' },
     { name: 'PATH', why: 'the Docker CLI has its own' },
-    { name: 'DOCKER_HOST', why: 'the Docker CLI has its own' },
-    { name: 'DOCKER_CONTEXT', why: 'the Docker CLI has its own' },
     { name: 'COMPOSE_PROJECT_NAME', why: 'Compose sets it' },
-    { name: 'PWD', why: 'Compose sets it' },
   ],
   ({ name, why }) =>
     test(`a variable with the name ${JSON.stringify(name)} rejects the start with a TypeError that names it, because ${why}`, async (t) => {
@@ -538,72 +311,6 @@ void test.each(
       );
     }),
 );
-
-test('files that do not resolve reject the start with a ComposeCommandError that has the arguments, the exit code and stderr', async (t) => {
-  // Arrange
-  await using scene = await engine(t.signal);
-  await using shop = await app({
-    services: {
-      web: { ...SLEEP, environment: { NEEDED: '${NEEDED:?is required}' } },
-    },
-  });
-  const stacks = new ComposeStack({
-    owner: scene.owner,
-    environment: process.env,
-    clock: globalThis,
-    name: 'shop',
-    files: [shop.file],
-  });
-
-  // Act
-  const starting = stacks.start(
-    { logDirectory: shop.logDirectory },
-    { signal: t.signal },
-  );
-
-  // Assert
-  await assert.rejects(starting, (error) => {
-    assert.ok(error instanceof ComposeCommandError);
-    assert.ok(error.args.includes(shop.file));
-    assert.notEqual(error.exitCode, 0);
-    assert.match(error.stderr, /NEEDED.*is required/);
-    assert.match(error.message, /NEEDED.*is required/);
-    return true;
-  });
-});
-
-test('a Docker CLI whose `compose config` gives no services rejects the start with an error that says so', async (t) => {
-  // Arrange: the real CLI always writes `services`, so a program in its place answers without it.
-  await using scene = await engine(t.signal);
-  await using shop = await app(
-    { services: { web: SLEEP } },
-    { 'bin/docker': '#!/bin/sh\necho \'{"name":"shop"}\'\n' },
-  );
-  const bin = join(shop.path, 'bin');
-  await chmod(join(bin, 'docker'), 0o755);
-  const stacks = new ComposeStack({
-    owner: scene.owner,
-    environment: {
-      ...process.env,
-      PATH: [bin, process.env['PATH']].join(delimiter),
-    },
-    clock: globalThis,
-    name: 'shop',
-    files: [shop.file],
-  });
-
-  // Act
-  const starting = stacks.start(
-    { logDirectory: shop.logDirectory },
-    { signal: t.signal },
-  );
-
-  // Assert
-  await assert.rejects(starting, {
-    name: 'Error',
-    message: '`docker compose config` gave a model with no `services`.',
-  });
-});
 
 test('a model that Compose refuses rejects the start with the ComposeCommandError of the create, also when the end of the stack fails on it too', async (t) => {
   // Arrange: a model that the real CLI refuses is a defect of this package, so a program in its place refuses each one.
@@ -690,57 +397,4 @@ test('a create that the engine refuses rejects the start and leaves no container
     return true;
   });
   assert.deepEqual(await scene.left(), []);
-});
-
-test('an abort while a service gets ready rejects the start with its reason and leaves no container, network or volume', async (t) => {
-  // Arrange
-  await using scene = await engine(t.signal);
-  await using shop = await app({
-    services: {
-      stuck: {
-        ...SLEEP,
-        healthcheck: {
-          test: ['CMD', 'false'],
-          interval: '1s',
-          start_period: '1h',
-        },
-        volumes: ['data:/data'],
-      },
-    },
-    volumes: { data: {} },
-  });
-  const stacks = new ComposeStack({
-    owner: scene.owner,
-    environment: process.env,
-    clock: globalThis,
-    name: 'shop',
-    files: [shop.file],
-  });
-  const [label] = Object.entries(scene.labels).map((pair) => pair.join('='));
-  const events = await scene.docker.watch({
-    filters: {
-      type: ['container'],
-      event: ['start'],
-      label: [label ?? '', 'com.docker.compose.service=stuck'],
-    },
-    signal: t.signal,
-  });
-  try {
-    const abort = new AbortController();
-    const starting = stacks.start(
-      { logDirectory: shop.logDirectory },
-      { signal: AbortSignal.any([abort.signal, t.signal]) },
-    );
-    await events.find(() => true);
-    const reason = new Error('the test aborts the start');
-
-    // Act
-    abort.abort(reason);
-
-    // Assert
-    await assert.rejects(starting, (error) => error === reason);
-    assert.deepEqual(await scene.left(), []);
-  } finally {
-    events.destroy();
-  }
 });

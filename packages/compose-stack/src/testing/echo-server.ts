@@ -47,10 +47,6 @@ export function echoServer() {
         for (const stream of streams.splice(0)) stream.end('data: second\n\n');
         response.end('released');
         return;
-      case '/redirect':
-        response.writeHead(302, { location: searchParams.get('to') ?? '' });
-        response.end();
-        return;
       case '/reach':
         response.end(
           await reach(

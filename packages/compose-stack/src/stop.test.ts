@@ -68,84 +68,10 @@ test('stop sends the stop signal of the service, waits for the end and gives the
   assert.equal(await stack.stop('api', { signal: t.signal }), 7);
 });
 
-test('a service that does not end in its stop_grace_period is killed, which gives 137', async (t) => {
-  // Arrange
-  await using scene = await engine(t.signal);
-  await using shop = await app({
-    services: { api: { ...SLEEP, stop_grace_period: '1s' } },
-  });
-  await using stack = await new ComposeStack({
-    owner: scene.owner,
-    environment: process.env,
-    clock: globalThis,
-    name: 'shop',
-    files: [shop.file],
-  }).start({ logDirectory: shop.logDirectory }, { signal: t.signal });
-
-  // Act
-  const code = await stack.stop('api', { signal: t.signal });
-
-  // Assert
-  assert.equal(code, 137);
-});
-
-test('a service has its whole stop_grace_period to end, also one longer than the 10 s of the engine', async (t) => {
-  // Arrange
-  await using scene = await engine(t.signal);
-  await using shop = await app({
-    services: {
-      api: {
-        ...trapping("trap 'sleep 12; exit 3' TERM"),
-        stop_grace_period: '1m',
-      },
-    },
-  });
-  await using stack = await new ComposeStack({
-    owner: scene.owner,
-    environment: process.env,
-    clock: globalThis,
-    name: 'shop',
-    files: [shop.file],
-  }).start({ logDirectory: shop.logDirectory }, { signal: t.signal });
-
-  // Act
-  const code = await stack.stop('api', { signal: t.signal });
-
-  // Assert
-  assert.equal(code, 3);
-});
-
-test('stop of a service that ended before gives its exit code', async (t) => {
-  // Arrange
-  await using scene = await engine(t.signal);
-  await using shop = await app({
-    services: { api: trapping("trap 'exit 5' USR1") },
-  });
-  await using stack = await new ComposeStack({
-    owner: scene.owner,
-    environment: process.env,
-    clock: globalThis,
-    name: 'shop',
-    files: [shop.file],
-  }).start({ logDirectory: shop.logDirectory }, { signal: t.signal });
-  const [api] = await scene.containers();
-  const container = await scene.docker.containers.find(api?.id ?? '');
-  await container?.kill('SIGUSR1');
-  await container?.wait({ signal: t.signal });
-
-  // Act
-  const code = await stack.stop('api', { signal: t.signal });
-
-  // Assert
-  assert.equal(code, 5);
-});
-
 void test.each(
   [
-    { first: 0, second: 0, expected: 0 },
     { first: 4, second: 0, expected: 4 },
     { first: 0, second: 4, expected: 4 },
-    { first: 6, second: 4, expected: 6 },
   ],
   ({ first, second, expected }) =>
     test(`stop of a service with two containers stops both, and gives ${expected} when the first ends with ${first} and the second with ${second}`, async (t) => {

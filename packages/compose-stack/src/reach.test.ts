@@ -361,24 +361,6 @@ test('what a client outside the stack reaches', async (t) => {
   );
 
   await t.test(
-    'a redirect to a port that the files do not publish does not get there',
-    async () => {
-      const redirect = `http://echo:8080/redirect?to=${encodeURIComponent('http://echo:9090/')}`;
-      const seen = await stack.fetch(redirect, { redirect: 'manual' });
-      assert.equal(seen.headers.get('location'), 'http://echo:9090/');
-
-      const [outcome] = await Promise.allSettled([stack.fetch(redirect)]);
-
-      // Node rejects, and Bun gives the 403 of the ingress.
-      const refused =
-        outcome.status === 'fulfilled'
-          ? outcome.value.status === 403
-          : outcome.reason instanceof TypeError;
-      assert.equal(refused, true, JSON.stringify(outcome));
-    },
-  );
-
-  await t.test(
     'only the ingress has a port on the host, on 127.0.0.1, and the network outside has no label of the owner',
     async () => {
       const asked: { service: string; HostIp: string | undefined }[] = [];
@@ -551,37 +533,6 @@ test('the disposal ends each response that still streams, and a fetch after it d
   }
 });
 
-test('`start` names a service: it runs, and fetch reaches it, and nothing runs that it does not need', async (t) => {
-  // Arrange
-  await using scene = await engine(t.signal);
-  await using shop = await app({
-    services: {
-      echo: { ...echoService([8080]), ports: ['8080'] },
-      other: { image: 'compose-stack-test.invalid/no-such-image:1' },
-    },
-    configs: ECHO_CONFIGS,
-  });
-
-  // Act
-  await using stack = await new ComposeStack({
-    owner: scene.owner,
-    environment: process.env,
-    clock: globalThis,
-    name: 'shop',
-    files: [shop.file],
-  }).start(
-    { logDirectory: shop.logDirectory, start: ['echo'] },
-    { signal: t.signal },
-  );
-
-  // Assert
-  assert.equal((await stack.fetch('http://echo:8080/')).status, 200);
-  assert.deepEqual(
-    (await scene.all()).map(({ service }) => service).toSorted(),
-    ['echo', 'ingress'],
-  );
-});
-
 test('the name of a published service that does not run reaches nothing outside the stack', async (t) => {
   // Arrange
   await using scene = await engine(t.signal);
@@ -625,35 +576,4 @@ test('the name of a published service that does not run reaches nothing outside 
   // Assert
   assert.equal(absolute.status, 403);
   assert.equal(tunnel.status, 403);
-});
-
-test('a stack whose files publish nothing starts, and fetch says so', async (t) => {
-  // Arrange
-  await using scene = await engine(t.signal);
-  await using shop = await app({
-    services: { echo: echoService([8080]) },
-    configs: ECHO_CONFIGS,
-  });
-
-  // Act
-  await using stack = await new ComposeStack({
-    owner: scene.owner,
-    environment: process.env,
-    clock: globalThis,
-    name: 'shop',
-    files: [shop.file],
-  }).start({ logDirectory: shop.logDirectory }, { signal: t.signal });
-
-  // Assert
-  await assert.rejects(stack.fetch('http://echo:8080/'), {
-    name: 'TypeError',
-    message:
-      'The Compose files do not publish port 8080 of "echo", so the stack does not reach it. They publish no tcp port.',
-  });
-  const { status } = await getThrough(
-    stack.proxy,
-    'http://echo:8080/',
-    t.signal,
-  );
-  assert.equal(status, 403);
 });

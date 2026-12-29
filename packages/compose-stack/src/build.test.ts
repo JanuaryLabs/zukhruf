@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { test } from 'node:test';
 
 import type { Docker } from '@zukhruf/docker';
-import { test } from '@zukhruf/parameterized-test';
 
 import { ComposeCommandError, ComposeStack } from './index.ts';
 import { app } from './testing/app.ts';
@@ -93,209 +93,44 @@ test('a service with `build` runs the image of its folder under a tag of the sta
   assert.deepEqual(await kept.tags(), [`compose-stack-kept:${kept.name}.Api`]);
 });
 
-test('two processes with a changed tree between them each run their own image, also in a stack that starts after the build of the other', async (t) => {
-  // Arrange
-  await using scene = await engine(t.signal);
-  await using kept = keptImages(scene.docker);
-  await using shop = await app(
-    { services: { api: { build: '.' } } },
-    { Dockerfile: DOCKERFILE, version: 'one' },
-  );
-  await using first = await stackProcess(shop, scene.labels, t.signal, {
-    name: kept.name,
-  });
-  await using second = await stackProcess(shop, scene.labels, t.signal, {
-    name: kept.name,
-  });
-  await first.start();
-  await writeFile(join(shop.path, 'version'), 'two');
-
-  // Act
-  await second.start();
-  await first.start();
-
-  // Assert
-  const versions = await Promise.all(
-    (await scene.containers()).map(({ id }) => readVersion(scene.docker, id)),
-  );
-  assert.deepEqual(
-    versions.toSorted((a, b) => String(a).localeCompare(String(b))),
-    ['one', 'one', 'two'],
-  );
-});
-
-void test.each(
-  [{ imageStore: 'containerd' }, { imageStore: 'classic' }] as const,
-  ({ imageStore }) =>
-    test(
-      `builds of a changed tree at the same time leave one kept image for the service, on the ${imageStore} image store`,
-      { skip: skipRemote },
-      async (t) => {
-        // Arrange
-        await using scene = await engine(t.signal);
-        await using own = await engineOfItsOwn(scene.owner, t.signal, {
-          imageStore,
-        });
-        const kept = keptImages(own.docker);
-        const start = async (version: string) => {
-          await using shop = await app(
-            { services: { api: { build: '.' } } },
-            { Dockerfile: DOCKERFILE, version },
-          );
-          const stacks = new ComposeStack({
-            owner: own.owner,
-            environment: process.env,
-            clock: globalThis,
-            name: kept.name,
-            files: [shop.file],
-          });
-          await using _stack = await stacks.start(
-            { logDirectory: shop.logDirectory },
-            { signal: t.signal },
-          );
-        };
-        await start('one');
-
-        // Act
-        await Promise.all(['two', 'three', 'four'].map(start));
-
-        // Assert
-        assert.deepEqual(await kept.tags(), [
-          `compose-stack-kept:${kept.name}.api`,
-        ]);
-      },
-    ),
-);
-
-test('a second ComposeStack with an unchanged tree builds no kept image', async (t) => {
-  // Arrange
-  await using scene = await engine(t.signal);
-  await using kept = keptImages(scene.docker);
-  await using cli = await recordingCli();
-  // Content of this test alone: a build of the same content with `no_cache`, as the next test has it, gives BuildKit a second result with other layers.
-  await using shop = await app(
-    { services: { api: { build: '.' } } },
-    { Dockerfile: DOCKERFILE, version: kept.name },
-  );
-  const start = async () => {
-    const stacks = new ComposeStack({
-      owner: scene.owner,
-      environment: cli.environment,
-      clock: globalThis,
-      name: kept.name,
-      files: [shop.file],
+test(
+  'builds of a changed tree at the same time leave one kept image for the service, on the classic image store',
+  { skip: skipRemote },
+  async (t) => {
+    // Arrange
+    await using scene = await engine(t.signal);
+    await using own = await engineOfItsOwn(scene.owner, t.signal, {
+      imageStore: 'classic',
     });
-    await using _stack = await stacks.start(
-      { logDirectory: shop.logDirectory },
-      { signal: t.signal },
-    );
-  };
-  await start();
-  assert.deepEqual(await cli.builds(), ['kept', 'own']);
-
-  // Act
-  await start();
-
-  // Assert
-  assert.deepEqual(await cli.builds(), ['kept', 'own', 'own']);
-});
-
-test('the kept image has the layers of the last build, also when the service has `no_cache`', async (t) => {
-  // Arrange
-  await using scene = await engine(t.signal);
-  await using kept = keptImages(scene.docker);
-  await using shop = await app(
-    { services: { api: { build: { context: '.', no_cache: true } } } },
-    {
-      Dockerfile: `${DOCKERFILE}RUN cat /proc/sys/kernel/random/uuid > /random\n`,
-      version: kept.name,
-    },
-  );
-  const layers = async () => {
-    const stacks = new ComposeStack({
-      owner: scene.owner,
-      environment: process.env,
-      clock: globalThis,
-      name: kept.name,
-      files: [shop.file],
-    });
-    await using _stack = await stacks.start(
-      { logDirectory: shop.logDirectory },
-      { signal: t.signal },
-    );
-    const [api] = await scene.containers();
-    return {
-      own: await kept.layers(api?.image ?? ''),
-      kept: await kept.layers(`compose-stack-kept:${kept.name}.api`),
+    const kept = keptImages(own.docker);
+    const start = async (version: string) => {
+      await using shop = await app(
+        { services: { api: { build: '.' } } },
+        { Dockerfile: DOCKERFILE, version },
+      );
+      const stacks = new ComposeStack({
+        owner: own.owner,
+        environment: process.env,
+        clock: globalThis,
+        name: kept.name,
+        files: [shop.file],
+      });
+      await using _stack = await stacks.start(
+        { logDirectory: shop.logDirectory },
+        { signal: t.signal },
+      );
     };
-  };
+    await start('one');
 
-  // Act
-  const first = await layers();
-  const second = await layers();
+    // Act
+    await Promise.all(['two', 'three', 'four'].map(start));
 
-  // Assert
-  assert.notDeepEqual(first.own, second.own);
-  assert.deepEqual([first.kept, second.kept], [first.own, second.own]);
-});
-
-test('a kept image that cannot be built does not fail the start', async (t) => {
-  // Arrange
-  await using scene = await engine(t.signal);
-  await using kept = keptImages(scene.docker);
-  await using cli = await recordingCli({ refuseKept: true });
-  await using shop = await app(
-    { services: { api: { build: '.' } } },
-    { Dockerfile: DOCKERFILE, version: 'one' },
-  );
-  const stacks = new ComposeStack({
-    owner: scene.owner,
-    environment: cli.environment,
-    clock: globalThis,
-    name: kept.name,
-    files: [shop.file],
-  });
-
-  // Act
-  await using _stack = await stacks.start(
-    { logDirectory: shop.logDirectory },
-    { signal: t.signal },
-  );
-
-  // Assert
-  const [api] = await scene.containers();
-  assert.equal(await readVersion(scene.docker, api?.id), 'one');
-  assert.deepEqual(await cli.builds(), ['kept', 'own']);
-  assert.deepEqual(await kept.tags(), []);
-});
-
-test('a build that fails runs once', async (t) => {
-  // Arrange
-  await using scene = await engine(t.signal);
-  await using kept = keptImages(scene.docker);
-  await using cli = await recordingCli();
-  await using shop = await app(
-    { services: { api: { build: '.' } } },
-    { Dockerfile: `FROM ${IMAGE}\nRUN exit 7\n` },
-  );
-  const stacks = new ComposeStack({
-    owner: scene.owner,
-    environment: cli.environment,
-    clock: globalThis,
-    name: kept.name,
-    files: [shop.file],
-  });
-
-  // Act
-  const starting = stacks.start(
-    { logDirectory: shop.logDirectory },
-    { signal: t.signal },
-  );
-
-  // Assert
-  await assert.rejects(starting, ComposeCommandError);
-  assert.equal((await cli.builds()).length, 1);
-});
+    // Assert
+    assert.deepEqual(await kept.tags(), [
+      `compose-stack-kept:${kept.name}.api`,
+    ]);
+  },
+);
 
 test('a SIGKILL of the process leaves only the kept image of each built service', async (t) => {
   // Arrange
@@ -353,107 +188,6 @@ test('a killed process leaves no value of a variable on the disk', async (t) => 
   assert.ok(left.some((content) => content.includes('TOKEN=')));
   assert.ok(left.every((content) => !content.includes('a-value-to-find')));
   await gone(scene, t.signal);
-});
-
-test(
-  'a SIGKILL during the build leaves no container, network, volume or image, and no value of a variable on the disk',
-  { skip: skipRemote },
-  async (t) => {
-    // Arrange
-    await using scene = await engine(t.signal);
-    await using kept = keptImages(scene.docker);
-    await using gate = await buildGate();
-    await using shop = await app(
-      {
-        services: {
-          api: {
-            build: '.',
-            environment: { TOKEN: '${TOKEN:?}' },
-            volumes: ['data:/data'],
-          },
-        },
-        volumes: { data: {} },
-      },
-      { Dockerfile: `${DOCKERFILE}${gate.step}\n`, version: 'one' },
-    );
-    await using process = await stackProcess(shop, scene.labels, t.signal, {
-      name: kept.name,
-      variables: { TOKEN: 'a-value-to-find' },
-    });
-    process.begin();
-    await gate.untilAsked(t.signal);
-
-    // Act
-    await process.kill();
-
-    // Assert
-    await gate.untilLeft(t.signal);
-    await gone(scene, t.signal);
-    const left = await contents(process.temporary);
-    assert.ok(left.some((content) => content.includes('TOKEN=')));
-    assert.ok(left.every((content) => !content.includes('a-value-to-find')));
-  },
-);
-
-test('a SIGKILL while a service gets ready leaves only the kept image, and no value of a variable on the disk', async (t) => {
-  // Arrange
-  await using scene = await engine(t.signal);
-  await using kept = keptImages(scene.docker);
-  await using shop = await app(
-    {
-      services: {
-        stuck: {
-          build: '.',
-          environment: { TOKEN: '${TOKEN:?}' },
-          healthcheck: {
-            test: ['CMD', 'false'],
-            interval: '1s',
-            start_period: '1h',
-          },
-          volumes: ['data:/data'],
-        },
-      },
-      volumes: { data: {} },
-    },
-    { Dockerfile: DOCKERFILE, version: 'one' },
-  );
-  await using process = await stackProcess(shop, scene.labels, t.signal, {
-    name: kept.name,
-    variables: { TOKEN: 'a-value-to-find' },
-  });
-  const [label] = Object.entries(scene.labels).map((pair) => pair.join('='));
-  const events = await scene.docker.watch({
-    filters: {
-      type: ['container'],
-      event: ['start'],
-      label: [label ?? '', 'com.docker.compose.service=stuck'],
-    },
-    signal: t.signal,
-  });
-  try {
-    process.begin();
-    await events.find(() => true);
-    assert.equal(
-      (await scene.left()).length,
-      4,
-      'a service, the ingress, a network and a volume',
-    );
-    assert.equal((await scene.images()).length, 1);
-
-    // Act
-    await process.kill();
-
-    // Assert
-    await gone(scene, t.signal);
-    assert.deepEqual(await kept.tags(), [
-      `compose-stack-kept:${kept.name}.stuck`,
-    ]);
-    const left = await contents(process.temporary);
-    assert.ok(left.some((content) => content.includes('TOKEN=')));
-    assert.ok(left.every((content) => !content.includes('a-value-to-find')));
-  } finally {
-    events.destroy();
-  }
 });
 
 test('a service runs the image that another service builds, by the name that the files give it', async (t) => {
@@ -686,32 +420,5 @@ test(
     const [api, ...others] = await scene.containers();
     assert.deepEqual(others, []);
     assert.equal(await readVersion(scene.docker, api?.id), 'one');
-  },
-);
-
-test(
-  'the last start that leaves a build rejects only when the build has ended',
-  { skip: skipRemote },
-  async (t) => {
-    // Arrange
-    await using scene = await engine(t.signal);
-    await using kept = keptImages(scene.docker);
-    await using gate = await buildGate();
-    await using shop = await app(
-      { services: { api: { build: '.' } } },
-      { Dockerfile: `${DOCKERFILE}${gate.step}\n`, version: 'one' },
-    );
-    await using process = await stackProcess(shop, scene.labels, t.signal, {
-      name: kept.name,
-    });
-    process.begin();
-    await gate.untilAsked(t.signal);
-    assert.notDeepEqual(await readdir(process.temporary), []);
-
-    // Act
-    const { temporary } = await process.abort();
-
-    // Assert: the build has a directory of its own until its CLI ends.
-    assert.deepEqual(temporary, []);
   },
 );

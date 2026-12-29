@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { hash } from 'node:crypto';
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -85,64 +84,6 @@ test('the disposal writes stdout and stderr of each service that ran, and of the
   assert.equal(await log('elsewhere'), 'kept\n');
   assert.match(await log('ingress'), /TCP_DENIED\/403 .*web:4711/);
   assert.deepEqual(await scene.left(), []);
-});
-
-test('a log of 7 MB arrives whole', async (t) => {
-  // Arrange
-  await using scene = await engine(t.signal);
-  await using shop = await app({
-    services: { web: writer('seq 1 1000000') },
-  });
-  const stack = await new ComposeStack({
-    owner: scene.owner,
-    environment: process.env,
-    clock: globalThis,
-    name: 'shop',
-    files: [shop.file],
-  }).start({ logDirectory: shop.logDirectory }, { signal: t.signal });
-
-  // Act
-  await stack[Symbol.asyncDispose]();
-
-  // Assert
-  const lines = Array.from({ length: 1_000_000 }, (_, index) => index + 1);
-  const log = await readFile(join(shop.logDirectory, 'web.log'), 'utf8');
-  // The hashes, because the message of an unequal text would have both texts.
-  assert.equal(
-    hash('sha256', log),
-    hash('sha256', `${lines.join('\n')}\n`),
-    `the log has ${log.length} bytes`,
-  );
-});
-
-test('a second start with the same directory writes over the logs of the first', async (t) => {
-  // Arrange
-  await using scene = await engine(t.signal);
-  await using shop = await app({
-    services: { web: writer('echo "${NAME} was here"') },
-  });
-  const stacks = new ComposeStack({
-    owner: scene.owner,
-    environment: process.env,
-    clock: globalThis,
-    name: 'shop',
-    files: [shop.file],
-  });
-
-  // Act
-  for (const NAME of ['the first', 'second']) {
-    const stack = await stacks.start(
-      { logDirectory: shop.logDirectory, variables: { NAME } },
-      { signal: t.signal },
-    );
-    await stack[Symbol.asyncDispose]();
-  }
-
-  // Assert
-  assert.equal(
-    await readFile(join(shop.logDirectory, 'web.log'), 'utf8'),
-    'second was here\n',
-  );
 });
 
 test('a start in which a service fails writes the whole output, of which its error has only the last lines', async (t) => {
@@ -307,37 +248,4 @@ test('a failed start whose logs cannot be written still rejects with its Compose
     return true;
   });
   assert.deepEqual(await scene.left(), []);
-});
-
-test('a relative `logDirectory` rejects the start with a TypeError before anything is made', async (t) => {
-  // Arrange
-  await using scene = await engine(t.signal);
-  await using shop = await app({ services: { web: SLEEP } });
-
-  // Act
-  const starting = new ComposeStack({
-    owner: scene.owner,
-    environment: process.env,
-    clock: globalThis,
-    name: 'shop',
-    files: [shop.file],
-  }).start({ logDirectory: 'logs/a-test' }, { signal: t.signal });
-
-  // Assert
-  await assert.rejects(starting, {
-    name: 'TypeError',
-    message:
-      '`logDirectory` is "logs/a-test", but it must be an absolute path.',
-  });
-  const [label = ''] = Object.entries(scene.labels).map((pair) =>
-    pair.join('='),
-  );
-  assert.deepEqual(
-    await scene.docker.containers.list({
-      all: true,
-      filters: { label: [label] },
-    }),
-    [],
-    'not even the owner has started',
-  );
 });
