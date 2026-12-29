@@ -920,7 +920,7 @@ The plugin takes no options. The commands are the same in each copy. The output 
 
 ### Which projects get the Prisma targets
 
-A project root gets the Prisma targets when it has a `prisma.config.ts` directly in it. Prisma 7 reads its config from that file. The project roots are the same as for the other areas (see [ADR 0003](./docs/adr/0003-which-roots-get-targets.md)). The plugin also reads the `*.prisma` files of the project. A `*.prisma` file belongs to its nearest project root.
+A project root gets the Prisma targets when it has a `prisma.config.ts` directly in it. Prisma 7 reads its config from that file. The project roots are the same as for the other areas (see [ADR 0003](./docs/adr/0003-which-roots-get-targets.md)). The plugin also reads the `*.prisma` files and the `.env.schema` of the project, so Nx runs it again when one is added or removed. A `*.prisma` file belongs to its nearest project root.
 
 ### What each Prisma target runs
 
