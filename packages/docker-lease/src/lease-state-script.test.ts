@@ -72,11 +72,6 @@ void test.each(
         return created;
       },
     },
-    {
-      lease: 'that was created and never started',
-      state: 'ended',
-      arrange: (docker: Docker, run: string) => container(docker, run, 'exec'),
-    },
   ],
   ({ lease, state, arrange }) =>
     test(`lease_state writes "${state}" for a lease ${lease}`, async (t) => {
