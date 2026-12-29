@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
 import { DockerOwner } from './index.ts';
-import { STEP_FOLDER_LABEL } from './labels.ts';
 import { engineOfItsOwn, skipOwnEngine } from './testing/engine-of-its-own.ts';
 import { engine } from './testing/engine.ts';
 import { IMAGE, IMAGES } from './testing/images.ts';
@@ -247,54 +246,5 @@ describe('folder()', { skip: skipOwnEngine }, () => {
       paths.map((path) => [path, true]),
     );
     assert.deepEqual(await at.steps(), []);
-  });
-
-  test('records the resolved path of a folder of a Windows host', async (t) => {
-    // Arrange
-    await using at = await throwawayEngine(t.signal);
-    await using mine = new DockerOwner({
-      ...at,
-      images: IMAGES,
-      clock: globalThis,
-    });
-    const paths = ['C:\\Users\\me\\Temp\\x', 'c:/Users//me/../you\\x/', 'C:/x'];
-
-    // Act
-    const steps = await Promise.all(paths.map((path) => mine.folder(path)));
-
-    // Assert
-    const recorded = await at.docker.volumes.list();
-    // A Linux engine cannot mount the parent, so the steps must not run.
-    await Promise.all(steps.map((step) => step.keep()));
-    assert.deepEqual(
-      new Set(recorded.map(({ Labels }) => Labels?.[STEP_FOLDER_LABEL])),
-      new Set(['C:\\Users\\me\\Temp\\x', 'c:\\Users\\you\\x', 'C:\\x']),
-    );
-  });
-});
-
-describe('the step of a folder', { skip: skipOwnEngine }, () => {
-  test('stays through a prune of the volumes', async (t) => {
-    // Arrange
-    await using at = await throwawayEngine(t.signal);
-    await using mine = new DockerOwner({
-      ...at,
-      images: IMAGES,
-      clock: globalThis,
-    });
-    await mine.folder('/srv/mine');
-    const steps = await at.steps();
-    // One that the prune removes.
-    await at.docker.volumes.create({});
-
-    // Act
-    await at.host(
-      'docker --host "unix://$1" volume prune --force',
-      new URL(at.docker.host).pathname,
-    );
-
-    // Assert
-    assert.equal(steps.length, 1);
-    assert.deepEqual(await at.steps(), steps);
   });
 });

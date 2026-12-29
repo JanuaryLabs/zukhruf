@@ -6,16 +6,15 @@ import { Latch } from '@zukhruf/async';
 import { Docker } from '@zukhruf/docker';
 import { TemporaryFiles } from '@zukhruf/fs';
 
-type Hold = 'request' | 'answer' | 'output';
+type Hold = 'request' | 'answer';
 
 /**
  * A relay to the engine's Unix socket. From `keepBack(marker)` on, it keeps
  * back what the engine sends on each connection whose client sent `marker`,
  * before or after the call, and also the end of that connection, until
- * `pass()`. With `hold: 'output'`, the first chunk still passes: it is the
- * answer that opens an attach. With `hold: 'request'`, the engine gets the
- * request only at `pass()`, also when its client is gone by then. `seen`
- * resolves when the engine has sent such an answer, or the client such a request.
+ * `pass()`. With `hold: 'request'`, the engine gets the request only at
+ * `pass()`, also when its client is gone by then. `seen` resolves when the
+ * engine has sent such an answer, or the client such a request.
  * Its socket is in `directory`, by default a new one that goes with the relay.
  */
 export async function relayTo(engineHost: string, directory?: string) {
@@ -38,13 +37,11 @@ export async function relayTo(engineHost: string, directory?: string) {
       });
     }
     let sent = '';
-    let opened = false;
     const isKept = () => markers.keys().some((marker) => sent.includes(marker));
     const holds = (kind: Hold) =>
       markers
         .entries()
         .some(([marker, hold]) => hold === kind && sent.includes(marker));
-    const opens = () => !opened && holds('output');
     client.on('data', (chunk: Buffer) => {
       sent += chunk.toString('latin1');
       if (!holds('request')) {
@@ -55,8 +52,7 @@ export async function relayTo(engineHost: string, directory?: string) {
       void passed.wait().then(() => target.write(chunk));
     });
     target.on('data', (chunk: Buffer) => {
-      if (!isKept() || opens()) {
-        opened = isKept();
+      if (!isKept()) {
         client.write(chunk);
         return;
       }
@@ -89,13 +85,6 @@ export async function relayTo(engineHost: string, directory?: string) {
       void markers.set(marker, hold),
     seen: seen.wait(),
     pass: () => passed.open(),
-    /** Ends each open connection. */
-    cut: () => {
-      for (const socket of sockets) socket.destroy();
-    },
     [Symbol.asyncDispose]: () => disposal.disposeAsync(),
   };
 }
-
-/** Only the attach to a reaper has no input. */
-export const REAPER_ATTACH = 'stdin=0';

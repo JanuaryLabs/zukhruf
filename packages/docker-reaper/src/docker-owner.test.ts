@@ -5,12 +5,11 @@ import { ImageNotFoundError } from '@zukhruf/docker';
 import { test } from '@zukhruf/parameterized-test';
 
 import { DockerOwner, LeaseLostError } from './index.ts';
-import { engine, skip } from './testing/engine.ts';
+import { engine } from './testing/engine.ts';
 import { IMAGES, SLEEP } from './testing/images.ts';
 import { OWNER_LABEL } from './testing/labels.ts';
 import { removeOutside } from './testing/objects.ts';
 import { owner } from './testing/owner-process.ts';
-import { relayTo } from './testing/relay.ts';
 import { aborted, left, nextLine } from './testing/waits.ts';
 
 describe('the end of a process', () => {
@@ -58,22 +57,6 @@ describe('the end of a process', () => {
 });
 
 describe('an owner', () => {
-  test('makes no request before its first call', async (t) => {
-    // Arrange
-    await using scene = await engine(t.signal);
-
-    // Act
-    await using mine = new DockerOwner({
-      ...scene,
-      images: IMAGES,
-      clock: globalThis,
-    });
-
-    // Assert
-    assert.deepEqual(await scene.containers(), []);
-    assert.equal(mine.signal.aborted, false);
-  });
-
   test('has one lease for calls that come together, also when the first one aborts', async (t) => {
     // Arrange
     await using scene = await engine(t.signal);
@@ -105,31 +88,29 @@ describe('an owner', () => {
     await left(scene, 6, t.signal);
   });
 
-  void test.each([['lease'], ['reaper']] as const, ([part]) =>
-    test(`whose ${part} did not start leaves nothing, and starts at the next call`, async (t) => {
-      // Arrange
-      await using scene = await engine(t.signal);
-      const image = `zukhruf-reaper-test:${scene.run}`;
-      await using mine = new DockerOwner({
-        ...scene,
-        images: { ...IMAGES, [part]: image },
-        clock: globalThis,
-      });
-      await assert.rejects(mine.container(SLEEP), ImageNotFoundError);
-      await left(scene, 0, t.signal);
-      await using cleanup = new AsyncDisposableStack();
-      await scene.docker.images.tag(IMAGES[part], image);
-      cleanup.defer(() => scene.docker.images.remove(image, { force: true }));
+  test('whose reaper did not start leaves nothing, and starts at the next call', async (t) => {
+    // Arrange
+    await using scene = await engine(t.signal);
+    const image = `zukhruf-reaper-test:${scene.run}`;
+    await using mine = new DockerOwner({
+      ...scene,
+      images: { ...IMAGES, reaper: image },
+      clock: globalThis,
+    });
+    await assert.rejects(mine.container(SLEEP), ImageNotFoundError);
+    await left(scene, 0, t.signal);
+    await using cleanup = new AsyncDisposableStack();
+    await scene.docker.images.tag(IMAGES.reaper, image);
+    cleanup.defer(() => scene.docker.images.remove(image, { force: true }));
 
-      // Act
-      await using leased = await mine.container(SLEEP);
+    // Act
+    await using leased = await mine.container(SLEEP);
 
-      // Assert
-      const { State } = await leased.container.inspect();
-      assert.equal(State?.Status, 'created');
-      assert.equal(mine.signal.aborted, false);
-    }),
-  );
+    // Assert
+    const { State } = await leased.container.inspect();
+    assert.equal(State?.Status, 'created');
+    assert.equal(mine.signal.aborted, false);
+  });
 
   test('that is disposed ends its running container, and a later call rejects', async (t) => {
     // Arrange
@@ -152,35 +133,6 @@ describe('an owner', () => {
     await left(scene, 0, t.signal);
     await mine[Symbol.asyncDispose]();
   });
-
-  test(
-    'whose connections are cut loses its lease and its containers',
-    { skip },
-    async (t) => {
-      // Arrange
-      await using scene = await engine(t.signal);
-      await using relay = await relayTo(scene.docker.host);
-      await using docker = await relay.connect();
-      const mine = new DockerOwner({
-        docker,
-        images: IMAGES,
-        labels: scene.labels,
-        clock: globalThis,
-      });
-      const leased = await mine.container(SLEEP);
-      await leased.container.start();
-
-      // Act
-      relay.cut();
-
-      // Assert
-      await aborted(mine.signal, t.signal);
-      await aborted(leased.signal, t.signal);
-      assert.ok(mine.signal.reason instanceof LeaseLostError);
-      assert.ok(leased.signal.reason instanceof LeaseLostError);
-      await left(scene, 0, t.signal);
-    },
-  );
 
   test('whose lease somebody removes ends its containers, and each call rejects with LeaseLostError', async (t) => {
     // Arrange

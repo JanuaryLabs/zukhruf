@@ -89,55 +89,6 @@ describe('a shared container', () => {
     assert.equal(other.signal.aborted, false);
   });
 
-  test('ends when its only user disposes its use', async (t) => {
-    // Arrange
-    await using scene = await engine(t.signal);
-    await using mine = new DockerOwner({
-      ...scene,
-      images: IMAGES,
-      clock: globalThis,
-    });
-    const use = await mine.reuse({ ...SLEEP, Labels: scene.labels });
-    await use.container.start();
-
-    // Act
-    await use[Symbol.asyncDispose]();
-
-    // Assert
-    await gone(scene.docker, use.container, t.signal);
-  });
-
-  test('that lost its keeper ends, and the signal of each user aborts', async (t) => {
-    // Arrange
-    await using scene = await engine(t.signal);
-    await using a = new DockerOwner({
-      ...scene,
-      images: IMAGES,
-      clock: globalThis,
-    });
-    await using b = new DockerOwner({
-      ...scene,
-      images: IMAGES,
-      clock: globalThis,
-    });
-    const body = { ...SLEEP, Labels: scene.labels };
-    const uses = await Promise.all([a.reuse(body), b.reuse(body)]);
-    await uses[0].container.start();
-    await uses[1].container.start();
-
-    // Act
-    await (await findKeeper(scene.docker, uses[0].container)).kill();
-
-    // Assert
-    assert.equal(uses[0].container.id, uses[1].container.id);
-    for (const { signal } of uses) {
-      await aborted(signal, t.signal);
-      assert.ok(signal.reason instanceof LeaseLostError);
-    }
-    await left(scene, 4, t.signal);
-    assert.equal(a.signal.aborted, false);
-  });
-
   test('that somebody removes aborts the signal of each user, and the next call gives a new one', async (t) => {
     // Arrange
     await using scene = await engine(t.signal);

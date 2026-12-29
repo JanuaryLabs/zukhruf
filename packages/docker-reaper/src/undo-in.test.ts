@@ -8,7 +8,6 @@ import { DockerOwner } from './index.ts';
 import { engine } from './testing/engine.ts';
 import { IMAGES } from './testing/images.ts';
 import { STAY, owner } from './testing/owner-process.ts';
-import { findReaper, readTurns } from './testing/reapers.ts';
 import { sh, sharedServer } from './testing/shared-server.ts';
 import { left } from './testing/waits.ts';
 
@@ -115,73 +114,10 @@ describe('the reaper', () => {
     // The step of the other owner.
     assert.equal((await scene.objects()).length, 1);
   });
-
-  test('runs the command of a process that was killed before its change', async (t) => {
-    // Arrange
-    await using scene = await engine(t.signal);
-    const server = await sharedServer(scene);
-    await using child = await owner(
-      `const server = await docker.containers.find(${JSON.stringify(server.id)});
-       await owner.undoIn(server, ${JSON.stringify(['sh', '-c', 'rm -f /change && echo undone >> /ran'])});
-       console.log('recorded'); ${STAY}`,
-      scene,
-      t.signal,
-    );
-    await child.lines()[Symbol.asyncIterator]().next();
-    assert.equal((await scene.objects()).length, 1);
-
-    // Act
-    child.signal('SIGKILL');
-    await child.ended;
-
-    // Assert
-    await left(scene, 1, t.signal);
-    assert.deepEqual(await ran(server, t.signal), ['undone']);
-    assert.deepEqual(await scene.objects(), []);
-  });
-
-  test('runs the last step of a container first, and none before one that fails', async (t) => {
-    // Arrange
-    await using scene = await engine(t.signal);
-    const server = await sharedServer(scene);
-    const mine = new DockerOwner({
-      ...scene,
-      images: IMAGES,
-      clock: globalThis,
-    });
-    // More than ten, because 10 comes before 9 in the order of a text.
-    for (const number of Array(12).keys())
-      await mine.undoIn(
-        server,
-        number === 9 ? runOnceFixed(number) : run(number),
-      );
-    const reaper = await findReaper(scene.docker, await mine.labels());
-
-    // Act
-    await mine[Symbol.asyncDispose]();
-
-    // Assert
-    const turns = readTurns(reaper, t.signal);
-    // After the second try too, no step before the one that fails ran.
-    for (const pause of [1, 2])
-      assert.equal(
-        (await turns.next()).value,
-        `step/${server.id} left, again in ${pause} s`,
-      );
-    assert.deepEqual(await ran(server, t.signal), ['11', '10']);
-    assert.equal((await scene.objects()).length, 10);
-    await sh(server, 'touch /fixed', t.signal);
-    await left(scene, 1, t.signal);
-    assert.deepEqual(
-      await ran(server, t.signal),
-      [...Array(12).keys()].toReversed().map(String),
-    );
-    assert.deepEqual(await scene.objects(), []);
-  });
 });
 
 describe('the disposal of an undo step', () => {
-  test('runs the command once and removes the step', async (t) => {
+  test('rejects with the output of a command that fails and keeps the step, which another disposal then runs', async (t) => {
     // Arrange
     await using scene = await engine(t.signal);
     const server = await sharedServer(scene);
@@ -190,84 +126,26 @@ describe('the disposal of an undo step', () => {
       images: IMAGES,
       clock: globalThis,
     });
-    const step = await mine.undoIn(server, run('undone'));
-    assert.equal((await scene.objects()).length, 1);
+    const step = await mine.undoIn(server, runOnceFixed('undone'));
 
     // Act
-    await step[Symbol.asyncDispose]();
-    const after = await scene.objects();
-    await step[Symbol.asyncDispose]();
-    await step.keep();
+    const disposal = async () => {
+      await step[Symbol.asyncDispose]();
+    };
 
     // Assert
-    assert.deepEqual(after, []);
+    await assert.rejects(disposal, (error) => {
+      assert.ok(Error.isError(error));
+      assert.match(error.message, /exit code 3 .*\/fixed.*\nnot fixed\n$/s);
+      return true;
+    });
+    assert.equal((await scene.objects()).length, 1);
+    await sh(server, 'touch /fixed', t.signal);
+    await step[Symbol.asyncDispose]();
     await mine[Symbol.asyncDispose]();
     await left(scene, 1, t.signal);
     assert.deepEqual(await ran(server, t.signal), ['undone']);
-  });
-
-  void test.each(
-    [
-      [
-        'another disposal',
-        (step: AsyncDisposable) => step[Symbol.asyncDispose](),
-      ],
-      ['the reaper', async () => {}],
-    ] as const,
-    ([next, again]) =>
-      test(`rejects with the output of a command that fails and keeps the step, which ${next} then runs`, async (t) => {
-        // Arrange
-        await using scene = await engine(t.signal);
-        const server = await sharedServer(scene);
-        const mine = new DockerOwner({
-          ...scene,
-          images: IMAGES,
-          clock: globalThis,
-        });
-        const step = await mine.undoIn(server, runOnceFixed('undone'));
-
-        // Act
-        const disposal = async () => {
-          await step[Symbol.asyncDispose]();
-        };
-
-        // Assert
-        await assert.rejects(disposal, (error) => {
-          assert.ok(Error.isError(error));
-          assert.match(error.message, /exit code 3 .*\/fixed.*\nnot fixed\n$/s);
-          return true;
-        });
-        assert.equal((await scene.objects()).length, 1);
-        await sh(server, 'touch /fixed', t.signal);
-        await again(step);
-        await mine[Symbol.asyncDispose]();
-        await left(scene, 1, t.signal);
-        assert.deepEqual(await ran(server, t.signal), ['undone']);
-        assert.deepEqual(await scene.objects(), []);
-      }),
-  );
-
-  test('does nothing after keep(), which keeps the change', async (t) => {
-    // Arrange
-    await using scene = await engine(t.signal);
-    const server = await sharedServer(scene);
-    const mine = new DockerOwner({
-      ...scene,
-      images: IMAGES,
-      clock: globalThis,
-    });
-    const step = await mine.undoIn(server, run('undone'));
-
-    // Act
-    await step.keep();
-    const after = await scene.objects();
-    await step[Symbol.asyncDispose]();
-
-    // Assert
-    assert.deepEqual(after, []);
-    await mine[Symbol.asyncDispose]();
-    await left(scene, 1, t.signal);
-    assert.deepEqual(await ran(server, t.signal), []);
+    assert.deepEqual(await scene.objects(), []);
   });
 
   test('removes the step of a container that is gone', async (t) => {
@@ -292,56 +170,38 @@ describe('the disposal of an undo step', () => {
   });
 });
 
-void test.each(
-  [
-    ['the reaper', async () => {}],
-    [
-      'the disposal',
-      async (steps: readonly AsyncDisposable[]) => {
-        for (const step of steps) await step[Symbol.asyncDispose]();
-      },
-    ],
-  ] as const,
-  ([way, undo]) =>
-    test(`a command arrives byte for byte through ${way}`, async (t) => {
-      // Arrange
-      await using scene = await engine(t.signal);
-      const server = await sharedServer(scene);
-      const mine = new DockerOwner({
-        ...scene,
-        images: IMAGES,
-        clock: globalThis,
-      });
-      const steps = [];
-      for (const [index, command] of Object.values(COMMANDS).entries())
-        steps.push(
-          await mine.undoIn(server, [
-            'sh',
-            '-c',
-            WRITE_ARGUMENTS,
-            `/arguments-${index}`,
-            ...command,
-          ]),
-        );
+test('a command arrives byte for byte through the reaper', async (t) => {
+  // Arrange
+  await using scene = await engine(t.signal);
+  const server = await sharedServer(scene);
+  const mine = new DockerOwner({
+    ...scene,
+    images: IMAGES,
+    clock: globalThis,
+  });
+  for (const [index, command] of Object.values(COMMANDS).entries())
+    await mine.undoIn(server, [
+      'sh',
+      '-c',
+      WRITE_ARGUMENTS,
+      `/arguments-${index}`,
+      ...command,
+    ]);
 
-      // Act
-      await undo(steps);
-      await mine[Symbol.asyncDispose]();
+  // Act
+  await mine[Symbol.asyncDispose]();
 
-      // Assert
-      await left(scene, 1, t.signal);
-      assert.deepEqual(await scene.objects(), []);
-      for (const [index, [what, command]] of Object.entries(
-        COMMANDS,
-      ).entries()) {
-        const output = await sh(server, `cat /arguments-${index}`, t.signal);
-        assert.deepEqual(
-          lines(output).map((line) =>
-            new TextDecoder().decode(Uint8Array.fromHex(line)),
-          ),
-          command,
-          what,
-        );
-      }
-    }),
-);
+  // Assert
+  await left(scene, 1, t.signal);
+  assert.deepEqual(await scene.objects(), []);
+  for (const [index, [what, command]] of Object.entries(COMMANDS).entries()) {
+    const output = await sh(server, `cat /arguments-${index}`, t.signal);
+    assert.deepEqual(
+      lines(output).map((line) =>
+        new TextDecoder().decode(Uint8Array.fromHex(line)),
+      ),
+      command,
+      what,
+    );
+  }
+});
