@@ -1,5 +1,6 @@
 import { type EvlogConfig, toMiddlewareOptions } from 'evlog';
 import { type EvlogVariables, evlog } from 'evlog/hono';
+import type { BaseEvlogOptions } from 'evlog/toolkit';
 import type { Context, MiddlewareHandler, Next } from 'hono';
 import { type RequestIdVariables, requestId } from 'hono/request-id';
 import { routePath } from 'hono/route';
@@ -22,7 +23,13 @@ declare module 'hono' {
 // runs its own compose, which writes the indexes of its own list into
 // c.req.routeIndex.
 export function requestLogging(config: EvlogConfig): MiddlewareHandler {
-  const logging = evlog(toMiddlewareOptions(config));
+  const logging = evlog({
+    // evlog 2.41.0's forkBackgroundLogger() gives a log.fork() event to the
+    // plugins only when the options have an enrich or a drain, or initLogger()
+    // got a drain. A config whose sinks are all plugins has none of them.
+    enrich: () => undefined,
+    ...toMiddlewareOptions<BaseEvlogOptions>(config),
+  });
   const echoId = requestId({ generator: evlogRequestId });
   return (c: Context<EvlogVariables, string>, next) =>
     logging(c, async () => {

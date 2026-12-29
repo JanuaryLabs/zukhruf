@@ -1,5 +1,7 @@
 # Request logging is one middleware that reads the request through Hono's context storage
 
+Amended on 2026-12-29 (#11950): `clientLogs()` drops `audit` and each key that starts with `_` from a client's event, because evlog's `emit()` keeps an event that has them whatever the sampling says, and it keeps the client's `durationMs` and `duration`. `requestLogging()` gives evlog an `enrich` that does nothing when the config has none, so the event of a `log.fork()` reaches the sink plugins.
+
 Amended on 2026-12-17 (#6717) when unit 4 was built: `clientLogs({ config, budget, clock })` takes the app's evlog config, as `requestLogging(config)` does, and reads no process-wide plugin state (Ezz); its body is evlog/http's batch, an array of `{ event }`. Hono 5 resets the route index when `next()` returns (honojs/hono#4424), and its `routePath(c, -1)` names the last matched route, not the one that answered, so the route is recorded at the first write of `c.res` (Ezz). An incoming `x-request-id` that fails Hono's own check (at most 255 characters of `[\w\-=]`) is replaced by a fresh id on the response and on the wide event.
 
 Status: Accepted 2026-12-17 (backlog #6717).

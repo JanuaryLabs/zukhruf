@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { describe, test } from 'node:test';
+import { describe } from 'node:test';
 
 import {
   type ClientLogContext,
@@ -8,10 +8,13 @@ import {
   definePlugin,
   drainPlugin,
   getEnvironment,
+  initLogger,
+  toLoggerConfig,
 } from 'evlog';
 import { Hono } from 'hono';
 
 import type { Clock } from '@zukhruf/async';
+import { test } from '@zukhruf/parameterized-test';
 
 import { serverPreset } from '../index.ts';
 import { clientLogs } from './index.ts';
@@ -56,6 +59,7 @@ function serve(clock: Clock, events = 3) {
   );
   return {
     app,
+    config,
     clientEvent: (fields: Record<string, unknown> = {}) => ({
       event: {
         timestamp: '2026-12-17T09:30:00.000Z',
@@ -126,6 +130,99 @@ describe('clientLogs', () => {
       { authorization: '[REDACTED]' },
     ]);
   });
+
+  // The only test here that sets evlog's config, which is one for the whole
+  // process while the tests of this file run at the same time: a second one
+  // would replace the sampling. env keeps the service that the others read.
+  test('under a process config of 0 % info sampling, a forged audit record or keep flag stores no info event, and a secret in a stored duration is masked', async () => {
+    try {
+      const { app, config, clientEvent, clientEvents } = serve(manualClock());
+      initLogger({
+        ...toLoggerConfig(config),
+        env: getEnvironment(),
+        sampling: { rates: { info: 0 } },
+      });
+
+      const response = await send(app, [
+        clientEvent({
+          level: 'info',
+          message: 'forged audit',
+          audit: {
+            action: 'user.delete',
+            actor: { type: 'user', id: 'admin' },
+            outcome: 'success',
+          },
+        }),
+        clientEvent({
+          level: 'info',
+          message: 'forced keep',
+          _auditForceKeep: true,
+        }),
+        clientEvent({
+          message: 'sampled in',
+          duration: 'Bearer abc.def.ghijklmnop',
+        }),
+      ]);
+
+      assert.equal(response.status, 204);
+      assert.deepEqual(
+        clientEvents().map(({ message }) => message),
+        ['sampled in'],
+      );
+      assert.match(String(clientEvents()[0]?.duration), /^Bearer (?!abc)/);
+    } finally {
+      initLogger();
+    }
+  });
+
+  test('an audit record and the internal keys of evlog are not on the stored event', async () => {
+    const { app, clientEvent, clientEvents } = serve(manualClock());
+
+    await send(app, [
+      clientEvent({
+        audit: {
+          action: 'user.delete',
+          actor: { type: 'user', id: 'admin' },
+          outcome: 'success',
+        },
+        _parentRequestId: 'req-1',
+        component: 'checkout',
+      }),
+    ]);
+
+    assert.partialDeepStrictEqual(clientEvents(), [{ component: 'checkout' }]);
+    assert.deepEqual(
+      Object.keys(clientEvents()[0] ?? {}).filter(
+        (key) => key === 'audit' || key.startsWith('_'),
+      ),
+      [],
+    );
+  });
+
+  void test.each(
+    [
+      { sent: { durationMs: 1234, duration: '1.23s' } },
+      { sent: { durationMs: 1234 } },
+      { sent: { duration: '1.23s' } },
+      { sent: {} },
+    ],
+    ({ sent }) =>
+      test(`an event sent with the durations ${JSON.stringify(sent)} is stored with only those`, async () => {
+        const { app, clientEvent, clientEvents } = serve(manualClock());
+
+        await send(app, [clientEvent(sent)]);
+
+        assert.equal(clientEvents().length, 1);
+        assert.deepEqual(
+          Object.fromEntries(
+            Object.entries(clientEvents()[0] ?? {}).filter(([key]) =>
+              key.startsWith('duration'),
+            ),
+          ),
+          sent,
+        );
+      }),
+  );
 
   test('a cross-site request is refused with 403 and emits nothing', async () => {
     const { app, clientEvent, clientEvents } = serve(manualClock());

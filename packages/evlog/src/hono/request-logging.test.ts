@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict';
-import { describe, test } from 'node:test';
+import { describe } from 'node:test';
 
+import { context } from '@opentelemetry/api';
+import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks';
+import { TracerProvider } from '@opentelemetry/sdk-trace';
 import {
   type WideEvent,
   defineEvlog,
   drainPlugin,
+  enricherPlugin,
   initLogger,
   toLoggerConfig,
 } from 'evlog';
@@ -12,7 +16,10 @@ import type { EvlogVariables } from 'evlog/hono';
 import { Hono } from 'hono';
 import { contextStorage } from 'hono/context-storage';
 
+import { test } from '@zukhruf/parameterized-test';
+
 import { serverPreset } from '../index.ts';
+import { traceContext } from '../opentelemetry/index.ts';
 import { requestLogging, wideEventRoute } from './index.ts';
 
 // evlog keeps one config for the whole process (initLogger), so each test
@@ -39,6 +46,24 @@ function serve(
   app.use(contextStorage(), requestLogging(config));
   routes(app);
   return { app, events };
+}
+
+// Keeps the fork events of one operation; reached settles at the first one. The
+// tests of this file run at the same time over one process config, so another
+// test's config can bring its events here, and each config names a sink
+// 'capture', which keeps its own events out of the other tests' captures.
+function forkSink(operation: string) {
+  const forks: WideEvent[] = [];
+  const { promise: reached, resolve } = Promise.withResolvers<undefined>();
+  return {
+    forks,
+    reached,
+    drain: ({ event }: { event: WideEvent }) => {
+      if (event.operation !== operation) return;
+      forks.push(event);
+      resolve(undefined);
+    },
+  };
 }
 
 describe('requestLogging', () => {
@@ -230,6 +255,132 @@ describe('requestLogging', () => {
       assert.partialDeepStrictEqual(events, [{ status: 499, level: 'warn' }]);
     } finally {
       initLogger();
+    }
+  });
+
+  void test.each(
+    [
+      { outcome: 'settles', level: 'info', work: () => Promise.resolve() },
+      {
+        outcome: 'throws',
+        level: 'error',
+        work: () => Promise.reject(new Error('mail server down')),
+      },
+    ],
+    ({ outcome, level, work }) =>
+      test(`the event of a log.fork() whose work ${outcome} runs the enrichers and reaches each sink plugin once`, async () => {
+        try {
+          const operation = `receipt-${outcome}`;
+          const first = forkSink(operation);
+          const second = forkSink(operation);
+          const config = defineEvlog({
+            extends: serverPreset(),
+            service: 'api',
+            silent: true,
+            plugins: [
+              enricherPlugin('region', ({ event }) => {
+                event.region = 'eu-1';
+              }),
+              drainPlugin('capture', first.drain),
+              drainPlugin('second', second.drain),
+            ],
+          });
+          initLogger(toLoggerConfig(config));
+          const app = new Hono<EvlogVariables>();
+          app.use(contextStorage(), requestLogging(config));
+          let lifetime: unknown;
+          app.post('/orders', (c) => {
+            lifetime = c.var.log.fork(operation, work);
+            return c.text('ok');
+          });
+
+          await app.request('/orders', { method: 'POST' });
+          await Promise.all([first.reached, second.reached]);
+          await lifetime;
+
+          for (const { forks } of [first, second]) {
+            assert.equal(forks.length, 1);
+            assert.partialDeepStrictEqual(forks, [{ level, region: 'eu-1' }]);
+          }
+        } finally {
+          initLogger();
+        }
+      }),
+  );
+
+  test('with a drain and an enrich in the config, a log.fork() event runs that enrich and reaches the drain and the sink plugin once each', async () => {
+    try {
+      const option = forkSink('receipt-drain');
+      const plugin = forkSink('receipt-drain');
+      const config = defineEvlog({
+        extends: serverPreset(),
+        service: 'api',
+        silent: true,
+        drain: option.drain,
+        enrich: ({ event }) => {
+          event.region = 'eu-1';
+        },
+        plugins: [drainPlugin('capture', plugin.drain)],
+      });
+      initLogger(toLoggerConfig(config));
+      const app = new Hono<EvlogVariables>();
+      app.use(contextStorage(), requestLogging(config));
+      let lifetime: unknown;
+      app.post('/orders', (c) => {
+        lifetime = c.var.log.fork('receipt-drain', () => Promise.resolve());
+        return c.text('ok');
+      });
+
+      await app.request('/orders', { method: 'POST' });
+      await Promise.all([option.reached, plugin.reached]);
+      await lifetime;
+
+      for (const { forks } of [option, plugin]) {
+        assert.equal(forks.length, 1);
+        assert.partialDeepStrictEqual(forks, [{ region: 'eu-1' }]);
+      }
+    } finally {
+      initLogger();
+    }
+  });
+
+  test("with traceContext(), a log.fork() event has the ids of the request's span", async () => {
+    const provider = new TracerProvider();
+    context.setGlobalContextManager(
+      new AsyncLocalStorageContextManager().enable(),
+    );
+    try {
+      const sink = forkSink('receipt-span');
+      const config = defineEvlog({
+        extends: serverPreset(),
+        service: 'api',
+        silent: true,
+        plugins: [traceContext(), drainPlugin('capture', sink.drain)],
+      });
+      initLogger(toLoggerConfig(config));
+      const app = new Hono<EvlogVariables>();
+      app.use(contextStorage(), requestLogging(config));
+      app.post('/orders', (c) => {
+        void c.var.log.fork('receipt-span', () => Promise.resolve());
+        return c.text('ok');
+      });
+
+      const server = await provider
+        .getTracer('test')
+        .startActiveSpan('POST /orders', async (span) => {
+          await app.request('/orders', { method: 'POST' });
+          span.end();
+          return span.spanContext();
+        });
+      await sink.reached;
+
+      assert.partialDeepStrictEqual(sink.forks, [
+        { traceId: server.traceId, spanId: server.spanId },
+      ]);
+    } finally {
+      context.disable();
+      initLogger();
+      await provider.shutdown();
     }
   });
 });
