@@ -98,6 +98,8 @@ A shared container runs beside its keeper, which can use the engine. Its root ca
 | Nobody uses a container                   | The keeper gives up its name at once, looks once more for a user, and ends. The kernel ends the container with it                                                                                                                                                                                                                                                                                          |
 | A reaper was removed, or could not finish | While the owner lives, it starts a new reaper. After its end, the next reaper on the engine, of any owner, starts a new one for it, which runs its steps and removes its objects                                                                                                                                                                                                                           |
 
+The leases, the reapers and the keepers have no network, so they never wait for the engine, which sets up and removes the networks of containers one by one.
+
 ## Measured
 
 On devbox, Docker Engine 29.9.3, 2026-12-22. Reports: `~/.claude/scratch/research/owned-containers-pid-namespace.md` and `reaper-idle-shared-servers.md`.

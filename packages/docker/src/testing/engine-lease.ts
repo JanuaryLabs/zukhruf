@@ -76,7 +76,7 @@ export class EngineLease implements AsyncDisposable {
         StdinOnce: true,
         AttachStdin: true,
         Labels: labels,
-        HostConfig: { AutoRemove: true },
+        HostConfig: { AutoRemove: true, NetworkMode: 'none' },
       },
       options,
     );

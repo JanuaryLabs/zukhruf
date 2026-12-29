@@ -251,7 +251,7 @@ start_reaper() (
   # The name lets only one of two reapers succeed that come here at once. The
   # mounts of this reaper have the socket that works.
   image=$(docker container inspect --format '{{.Image}}' "$self") &&
-    reaper=$(docker container create --name "zukhruf-docker-reaper-$1" --label "${REAPER_LABEL}=$1" --env "OWNER=$1" --volumes-from "$self" --restart ${RESTART_POLICY.Name}:${RESTART_POLICY.MaximumRetryCount} --stop-signal ${STOP_SIGNAL} --entrypoint sh "$image" "$0") &&
+    reaper=$(docker container create --name "zukhruf-docker-reaper-$1" --label "${REAPER_LABEL}=$1" --env "OWNER=$1" --network none --volumes-from "$self" --restart ${RESTART_POLICY.Name}:${RESTART_POLICY.MaximumRetryCount} --stop-signal ${STOP_SIGNAL} --entrypoint sh "$image" "$0") &&
     docker container cp "$0" "$reaper:$0" &&
     docker container start "$reaper"
 )

@@ -235,7 +235,12 @@ async function createContainer(
       Healthcheck: { Test: ['NONE'] },
       Labels: { ...labels, [LEASE_LABEL]: HELD_BY_EXEC },
       // An image can have a folder of this name, and the engine takes its mode.
-      HostConfig: { AutoRemove: true, Tmpfs: { '/lease': 'mode=1777' } },
+      HostConfig: {
+        AutoRemove: true,
+        // The engine sets up and removes the networks of containers one by one.
+        NetworkMode: 'none',
+        Tmpfs: { '/lease': 'mode=1777' },
+      },
     },
     { ref: false },
   );

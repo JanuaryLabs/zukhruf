@@ -104,6 +104,8 @@ await leases.released('example-migrate', { signal });
 
 The first process of the container stays `sh` and does not become `cat`, because it must collect the ended processes of a container that joins its process namespace, and `cat` leaves each of them as a zombie.
 
+A lease has no network (`NetworkMode: none`), because the engine sets up and removes the networks of containers one by one, about 60 ms for each end. The end of 100 leases at once takes 850 ms, and took 6,020 ms on the default network (devbox, Docker Engine 29.10.1, one run each, 2026-12-29).
+
 ## Errors
 
 | Error                | When                                                                                                                                                                                          |

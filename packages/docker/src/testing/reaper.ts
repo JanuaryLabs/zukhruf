@@ -336,6 +336,7 @@ function reaperRequest(
       [SOCKET_LABEL]: socket,
     },
     HostConfig: {
+      NetworkMode: 'none',
       Mounts: [{ Type: 'bind', Source: socket, Target: SOCKET }],
     },
   };

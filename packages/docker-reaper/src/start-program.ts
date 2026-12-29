@@ -66,6 +66,9 @@ function createProgram(
       StopSignal: STOP_SIGNAL,
       HostConfig: {
         ...body.HostConfig,
+        // It uses the socket only, and the engine sets up and removes the
+        // networks of containers one by one.
+        NetworkMode: 'none',
         // `Binds` would make a folder at a path that is missing.
         Mounts: [{ Type: 'bind', Source: source, Target: ENGINE_SOCKET }],
       },
