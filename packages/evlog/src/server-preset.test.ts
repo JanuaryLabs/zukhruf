@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { describe, test } from 'node:test';
+import { describe } from 'node:test';
+import { setImmediate } from 'node:timers/promises';
 
 import {
   type WideEvent,
   defineEvlog,
   drainPlugin,
   initLogger,
+  log,
   toLoggerConfig,
   toMiddlewareOptions,
 } from 'evlog';
@@ -15,7 +17,9 @@ import { type EvlogVariables, evlog } from 'evlog/hono';
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 
-import { serverPreset } from './index.ts';
+import { test } from '@zukhruf/parameterized-test';
+
+import { serverPreset, withWideEvent } from './index.ts';
 
 // evlog keeps one config for the whole process (initLogger), so each test
 // starts its own app over a fresh config with its own capture drain, and
@@ -52,6 +56,24 @@ async function readError(missing: string): Promise<Error> {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
+}
+
+// Starts a turn of the event loop. The tests of a file run at the same time
+// and reset the process config, and a test that waits only on promise jobs
+// after this ends before another test runs.
+const ownTurn = () => setImmediate();
+
+// The least CPU time that logging the texts takes in three rounds. CPU time
+// leaves out the wait for a core on a busy machine.
+function cpuTimeOfLogging(texts: string[]): number {
+  let least = Infinity;
+  for (let round = 0; round < 3; round++) {
+    const before = process.cpuUsage();
+    for (const text of texts) log.info({ text });
+    const { user, system } = process.cpuUsage(before);
+    least = Math.min(least, user + system);
+  }
+  return least;
 }
 
 describe('serverPreset', () => {
@@ -493,6 +515,238 @@ describe('serverPreset', () => {
 
       assert.partialDeepStrictEqual(events, [
         { userAgent: { raw: safari, browser: { name: 'Safari' } } },
+      ]);
+    } finally {
+      initLogger();
+    }
+  });
+
+  void test.each(
+    [
+      ['quoted JSON', '{"password":"hunter2"}', '{"[REDACTED]}'],
+      [
+        'a snake_case key of quoted JSON',
+        '{"access_token": "hunter2", "id":7}',
+        '{"access_[REDACTED], "id":7}',
+      ],
+      [
+        'quoted JSON with an escaped quote in the value',
+        String.raw`{"password":"open\"hunter2","id":7}`,
+        '{"[REDACTED],"id":7}',
+      ],
+      [
+        'JSON inside a JSON string',
+        String.raw`{"body":"{\"password\":\"open hunter2\",\"id\":7}"}`,
+        String.raw`{"body":"{\"[REDACTED],\"id\":7}"}`,
+      ],
+      [
+        'JSON inside a JSON string with an escaped quote in the value',
+        String.raw`{\"password\":\"open\\\"hunter2\",\"id\":7}`,
+        String.raw`{\"[REDACTED],\"id\":7}`,
+      ],
+      ['a snake_case password', 'db_password=hunter2 ok', 'db_[REDACTED] ok'],
+      [
+        'a snake_case token',
+        'refresh_token=hunter2 ok',
+        'refresh_[REDACTED] ok',
+      ],
+      ['a camelCase token', 'accessToken: hunter2 ok', 'access[REDACTED] ok'],
+      ['a camelCase secret', 'clientSecret=hunter2 ok', 'client[REDACTED] ok'],
+      [
+        'a double-quoted env value',
+        'DB_PASSWORD="open hunter2" ok',
+        '[REDACTED] ok',
+      ],
+      [
+        'a single-quoted env value',
+        "DB_PASSWORD='open hunter2' ok",
+        '[REDACTED] ok',
+      ],
+      [
+        'an env value in escaped quotes',
+        String.raw`DB_PASSWORD=\"open hunter2\" ok`,
+        '[REDACTED] ok',
+      ],
+      [
+        'a query parameter, without the next one',
+        '/callback?access_token=hunter2&state=1',
+        '/callback[REDACTED]&state=1',
+      ],
+    ] as const,
+    ([name, text, masked]) =>
+      test(`the secret in free text is masked: ${name}`, () => {
+        try {
+          const { events } = serve(() => {});
+
+          log.info({ text });
+
+          assert.equal(events[0]?.text, masked);
+        } finally {
+          initLogger();
+        }
+      }),
+  );
+
+  void test.each(
+    [
+      'tokens: 5',
+      'inputTokens=5',
+      '{"inputTokens":5}',
+      'tokensPerSecond: 3',
+      'the password was changed',
+    ],
+    (text) =>
+      test(`a text with no secret stays as it is: ${text}`, () => {
+        try {
+          const { events } = serve(() => {});
+
+          log.info({ text });
+
+          assert.equal(events[0]?.text, text);
+        } finally {
+          initLogger();
+        }
+      }),
+  );
+
+  test('texts of 200,000 word characters and of 200,000 quotes take less than four times the CPU time of the same characters in 16 texts each', () => {
+    try {
+      serve(() => {});
+      const characters = ['a', '"'];
+      const parts = characters.flatMap((character) =>
+        Array.from({ length: 16 }, () => character.repeat(12_500)),
+      );
+
+      const split = cpuTimeOfLogging(parts);
+      const whole = cpuTimeOfLogging(
+        characters.map((character) => character.repeat(200_000)),
+      );
+
+      // Linear work takes the same time for both, quadratic work 16 times.
+      assert.ok(
+        whole < 4 * split,
+        `whole ${whole} µs of CPU, in 16 parts ${split} µs`,
+      );
+    } finally {
+      initLogger();
+    }
+  });
+
+  void test.each(
+    [
+      'api-key',
+      'x-api-key',
+      'X-Api-Key',
+      'X-API-KEY',
+      'x-goog-api-key',
+      'openai_api_key',
+      'OPENAI_API_KEY',
+      'openaiApiKey',
+    ],
+    (key) =>
+      test(`an API key field is masked: ${key}`, () => {
+        try {
+          const { events } = serve(() => {});
+
+          log.info({ settings: { [key]: 'k1' } });
+
+          assert.deepEqual(events[0]?.settings, { [key]: '[REDACTED]' });
+        } finally {
+          initLogger();
+        }
+      }),
+  );
+
+  test('a handler that logs a bigint answers 200 with JSON console output, and its event reaches the sink', async () => {
+    try {
+      await ownTurn();
+      const events: WideEvent[] = [];
+      const config = defineEvlog({
+        extends: serverPreset(),
+        service: 'api',
+        pretty: false,
+        plugins: [
+          drainPlugin('capture', ({ event }) => {
+            events.push(event);
+          }),
+        ],
+      });
+      initLogger(toLoggerConfig(config));
+      const app = new Hono<EvlogVariables>();
+      app.use(evlog(toMiddlewareOptions(config)));
+      app.get('/order', (c) => {
+        c.var.log.set({ orderId: 9007199254740993n });
+        return c.text('ok');
+      });
+
+      const response = await app.request('/order');
+
+      assert.equal(response.status, 200);
+      assert.partialDeepStrictEqual(events, [
+        { status: 200, orderId: '9007199254740993' },
+      ]);
+    } finally {
+      initLogger();
+    }
+  });
+
+  test('a bigint of a request, of a bare log call and of withWideEvent() work is its decimal string at every depth', async () => {
+    try {
+      await ownTurn();
+      const order: Record<string, unknown> = {
+        id: 10n,
+        lines: [11n, { product: { id: 12n } }],
+      };
+      order.parent = order;
+      const { app, events } = serve((app) => {
+        app.get('/order', (c) => {
+          c.var.log.set({ order });
+          return c.text('ok');
+        });
+      });
+
+      await app.request('/order');
+      log.info({ order });
+      await withWideEvent('order.import', async (work) => {
+        work.set({ order });
+      });
+
+      const written = { id: '10', lines: ['11', { product: { id: '12' } }] };
+      assert.partialDeepStrictEqual(events, [
+        { path: '/order', order: written },
+        { order: written },
+        { path: 'order.import', order: written },
+      ]);
+      assert.equal(order.id, 10n);
+    } finally {
+      initLogger();
+    }
+  });
+
+  test('a secret that a request header brings through the default enrichers is masked, and the parsed user agent stays', async () => {
+    try {
+      await ownTurn();
+      const { app, events } = serve((app) => {
+        app.get('/', (c) => c.text('ok'));
+      });
+
+      await app.request('/', {
+        headers: {
+          'user-agent':
+            'Mozilla/5.0 (Windows NT 10.0) Chrome/120.0.0.0 password=hunter2 ann@example.com',
+          tracestate: 'vendor=password=hunter2',
+        },
+      });
+
+      assert.doesNotMatch(JSON.stringify(events), /hunter2|ann@example/);
+      assert.partialDeepStrictEqual(events, [
+        {
+          userAgent: {
+            browser: { name: 'Chrome', version: '120.0.0.0' },
+            os: { name: 'Windows', version: '10.0' },
+            device: { type: 'desktop' },
+          },
+        },
       ]);
     } finally {
       initLogger();
