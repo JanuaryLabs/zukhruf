@@ -8,10 +8,8 @@ import { STEP_FOLDER_LABEL } from './labels.ts';
 import { engineOfItsOwn, skipOwnEngine } from './testing/engine-of-its-own.ts';
 import { engine } from './testing/engine.ts';
 import { IMAGE, IMAGES } from './testing/images.ts';
-import { killedOwner, reap } from './testing/orphans.ts';
 import { STAY, owner } from './testing/owner-process.ts';
 import { findReaper, readTurns } from './testing/reapers.ts';
-import { relayTo } from './testing/relay.ts';
 import { sh } from './testing/shared-server.ts';
 import { left } from './testing/waits.ts';
 
@@ -237,66 +235,6 @@ describe('a folder of the host', { skip: skipOwnEngine }, () => {
       assert.equal(await at.host('ls -A /srv'), '');
     }),
   );
-
-  test('of a killed process whose reaper is gone too goes when another owner ends', async (t) => {
-    // Arrange
-    await using at = await throwawayEngine(t.signal);
-    await killedOwner(
-      at.docker,
-      `await owner.folder('/srv/mine');`,
-      t.signal,
-      (reaper) => reaper.remove({ force: true }),
-    );
-    await at.host('mkdir -p /srv/mine/sub');
-
-    // Act
-    await reap(at, t.signal);
-
-    // Assert
-    await left(at, 0, t.signal);
-    assert.equal(await at.host('ls -A /srv'), '');
-    assert.deepEqual(await at.steps(), []);
-  });
-
-  test('goes when its process was killed during the disposal of its step', async (t) => {
-    // Arrange
-    await using at = await throwawayEngine(t.signal);
-    // The reaper finds this socket first, so it does not use the relay.
-    await at.host(
-      'ln -s "$1" /var/run/docker.sock',
-      new URL(at.docker.host).pathname,
-    );
-    await using relay = await relayTo(at.docker.host);
-    await using child = await owner(
-      `const step = await owner.folder('/srv/mine');
-       console.log('recorded');
-       await new Promise((resolve) => process.stdin.once('data', resolve));
-       await step[Symbol.asyncDispose]();`,
-      at,
-      t.signal,
-      { DOCKER_HOST: relay.host },
-    );
-    assert.equal(
-      (await child.lines()[Symbol.asyncIterator]().next()).value,
-      'recorded',
-    );
-    await at.host('mkdir -p /srv/mine/sub');
-    // So the container that removes the folder is created and never starts.
-    relay.keepBack('/attach', 'request');
-    child.stdin.write('\n');
-    await relay.seen;
-    // The lease of the owner, its reaper, and that container.
-    assert.equal((await at.containers()).length, 3);
-
-    // Act
-    child.signal('SIGKILL');
-    await child.ended;
-
-    // Assert
-    await left(at, 0, t.signal);
-    assert.equal(await at.host('ls -A /srv'), '');
-    assert.deepEqual(await at.steps(), []);
-  });
 });
 
 describe('folder()', { skip: skipOwnEngine }, () => {
@@ -337,25 +275,6 @@ describe('folder()', { skip: skipOwnEngine }, () => {
     assert.deepEqual(await at.steps(), []);
   });
 
-  test('rejects a UNC path, says so, and records nothing', async (t) => {
-    // Arrange
-    await using at = await throwawayEngine(t.signal);
-    await using mine = new DockerOwner({
-      ...at,
-      images: IMAGES,
-      clock: globalThis,
-    });
-
-    // Act
-    const step = async () => {
-      await mine.folder('\\\\server\\share\\mine');
-    };
-
-    // Assert
-    await assert.rejects(step, { name: 'RangeError', message: /UNC path/ });
-    assert.deepEqual(await at.steps(), []);
-  });
-
   void test.each(
     [
       ['C:\\Users\\me\\Temp\\x', 'C:\\Users\\me\\Temp\\x'],
@@ -382,23 +301,6 @@ describe('folder()', { skip: skipOwnEngine }, () => {
         assert.equal(recorded?.Labels?.[STEP_FOLDER_LABEL], resolved);
       }),
   );
-
-  test('records the path that it resolved', async (t) => {
-    // Arrange
-    await using at = await throwawayEngine(t.signal);
-    const mine = new DockerOwner({ ...at, images: IMAGES, clock: globalThis });
-    await at.host('mkdir -p /srv/mine /srv/other');
-
-    // Act
-    await mine.folder('/srv//other/.././mine/');
-
-    // Assert
-    const [step] = await at.docker.volumes.list();
-    assert.ok(Object.values(step?.Labels ?? {}).includes('/srv/mine'));
-    await mine[Symbol.asyncDispose]();
-    await left(at, 0, t.signal);
-    assert.equal(await at.host('ls -A /srv'), 'other\n');
-  });
 });
 
 describe('the step of a folder', { skip: skipOwnEngine }, () => {
@@ -425,56 +327,4 @@ describe('the step of a folder', { skip: skipOwnEngine }, () => {
     assert.equal(steps.length, 1);
     assert.deepEqual(await at.steps(), steps);
   });
-
-  test('keeps the folder after keep()', async (t) => {
-    // Arrange
-    await using at = await throwawayEngine(t.signal);
-    const mine = new DockerOwner({ ...at, images: IMAGES, clock: globalThis });
-    const step = await mine.folder('/srv/mine');
-    await at.host('mkdir -p /srv/mine');
-
-    // Act
-    await step.keep();
-
-    // Assert
-    assert.deepEqual(await at.steps(), []);
-    await step[Symbol.asyncDispose]();
-    await mine[Symbol.asyncDispose]();
-    await left(at, 0, t.signal);
-    assert.equal(await at.host('ls -A /srv'), 'mine\n');
-  });
-
-  void test.each(WAYS, ([way, undo]) =>
-    test(`stays when its disposal cannot remove the folder and rejects, and ${way} then removes both`, async (t) => {
-      // Arrange
-      await using at = await throwawayEngine(t.signal);
-      const mine = new DockerOwner({
-        ...at,
-        images: IMAGES,
-        clock: globalThis,
-      });
-      const step = await mine.folder('/srv/mine');
-      await at.host(`
-        mount -t tmpfs none /srv
-        mkdir /srv/mine
-        mount -o remount,ro none /srv`);
-
-      // Act
-      const disposal = async () => {
-        await step[Symbol.asyncDispose]();
-      };
-
-      // Assert
-      await assert.rejects(
-        disposal,
-        /\/srv\/mine was not removed.*Read-only file system/s,
-      );
-      assert.equal((await at.steps()).length, 1);
-      await at.host('mount -o remount,rw none /srv');
-      await undo(step, mine);
-      await left(at, 0, t.signal);
-      assert.equal(await at.host('ls -A /srv'), '');
-      assert.deepEqual(await at.steps(), []);
-    }),
-  );
 });

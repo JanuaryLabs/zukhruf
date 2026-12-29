@@ -1,6 +1,11 @@
 import { randomUUID } from 'node:crypto';
 
-import { type ContainerSummary, Docker } from '@zukhruf/docker';
+import {
+  type ContainerSummary,
+  Docker,
+  type HostConfig,
+} from '@zukhruf/docker';
+import { DockerLeases } from '@zukhruf/docker-lease';
 
 import { IMAGES } from './images.ts';
 import { TEST_LABEL } from './labels.ts';
@@ -26,6 +31,10 @@ export async function engine(signal: AbortSignal) {
   for (const image of Object.values(IMAGES))
     if ((await docker.images.inspect(image, { signal })) === undefined)
       await docker.images.pull(image, { signal });
+  // Without TEST_LABEL, because it is none of the containers that a test counts.
+  const lease = await new DockerLeases({ docker, image: IMAGES.lease }).hold({
+    signal,
+  });
   const run = randomUUID();
   const labels = { [TEST_LABEL]: run };
   const filters = { label: [`${TEST_LABEL}=${run}`] };
@@ -38,6 +47,11 @@ export async function engine(signal: AbortSignal) {
     docker,
     run,
     labels,
+    /** Ends a container with this process, also after a SIGKILL. */
+    withProcess: {
+      AutoRemove: true,
+      PidMode: `container:${lease.id}`,
+    } satisfies HostConfig,
     containers,
     /** What is left of the kinds that have no process. */
     objects: async () => [
@@ -56,6 +70,7 @@ export async function engine(signal: AbortSignal) {
         await (await docker.networks.find(Id))?.remove();
       for (const { Id } of await images())
         await docker.images.remove(Id, { force: true });
+      await lease[Symbol.asyncDispose]();
       await docker[Symbol.asyncDispose]();
     },
   };

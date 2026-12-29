@@ -64,7 +64,7 @@ The reaper removes the folder after the containers of the owner, which can write
 A step is a command that the reaper runs in a container when the process ended first.
 
 ```ts
-await using step = await owner.undoIn(server, [
+await using step = await owner.undoIn(server.container, [
   'sh',
   '-c',
   'dropdb --if-exists --force test_42',
@@ -122,6 +122,7 @@ On devbox, Docker Engine 29.9.3, 2026-12-22. Reports: `~/.claude/scratch/researc
 - The client `docker` must live longer than the owner. A call that waits keeps the process running until it settles. Leases, containers and everything in the background do not.
 - `HostConfig.Init` has no effect in the namespace of a lease. Inside the container, process 1 is the lease. The shell of the lease reaps the orphans: 1,000 of them left no zombie.
 - A reaper works for at most 10 minutes after its owner ended. For what is left then, the next reaper on the engine starts a new one. No single call has a time limit.
+- An undo step of a stopped container waits, because no command runs in it. The next reaper on the engine undoes the change once the container runs again, and removes the step once the container is gone.
 - A reaper that left something keeps its stopped container, and its log names each object with the last answer of the engine. A later reaper of the same owner takes its place, and goes with the last leftover.
 - An image tag has no label, so `labels()` does not cover it.
 

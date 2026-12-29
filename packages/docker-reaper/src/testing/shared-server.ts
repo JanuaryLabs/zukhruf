@@ -1,15 +1,20 @@
 import assert from 'node:assert/strict';
 
-import type { Container, Docker } from '@zukhruf/docker';
+import type { Container } from '@zukhruf/docker';
 
+import type { Scene } from './engine.ts';
 import { SLEEP } from './images.ts';
 
 /** A container that runs and belongs to no owner, as one that many processes share. */
 export async function sharedServer(
-  { docker, labels }: { docker: Docker; labels: Record<string, string> },
+  { docker, labels, withProcess }: Scene,
   body: { Image: string; Env?: string[]; Cmd?: string[] } = SLEEP,
 ) {
-  const container = await docker.containers.create({ ...body, Labels: labels });
+  const container = await docker.containers.create({
+    ...body,
+    Labels: labels,
+    HostConfig: withProcess,
+  });
   await container.start();
   return container;
 }

@@ -5,6 +5,7 @@ import {
   type Container,
   type ContainerCreateRequest,
   ContainerNotFoundError,
+  ContainerRunningError,
   type Docker,
   DockerEngineError,
   NameConflictError,
@@ -75,8 +76,13 @@ export async function reuseContainer(
         if (container === undefined) continue;
         return new ContainerUse(container, keeper, lease, ended, options.clock);
       } catch (error) {
-        // The keeper or the container went between two steps.
-        if (!(error instanceof ContainerNotFoundError)) throw error;
+        // The keeper or the container went between two steps, or one that had
+        // ended runs again.
+        if (
+          !(error instanceof ContainerNotFoundError) &&
+          !(error instanceof ContainerRunningError)
+        )
+          throw error;
       }
     }
   } catch (error) {

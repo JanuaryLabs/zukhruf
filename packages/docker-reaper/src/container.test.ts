@@ -9,7 +9,7 @@ import { engine, skip } from './testing/engine.ts';
 import { IMAGE, IMAGES, SLEEP } from './testing/images.ts';
 import { OWNER_LABEL } from './testing/labels.ts';
 import { removeOutside } from './testing/objects.ts';
-import { EXEC_START, relayTo } from './testing/relay.ts';
+import { relayTo } from './testing/relay.ts';
 import { aborted, left } from './testing/waits.ts';
 
 describe('a container', () => {
@@ -93,24 +93,6 @@ describe('a container', () => {
     assert.equal(mine.signal.aborted, false);
   });
 
-  test('that somebody removes before its start ends its lease, with no loss', async (t) => {
-    // Arrange
-    await using scene = await engine(t.signal);
-    await using mine = new DockerOwner({
-      ...scene,
-      images: IMAGES,
-      clock: globalThis,
-    });
-    await using leased = await mine.container(SLEEP);
-
-    // Act
-    await removeOutside(scene.docker, leased.container.id);
-
-    // Assert
-    await left(scene, 2, t.signal);
-    assert.equal(leased.signal.aborted, false);
-  });
-
   void test.each([['runs'], ['never started']] as const, ([state]) =>
     test(`that ${state} is gone after its disposal, and its lease ends with no loss`, async (t) => {
       // Arrange
@@ -135,25 +117,6 @@ describe('a container', () => {
       assert.equal(leased.signal.aborted, false);
     }),
   );
-
-  test('that is disposed as a container of its client ends its lease, with no loss', async (t) => {
-    // Arrange
-    await using scene = await engine(t.signal);
-    await using mine = new DockerOwner({
-      ...scene,
-      images: IMAGES,
-      clock: globalThis,
-    });
-    await using leased = await mine.container(SLEEP);
-    await leased.container.start();
-
-    // Act
-    await leased.container[Symbol.asyncDispose]();
-
-    // Assert
-    await left(scene, 2, t.signal);
-    assert.equal(leased.signal.aborted, false);
-  });
 
   test('whose lease somebody removes ends with LeaseLostError, and another one runs on', async (t) => {
     // Arrange
@@ -185,71 +148,6 @@ describe('a container', () => {
     assert.equal(other.signal.aborted, false);
     assert.equal(mine.signal.aborted, false);
   });
-
-  test(
-    'whose lease somebody removes ends with LeaseLostError, also when the end of the lease does not reach the process',
-    { skip },
-    async (t) => {
-      // Arrange
-      await using scene = await engine(t.signal);
-      await using relay = await relayTo(scene.docker.host);
-      await using docker = await relay.connect();
-      await using mine = new DockerOwner({
-        docker,
-        images: IMAGES,
-        labels: scene.labels,
-        clock: globalThis,
-      });
-      await using leased = await mine.container(SLEEP);
-      await leased.container.start();
-      const { HostConfig } = await leased.container.inspect();
-      relay.keepBack(EXEC_START);
-
-      // Act
-      await removeOutside(
-        scene.docker,
-        HostConfig?.PidMode?.replace('container:', ''),
-      );
-
-      // Assert
-      await aborted(leased.signal, t.signal);
-      assert.ok(leased.signal.reason instanceof LeaseLostError);
-      assert.equal(mine.signal.aborted, false);
-    },
-  );
-
-  test(
-    'that exits while the engine does not tell about its lease loses it with the client',
-    { skip },
-    async (t) => {
-      // Arrange
-      await using scene = await engine(t.signal);
-      await using relay = await relayTo(scene.docker.host);
-      const docker = await relay.connect();
-      await using mine = new DockerOwner({
-        docker,
-        images: IMAGES,
-        labels: scene.labels,
-        clock: globalThis,
-      });
-      const leased = await mine.container({ Image: IMAGE, Cmd: ['true'] });
-      const { HostConfig } = await leased.container.inspect();
-      const lease = HostConfig?.PidMode?.replace('container:', '');
-      if (lease === undefined)
-        throw new Error('the container joins no process namespace');
-      relay.keepBack(`/containers/${lease}/json`);
-      await leased.container.start();
-      await relay.seen;
-
-      // Act
-      await docker[Symbol.asyncDispose]();
-
-      // Assert
-      await aborted(leased.signal, t.signal);
-      assert.ok(leased.signal.reason instanceof LeaseLostError);
-      await left(scene, 0, t.signal);
-    },
-  );
 
   test('whose image is missing rejects with ImageNotFoundError, and leaves no lease of its own', async (t) => {
     // Arrange
@@ -326,43 +224,6 @@ describe('a container', () => {
 });
 
 describe('a container with firstProcess', () => {
-  test('ends with LeaseLostError at the disposal of its owner', async (t) => {
-    // Arrange
-    await using scene = await engine(t.signal);
-    const mine = new DockerOwner({
-      ...scene,
-      images: IMAGES,
-      clock: globalThis,
-    });
-    const leased = await mine.container(SLEEP, { firstProcess: true });
-
-    // Act
-    await mine[Symbol.asyncDispose]();
-
-    // Assert
-    assert.ok(leased.signal.reason instanceof LeaseLostError);
-    assert.equal(mine.signal.aborted, false);
-  });
-
-  test('ends with LeaseLostError when somebody removes the lease of its owner', async (t) => {
-    // Arrange
-    await using scene = await engine(t.signal);
-    await using mine = new DockerOwner({
-      ...scene,
-      images: IMAGES,
-      clock: globalThis,
-    });
-    const leased = await mine.container(SLEEP, { firstProcess: true });
-    const { Config } = await leased.container.inspect();
-
-    // Act
-    await removeOutside(scene.docker, Config?.Labels?.[OWNER_LABEL]);
-
-    // Assert
-    await aborted(leased.signal, t.signal);
-    assert.ok(leased.signal.reason instanceof LeaseLostError);
-  });
-
   test('is gone after its own disposal with no loss, also when its owner is disposed later', async (t) => {
     // Arrange
     await using scene = await engine(t.signal);

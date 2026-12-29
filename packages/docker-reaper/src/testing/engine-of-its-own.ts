@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { type ContainerSummary, Docker } from '@zukhruf/docker';
 import { TemporaryFiles } from '@zukhruf/fs';
 
-import { skip } from './engine.ts';
+import { type Scene, skip } from './engine.ts';
 import { IMAGES } from './images.ts';
 
 const DIND_IMAGE = 'docker:29.9.3-dind';
@@ -22,7 +22,7 @@ export const skipOwnEngine =
  * The socket is in `directory`, by default a new one that goes with the engine.
  */
 export async function engineOfItsOwn(
-  { docker, labels }: { docker: Docker; labels: Record<string, string> },
+  { docker, labels, withProcess }: Scene,
   {
     directory,
     mountedAt,
@@ -43,10 +43,9 @@ export async function engineOfItsOwn(
     Entrypoint: ['sleep'],
     Cmd: ['infinity'],
     Labels: labels,
-    // Init collects the killed daemon, else its pid stays.
     HostConfig: {
+      ...withProcess,
       Privileged: true,
-      Init: true,
       Binds: [`${folder}:${mount}`, ...binds],
     },
   });

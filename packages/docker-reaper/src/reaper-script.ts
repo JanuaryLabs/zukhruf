@@ -130,8 +130,19 @@ $ids
 END
 }
 
+# stopped <container>
+# Whether it stays on the engine and does not run, so that no command can run in
+# it. One with AutoRemove is about to go, and its end is the end of its steps.
+stopped() {
+  state=$(docker container inspect --format '{{.State.Status}} {{.HostConfig.AutoRemove}}' "$1") || return
+  case $state in 'exited false'|'created false'|'dead false') return 0 ;; esac
+  return 1
+}
+
 # undo <container>
-# Runs the undo steps of $OWNER in it, the last one first, until one fails.
+# Runs the undo steps of $OWNER in it, the last one first, until one fails. The
+# steps of a stopped container stay for a later reaper: the container can start
+# again with the change in it.
 undo() {
   container=$1
   echo "$container" > holders
@@ -142,7 +153,10 @@ undo() {
     command=$(docker volume inspect --format '{{index .Labels "${STEP_COMMAND_LABEL}"}}' "$step" && echo x) || exit
     eval "set -- ${'$'}{command%??}"
     # A container that is gone took the change with it.
-    docker exec "$container" "$@" || { found=$(docker container ls --all --quiet --filter "id=$container") && [ -z "$found" ]; } || exit
+    docker exec "$container" "$@" || { found=$(docker container ls --all --quiet --filter "id=$container") && [ -z "$found" ]; } || {
+      stopped "$container" && exit 0
+      exit 1
+    }
     docker volume rm "$step" || exit
   done
 }
@@ -203,12 +217,16 @@ sweep() (
 )
 
 # Each owner that an object other than an image names, or a reaper that ended or
-# never started. One that runs works, and one that removes itself left nothing.
+# never started. One that runs works, and one that removes itself left nothing
+# but steps of stopped containers, which name no owner until they can run.
 owners() {
   docker container ls --all --filter label=${OWNER_LABEL} --format '{{.Label "${OWNER_LABEL}"}}'
   docker network ls --filter label=${OWNER_LABEL} --format '{{.Label "${OWNER_LABEL}"}}'
   docker volume ls --filter label=${OWNER_LABEL} --format '{{.Label "${OWNER_LABEL}"}}'
-  docker volume ls --filter label=${STEP_LABEL} --format '{{.Label "${STEP_LABEL}"}}'
+  idle=$(docker container ls --all --no-trunc --quiet --filter status=exited --filter status=created --filter status=dead) &&
+    docker volume ls --filter label=${STEP_LABEL} --format '{{.Label "${STEP_LABEL}"}} {{.Label "${STEP_CONTAINER_LABEL}"}}' | while read -r owner container; do
+      [ -n "$container" ] && echo "$idle" | grep -qxF "$container" || echo "$owner"
+    done
   docker container ls --all --filter status=created --filter status=exited --filter label=${REAPER_LABEL} --format '{{.Label "${REAPER_LABEL}"}}'
 }
 

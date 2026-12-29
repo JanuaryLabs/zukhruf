@@ -1,4 +1,4 @@
-import { EventEmitter, once } from 'node:events';
+import { once } from 'node:events';
 import { type Socket, connect as connectSocket, createServer } from 'node:net';
 import { join } from 'node:path';
 
@@ -15,8 +15,7 @@ type Hold = 'request' | 'answer' | 'output';
  * `pass()`. With `hold: 'output'`, the first chunk still passes: it is the
  * answer that opens an attach. With `hold: 'request'`, the engine gets the
  * request only at `pass()`, also when its client is gone by then. `seen`
- * resolves when the engine has sent such an answer, or the client such a request,
- * and `kept()` counts the connections with one.
+ * resolves when the engine has sent such an answer, or the client such a request.
  * Its socket is in `directory`, by default a new one that goes with the relay.
  */
 export async function relayTo(engineHost: string, directory?: string) {
@@ -28,10 +27,6 @@ export async function relayTo(engineHost: string, directory?: string) {
   const seen = new Latch();
   const passed = new Latch();
   const sockets = new Set<Socket>();
-  const kept = new Set<Socket>();
-  const cuts = new Set<(marker: string) => void>();
-  const requests = new Set<() => string>();
-  const arrivals = new EventEmitter();
   // An attach with no input ends its side at once, and the output still comes.
   const server = createServer({ allowHalfOpen: true }, (client) => {
     const target = connectSocket(new URL(engineHost).pathname);
@@ -44,12 +39,6 @@ export async function relayTo(engineHost: string, directory?: string) {
     }
     let sent = '';
     let opened = false;
-    requests.add(() => sent);
-    cuts.add((marker) => {
-      if (!sent.includes(marker)) return;
-      client.destroy();
-      target.destroy();
-    });
     const isKept = () => markers.keys().some((marker) => sent.includes(marker));
     const holds = (kind: Hold) =>
       markers
@@ -58,12 +47,10 @@ export async function relayTo(engineHost: string, directory?: string) {
     const opens = () => !opened && holds('output');
     client.on('data', (chunk: Buffer) => {
       sent += chunk.toString('latin1');
-      arrivals.emit('request');
       if (!holds('request')) {
         target.write(chunk);
         return;
       }
-      kept.add(client);
       seen.open();
       void passed.wait().then(() => target.write(chunk));
     });
@@ -73,7 +60,6 @@ export async function relayTo(engineHost: string, directory?: string) {
         client.write(chunk);
         return;
       }
-      kept.add(client);
       seen.open();
       void passed.wait().then(() => client.write(chunk));
     });
@@ -102,23 +88,14 @@ export async function relayTo(engineHost: string, directory?: string) {
     keepBack: (marker: string, hold: Hold = 'answer') =>
       void markers.set(marker, hold),
     seen: seen.wait(),
-    kept: () => kept.size,
-    /** Resolves when a client has sent `marker`, before or after the call. */
-    async sent(marker: string, signal: AbortSignal) {
-      while (![...requests].some((request) => request().includes(marker)))
-        await once(arrivals, 'request', { signal });
-    },
     pass: () => passed.open(),
-    /** Ends each open connection whose client sent `marker`, by default all. */
-    cut: (marker = '') => {
-      for (const cut of cuts) cut(marker);
+    /** Ends each open connection. */
+    cut: () => {
+      for (const socket of sockets) socket.destroy();
     },
     [Symbol.asyncDispose]: () => disposal.disposeAsync(),
   };
 }
-
-/** What only the start of the exec that holds a lease has in its request. */
-export const EXEC_START = '/exec/';
 
 /** Only the attach to a reaper has no input. */
 export const REAPER_ATTACH = 'stdin=0';

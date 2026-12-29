@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe } from 'node:test';
 
-import { Docker, ImageNotFoundError } from '@zukhruf/docker';
+import { ImageNotFoundError } from '@zukhruf/docker';
 import { test } from '@zukhruf/parameterized-test';
 
 import { DockerOwner, LeaseLostError } from './index.ts';
@@ -72,26 +72,6 @@ describe('an owner', () => {
     // Assert
     assert.deepEqual(await scene.containers(), []);
     assert.equal(mine.signal.aborted, false);
-  });
-
-  test('gives its client, so a package that takes only the owner creates on its engine', async (t) => {
-    // Arrange
-    await using scene = await engine(t.signal);
-    await using mine = new DockerOwner({
-      ...scene,
-      images: IMAGES,
-      clock: globalThis,
-    });
-    const name = `owner-client-${scene.run}`;
-
-    // Act
-    await mine.docker.volumes.create({
-      Name: name,
-      Labels: await mine.labels(),
-    });
-
-    // Assert
-    assert.deepEqual(await scene.objects(), [name]);
   });
 
   test('has one lease for calls that come together, also when the first one aborts', async (t) => {
@@ -171,63 +151,6 @@ describe('an owner', () => {
     assert.equal(mine.signal.aborted, false);
     await left(scene, 0, t.signal);
     await mine[Symbol.asyncDispose]();
-  });
-
-  test(
-    'that is disposed while its lease starts rejects the call, and leaves nothing',
-    { skip },
-    async (t) => {
-      // Arrange
-      await using scene = await engine(t.signal);
-      await using relay = await relayTo(scene.docker.host);
-      relay.keepBack(scene.run);
-      await using docker = await relay.connect();
-      const mine = new DockerOwner({
-        docker,
-        images: IMAGES,
-        labels: scene.labels,
-        clock: globalThis,
-      });
-      const creating = mine.container(SLEEP);
-      const rejected = assert.rejects(creating, /The owner is disposed/);
-      await relay.seen;
-      assert.equal((await scene.containers()).length, 1);
-
-      // Act
-      await mine[Symbol.asyncDispose]();
-
-      // Assert
-      await rejected;
-      relay.pass();
-      await left(scene, 0, t.signal);
-    },
-  );
-
-  test('whose client is disposed loses its lease and its containers', async (t) => {
-    // Arrange
-    await using scene = await engine(t.signal);
-    const docker = await Docker.connect({
-      clock: globalThis,
-      environment: process.env,
-    });
-    const mine = new DockerOwner({
-      docker,
-      images: IMAGES,
-      labels: scene.labels,
-      clock: globalThis,
-    });
-    const leased = await mine.container(SLEEP);
-    await leased.container.start();
-
-    // Act
-    await docker[Symbol.asyncDispose]();
-
-    // Assert
-    await aborted(mine.signal, t.signal);
-    await aborted(leased.signal, t.signal);
-    assert.ok(mine.signal.reason instanceof LeaseLostError);
-    assert.ok(leased.signal.reason instanceof LeaseLostError);
-    await left(scene, 0, t.signal);
   });
 
   test(

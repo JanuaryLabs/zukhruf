@@ -7,7 +7,7 @@ import { IMAGES } from './images.ts';
 import { OWNER_LABEL, REAPER_LABEL } from './labels.ts';
 
 /** The id of the owner that gave `Labels`. */
-export function ownerId(Labels: Readonly<Record<string, string>>): string {
+function ownerId(Labels: Readonly<Record<string, string>>): string {
   const id = Labels[OWNER_LABEL];
   if (id === undefined) throw new Error('the labels name no owner');
   return id;

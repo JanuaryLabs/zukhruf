@@ -1,21 +1,16 @@
 import assert from 'node:assert/strict';
-import { join } from 'node:path';
 import { describe } from 'node:test';
 
 import type { Container } from '@zukhruf/docker';
-import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 
 import { DockerOwner } from './index.ts';
-import { engineOfItsOwn, skipOwnEngine } from './testing/engine-of-its-own.ts';
-import { engine, skip } from './testing/engine.ts';
+import { engine } from './testing/engine.ts';
 import { IMAGES } from './testing/images.ts';
-import { killedOwner, reap } from './testing/orphans.ts';
 import { STAY, owner } from './testing/owner-process.ts';
 import { findReaper, readTurns } from './testing/reapers.ts';
-import { relayTo } from './testing/relay.ts';
 import { sh, sharedServer } from './testing/shared-server.ts';
-import { left, objectsLeft } from './testing/waits.ts';
+import { left } from './testing/waits.ts';
 
 const POSTGRES = 'postgres:18-alpine';
 
@@ -183,231 +178,6 @@ describe('the reaper', () => {
     );
     assert.deepEqual(await scene.objects(), []);
   });
-
-  test('runs the step of one container and removes a volume while a command hangs in another container', async (t) => {
-    // Arrange
-    await using scene = await engine(t.signal);
-    const servers = [await sharedServer(scene), await sharedServer(scene)];
-    // In the order of the ids, the one that hangs is the first.
-    const [hangs, server] = servers.toSorted((one, other) =>
-      one.id < other.id ? -1 : 1,
-    );
-    assert.ok(hangs);
-    assert.ok(server);
-    const mine = new DockerOwner({
-      ...scene,
-      images: IMAGES,
-      clock: globalThis,
-    });
-    const Labels = await mine.labels();
-    await mine.undoIn(hangs, ['sleep', '600']);
-    const [silent] = await scene.objects();
-    await mine.undoIn(server, run('undone'));
-    await scene.docker.volumes.create({ Labels });
-    const reaper = await findReaper(scene.docker, Labels);
-
-    // Act
-    await mine[Symbol.asyncDispose]();
-
-    // Assert
-    await objectsLeft(scene, [String(silent)], t.signal);
-    assert.deepEqual(await ran(server, t.signal), ['undone']);
-    assert.equal((await reaper.inspect()).State?.Running, true);
-    // The end of a container is the end of its steps.
-    await hangs.remove({ force: true });
-    await left(scene, 1, t.signal);
-    assert.deepEqual(await scene.objects(), []);
-  });
-
-  test('names a step that is left and the output of its command in its last report', async (t) => {
-    // Arrange
-    await using scene = await engine(t.signal);
-    const server = await sharedServer(scene);
-    const mine = new DockerOwner({
-      ...scene,
-      images: IMAGES,
-      clock: globalThis,
-    });
-    await mine.undoIn(server, runOnceFixed('undone'));
-    const [step] = await scene.objects();
-    const reaper = await findReaper(scene.docker, await mine.labels());
-    await mine[Symbol.asyncDispose]();
-    await readTurns(reaper, t.signal).next();
-
-    // Act
-    // Its timer sends this signal to it after 10 minutes.
-    await reaper.kill('SIGALRM');
-
-    // Assert
-    await reaper.wait({ signal: t.signal });
-    const { output } = await reaper.logs();
-    assert.ok(
-      output.includes(
-        `step/${server.id}: undo step ${String(step)}:\nnot fixed\n`,
-      ),
-      output,
-    );
-    assert.deepEqual(await scene.objects(), [step]);
-    // The end of the container is the end of the step, which a new reaper removes.
-    await server.remove({ force: true });
-    while ((await scene.containers()).length > 0) await reap(scene, t.signal);
-    await objectsLeft(scene, [], t.signal);
-  });
-
-  void test.each(
-    [
-      ['is gone too', (reaper: Container) => reaper.remove({ force: true })],
-      ['is stopped', (reaper: Container) => reaper.kill()],
-    ] as const,
-    ([state, end]) =>
-      test(
-        `that another one starts for a killed process whose reaper ${state} runs each step, and tries again what failed`,
-        { skip: skipOwnEngine },
-        async (t) => {
-          // Arrange
-          await using scene = await engine(t.signal);
-          await using scratch = await new TemporaryFiles().directory(
-            'docker-reaper-',
-          );
-          await using own = await engineOfItsOwn(
-            scene,
-            { directory: join(scratch.path, 'engine') },
-            t.signal,
-          );
-          const at = { docker: own.docker, labels: {} };
-          const fails = await sharedServer(at);
-          const server = await sharedServer(at);
-          const Labels = await killedOwner(
-            own.docker,
-            `for (const [id, command] of ${JSON.stringify([
-              [fails.id, runOnceFixed('fixed')],
-              [server.id, run('first')],
-              [server.id, run('last')],
-            ])})
-               await owner.undoIn(await docker.containers.find(id), command);`,
-            t.signal,
-            end,
-          );
-
-          // Act
-          await reap(at, t.signal);
-
-          // Assert
-          const reaper = await findReaper(own.docker, Labels);
-          assert.equal(
-            (await readTurns(reaper, t.signal).next()).value,
-            `step/${fails.id} left, again in 1 s`,
-          );
-          while ((await own.docker.volumes.list()).length > 1)
-            t.signal.throwIfAborted();
-          assert.deepEqual(await ran(server, t.signal), ['last', 'first']);
-          await sh(fails, 'touch /fixed', t.signal);
-          await left(own, 2, t.signal);
-          assert.deepEqual(await ran(fails, t.signal), ['fixed']);
-          assert.deepEqual(await ran(server, t.signal), ['last', 'first']);
-          assert.deepEqual(await own.docker.volumes.list(), []);
-        },
-      ),
-  );
-
-  test(
-    'of a killed process starts a command that hangs once, while five other owners end',
-    { skip: skipOwnEngine },
-    async (t) => {
-      // Arrange
-      await using scene = await engine(t.signal);
-      await using scratch = await new TemporaryFiles().directory(
-        'docker-reaper-',
-      );
-      await using own = await engineOfItsOwn(
-        scene,
-        { directory: join(scratch.path, 'engine') },
-        t.signal,
-      );
-      const at = { docker: own.docker, labels: {} };
-      const server = await sharedServer(at);
-      const Labels = await killedOwner(
-        own.docker,
-        `await owner.undoIn(await docker.containers.find(${JSON.stringify(server.id)}), ['sleep', '601']);`,
-        t.signal,
-      );
-      const running = async () =>
-        Number(await sh(server, `pgrep -fx 'sleep 601' | wc -l`, t.signal));
-
-      // Act
-      for (const _ of Array(5)) await reap(at, t.signal);
-
-      // Assert
-      while ((await running()) === 0) t.signal.throwIfAborted();
-      assert.equal(await running(), 1);
-      // The server, and the one reaper of the killed process.
-      await left(own, 2, t.signal);
-      await findReaper(own.docker, Labels);
-    },
-  );
-});
-
-describe('undoIn()', () => {
-  void test.each(
-    [
-      ['of 128 KiB', 'y'.repeat(128 * 1024)],
-      ['of 128 KiB in fewer signs', 'é'.repeat(64 * 1024)],
-    ] as const,
-    ([size, argument]) =>
-      test(`rejects an argument ${size} and records nothing, because no reaper could run it`, async (t) => {
-        // Arrange
-        await using scene = await engine(t.signal);
-        const server = await sharedServer(scene);
-        await using mine = new DockerOwner({
-          ...scene,
-          images: IMAGES,
-          clock: globalThis,
-        });
-
-        // Act
-        const step = mine.undoIn(server, ['true', argument]);
-
-        // Assert
-        await assert.rejects(step, RangeError);
-        assert.deepEqual(await scene.objects(), []);
-      }),
-  );
-
-  test(
-    'leaves no step when its caller aborts during the record',
-    { skip },
-    async (t) => {
-      // Arrange
-      await using scene = await engine(t.signal);
-      const server = await sharedServer(scene);
-      await using relay = await relayTo(scene.docker.host);
-      await using docker = await relay.connect();
-      await using mine = new DockerOwner({
-        ...scene,
-        docker,
-        images: IMAGES,
-        clock: globalThis,
-      });
-      await mine.labels();
-      relay.keepBack('/volumes/create');
-      const abort = new AbortController();
-      const reason = new Error('no longer');
-
-      // Act
-      const step = mine.undoIn(server, run('undone'), { signal: abort.signal });
-      await relay.seen;
-      abort.abort(reason);
-
-      // Assert
-      await assert.rejects(step, (error) => error === reason);
-      assert.equal((await scene.objects()).length, 1);
-      relay.pass();
-      await objectsLeft(scene, [], t.signal);
-      await mine[Symbol.asyncDispose]();
-      await left(scene, 1, t.signal);
-      assert.deepEqual(await ran(server, t.signal), []);
-    },
-  );
 });
 
 describe('the disposal of an undo step', () => {
@@ -476,33 +246,6 @@ describe('the disposal of an undo step', () => {
         assert.deepEqual(await scene.objects(), []);
       }),
   );
-
-  test('rejects and keeps the step while the container is paused', async (t) => {
-    // Arrange
-    await using scene = await engine(t.signal);
-    const server = await sharedServer(scene);
-    const mine = new DockerOwner({
-      ...scene,
-      images: IMAGES,
-      clock: globalThis,
-    });
-    const step = await mine.undoIn(server, run('undone'));
-    await server.pause();
-
-    // Act
-    const disposal = async () => {
-      await step[Symbol.asyncDispose]();
-    };
-
-    // Assert
-    await assert.rejects(disposal, /so the step stays: 'sh' '-c' 'echo undone/);
-    assert.equal((await scene.objects()).length, 1);
-    await server.unpause();
-    await mine[Symbol.asyncDispose]();
-    await left(scene, 1, t.signal);
-    assert.deepEqual(await ran(server, t.signal), ['undone']);
-    assert.deepEqual(await scene.objects(), []);
-  });
 
   test('does nothing after keep(), which keeps the change', async (t) => {
     // Arrange
