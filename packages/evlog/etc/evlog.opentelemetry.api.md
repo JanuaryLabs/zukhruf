@@ -8,6 +8,9 @@ import { EvlogPlugin } from 'evlog';
 import type { LogRecordProcessor } from '@opentelemetry/sdk-logs';
 import type { SpanProcessor } from '@opentelemetry/sdk-trace';
 
+// @public
+export function logSpanAttributes(names: readonly string[]): SpanProcessor;
+
 // @public (undocumented)
 export function removeErrorText(): SpanProcessor;
 

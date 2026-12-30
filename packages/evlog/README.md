@@ -242,6 +242,19 @@ logRecordProcessors: [sendLogRecordsToEvlog()],
 
 The event has the level of the record's severity, its attributes as fields, its exception as `error`, and the ids of the span that it was emitted in. `event` is the record's event name, or the name of its instrumentation scope.
 
+## Put span attributes on the log event
+
+OpenTelemetry's context carries a fact, such as the conversation of an MCP call, to each span of a request, but not to the log event of the request. `logSpanAttributes()` of `@zukhruf/evlog/opentelemetry` is a span processor that copies the attributes you name from each span to that event, as the span starts ([ADR 0017](./docs/adr/0017-a-span-processor-copies-named-span-attributes-to-the-log-event-of-the-request.md)):
+
+```ts
+spanProcessors: [
+  // first the processor that sets the attributes
+  logSpanAttributes(['user.id', 'gen_ai.conversation.id']),
+],
+```
+
+It reads the attributes that the span has at its start, so it stands after a processor that sets them. A span outside a request of `requestLogging()` changes no event.
+
 ## Remove error text from spans
 
 An instrumentation can record the text of an error on its span: `@hono/otel` records the message and the stack of the error of a 5xx, and `@opentelemetry/instrumentation-tedious` puts the message of SQL Server on the span status. Such a message can quote a value of the data. `removeErrorText()` of `@zukhruf/evlog/opentelemetry` is a span processor that removes the status message, `exception.message` and `exception.stacktrace` from each span before it is exported. The status code, `exception.type` and all other attributes stay ([ADR 0014](./docs/adr/0014-the-error-text-of-a-span-is-removed-by-a-span-processor-of-this-package.md)).
