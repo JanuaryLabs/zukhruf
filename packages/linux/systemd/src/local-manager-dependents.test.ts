@@ -434,7 +434,8 @@ const BEHAVIORS = new Behaviors([
       const free = 'StartLimitIntervalSec=0\\n';
       const b = 'After=b.service\\nRequisite=b.service';
       const unit = (name, text, install = WANTED) => (seconds) => withUnit(name, free + text, install, seconds);
-      const once = (seconds) => file('once.service', '[Service]\\nType=oneshot\\nExecStart=/bin/sh -c "sleep 1; echo ran >> ' + scratch + '/once.service"\\n# ' + seconds + '\\n' + WANTED);
+      // systemd 259 queues the names of the one restart one by one, and a oneshot service that ends before the last one is queued runs again (ADR 0010). On a loaded host, 1 s was too short for nine names.
+      const once = (seconds) => file('once.service', '[Service]\\nType=oneshot\\nExecStart=/bin/sh -c "sleep 10; echo ran >> ' + scratch + '/once.service"\\n# ' + seconds + '\\n' + WANTED);
       const socket = (text) => (seconds) => file('door.socket', '[Unit]\\n' + text + '\\n' + door(7000 + seconds).text);
       // systemd 259 fails the unit only when it looks before the other one is in the queue. These come between the two, so it does.
       const between = Array.from({ length: 6 }, (_, index) => unit('between' + index + '.service', ''));
