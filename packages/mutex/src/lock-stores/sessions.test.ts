@@ -107,7 +107,7 @@ function sessions<H extends Host>(
     test('a killed session loses its lease before the next heartbeat', async (t) => {
       // Arrange: a heartbeat far longer than the wait, so only the end of the session can tell the holder.
       await using fixture = await store.fixture(process.env);
-      await using watched = await control.watched(fixture.location, 60_000);
+      await using watched = await control.watched(fixture.location, 3_600_000);
       const lost = Promise.withResolvers<AbortSignal>();
 
       // Act
