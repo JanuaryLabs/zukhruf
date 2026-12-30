@@ -1,6 +1,6 @@
 # Each call of a Docker-backed server, and the image build, takes the caller's signal, and each wait on its path ends at its abort
 
-Tests changed on 2026-12-29 (#11961): the test that reproduced #6218 and the test of a wait for the build lock are deleted. `signal.integration.test.ts` keeps the readiness of `Postgres` `start()` and the CREATE DATABASE of its `database()`.
+Tests changed on 2026-12-29 (#11961): the test that reproduced #6218 is deleted. `signal.integration.test.ts` keeps the readiness of `Postgres` `start()` and the CREATE DATABASE of its `database()`.
 
 Superseded in part on 2026-12-23 (#5785) for the database record and the shared server. The undo step of a database is recorded with the caller's signal, in place of the record. The calls of a process for one shared server share its acquisition, so an abort ends the wait of its own caller, and the process keeps its use of the server until it exits. The hold of a reaper, the process lease and the sweep lease are gone ([ADR 0060](./0060-what-a-test-process-creates-on-an-engine-belongs-to-its-docker-owner.md)).
 

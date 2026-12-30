@@ -106,6 +106,17 @@ test('the disposal of a database destroys the clients that are still checked out
   assert.equal(await exists(observer, database.database), false);
 });
 
+test('a database whose disposal started gives no pool', async () => {
+  // Arrange
+  const database = await postgres.database();
+  await database[Symbol.asyncDispose]();
+
+  // Act & Assert
+  assert.throws(() => database.pool(), {
+    message: 'The disposal of this database has started.',
+  });
+});
+
 test('a server takes more WAL than its disk holds, since it checkpoints before the WAL fills the disk', async () => {
   // Arrange: a dedicated server, so a full disk cannot stop the shared one, with a 512 MB disk whatever the engine's memory.
   await using server = await new Postgres({

@@ -745,6 +745,45 @@ void test.each(
     }),
 );
 
+test('two disposals that wait for the same connect both settle only after the client socket that the disable of the network destroyed has emitted close', async () => {
+  await inChild(`
+    await using echo = createServer((socket) => { socket.pipe(socket); });
+    echo.listen(0, '127.0.0.1');
+    await once(echo, 'listening');
+    const { port } = echo.address();
+    const first = new Msw().intercept();
+    const asked = Promise.withResolvers();
+    const held = connect({
+      port,
+      host: 'held.example.invalid',
+      lookup: (_host, options, callback) => {
+        asked.resolve(() => {
+          if (options.all) callback(null, [{ address: '127.0.0.1', family: 4 }]);
+          else callback(null, '127.0.0.1', 4);
+        });
+      },
+    });
+    held.write('ping');
+    const release = await asked.promise;
+    const idle = connect(port, '127.0.0.1');
+    await once(idle, 'connect');
+    let idleClosed = false;
+    idle.once('close', () => { idleClosed = true; });
+
+    const closedAtEnd = async (interception) => {
+      await interception.cleanup();
+      return idleClosed;
+    };
+    const firstEnd = closedAtEnd(first);
+    const secondEnd = closedAtEnd(new Msw().intercept());
+    release();
+    const closed = await Promise.all([firstEnd, secondEnd]);
+    held.destroy();
+
+    assert.deepEqual(closed, [true, true]);
+  `);
+});
+
 test('a raw TCP socket to an address that is not a loopback address and that reads first fails with ERR_IP_BLOCKED, and the disposal names it', async () => {
   await inChild(`
     const interception = new Msw().intercept();

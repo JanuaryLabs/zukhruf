@@ -1,7 +1,5 @@
 # A test clock moves only when its test steps it, and settles its attached targets before each move
 
-Tests changed on 2026-12-29 (#11961): of the tests in the Confirmation, these are deleted: the 10 s wait, a target that delays the next timer, `next()`, the 0 ms timer that a callback arms again, and `until()` with a promise that a timer settles, that rejects or that an abort ends. The other tests of this package stay.
-
 Status: Accepted 2026-12-11 (backlog #7148).
 
 Amended on 2026-12-11 (1316e99d, T2): `@zukhruf/sqlite-queue`'s `Activity.isAttachable` did not stay on pg-boss's types, as Consequences below says. One generic guard in `@zukhruf/async`, `isAttachable<C extends object>(clock: C): clock is C & Pick<AttachableClock, 'attach'>`, narrows both `WallClock` and pg-boss's `Clock` (which has no `performance`), so the queue's own guard was deleted.

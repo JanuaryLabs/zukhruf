@@ -1,7 +1,5 @@
 # A service waits until it is ready with a wait strategy that the testbed runs under a startup time limit, and a container that stops fails with its exit
 
-Tests changed on 2026-12-29 (#11961): of the planned tests of `forLogMessage`, those of a UTF-8 character across two frames, of a line before the call and of `times` are deleted. The tests of the partial frame, of a restarted container, of logs that end early, of a stopped container and of the startup time limit stay.
-
 Status: Accepted 2026-11-27 (backlog #6219). It supersedes [ADR 0035](./0035-a-database-fixture-waits-for-the-ready-line-of-its-server-in-the-logs-of-its-container-and-then-sends-one-query.md) in part, for the query after the ready line.
 
 Amended on 2026-12-06 (#7358): the query after SQL Server's ready line tries its login again every 250 ms while the server refuses it (mssql's `ELOGIN`), up to the startup time limit; any other failure still fails the acquisition at once. On a loaded CI runner, SQL Server 2022 (16.0.4315.2) refused sa with error 18456, state 7, "An error occurred while evaluating the password", 120 ms after `Recovery is complete`, and no later line of its log marks when it takes the login. tedious keeps no error number on a login error (`token/handler.js`: `new ConnectionError(token.message, 'ELOGIN')`), so `ELOGIN` is the most specific code that the client sees. testcontainers-dotnet also runs `SELECT 1` again until it answers (`MsSqlBuilder.cs`, `WaitUntil`).
