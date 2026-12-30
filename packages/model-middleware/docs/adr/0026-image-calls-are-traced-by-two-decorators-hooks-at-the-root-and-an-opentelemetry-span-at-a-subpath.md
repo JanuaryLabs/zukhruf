@@ -1,5 +1,7 @@
 # Image calls are traced by two decorators: hooks at the root, and an OpenTelemetry span at a subpath
 
+Changed in part on 2026-12-30 (Ezz: "we need to be using latest of otel every where. zukhurf should assume that"; [ADR 0042 of `@zukhruf/nx`](../../../nx/docs/adr/0042-node-app-writes-an-opentelemetry-start-and-node-loads-env-and-instrumentation-before-the-server.md)): the optional peer is `@opentelemetry/api` `^1.10.0`, the option that this record rejected, as no host stays on the SDK 2.x line.
+
 Status: Accepted 2026-12-14 (backlog #8205, wave W5c). Both middlewares go when the AI SDK traces `generateImage` itself ([vercel/ai #4704](https://github.com/vercel/ai/issues/4704)).
 
 Decision-makers: Ezz approved the design of W5c and ruled on its points on 2026-12-14: the privacy defaults (the span records no prompt or output unless asked, the hooks pass them by default, and no environment variable), the devDependencies, and metrics and log events left for later. The session that designed W5c decided from the records: no global integrations (the memory "no process-global interception"), the peer range `^1.9.0`, and the request attributes under `gen_ai.request.image.*` with the AI SDK's own values. The zukhruf session that built W5c chose the file layout, the tests and the middleware order in the README, from a probe.
