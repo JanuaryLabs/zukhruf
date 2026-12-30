@@ -49,7 +49,7 @@
     "access": "public"
   },
   "devDependencies": {
-    "@testrig/parameterized": "^0.1.3",
+    "@testrig/parameterized": "^0.1.4",
     "@zukhruf/fs": "^0.8.70",
     "@zukhruf/pipes": "^0.8.70",
     "@zukhruf/process": "^0.8.70"
