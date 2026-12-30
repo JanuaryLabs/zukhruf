@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
-import { hash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { describe, test } from 'node:test';
 
-import { packTar, unpackTar } from 'modern-tar';
+import { unpackTar } from 'modern-tar';
 
 import { Lock } from '@zukhruf/async';
 import {
@@ -14,19 +14,14 @@ import {
 } from '@zukhruf/docker';
 
 import { connect, containerBody } from './testing/engine.ts';
+import { ownImage } from './testing/own-image.ts';
 
-const HELLO = 'hello-world';
 const AMD64 = { os: 'linux', architecture: 'amd64' };
 const ARM64 = { os: 'linux', architecture: 'arm64' };
 
 /** Removes the names that a test gave to images. */
 async function removeNames(docker: Docker, ...names: string[]): Promise<void> {
   for (const name of names) await docker.images.remove(name);
-}
-
-/** Pulls HELLO when the engine does not have it. */
-async function pullHello(docker: Docker): Promise<void> {
-  if (!(await docker.images.inspect(HELLO))) await docker.images.pull(HELLO);
 }
 
 /** A multi-platform image that no other test uses, so a pull of one platform changes no other test. */
@@ -144,19 +139,20 @@ describe('docker.images', () => {
   test('tag() gives the image a second name that inspect() and list() find, tag() of a missing image is an ImageNotFoundError, and remove() of the name resolves twice', async (t) => {
     // Arrange
     await using docker = await connect(t.signal);
-    await pullHello(docker);
     const run = randomUUID();
+    const own = `zukhruf-test-${run}:own`;
     const name = `zukhruf-test-${run}:x`;
     const missing = `zukhruf-missing-${run}:1`;
     try {
-      const hello = await docker.images.inspect(HELLO);
+      await ownImage(docker, own, { signal: t.signal });
+      const image = await docker.images.inspect(own);
       // A second image on the engine, so a list that ignores the filter gives more than one ID.
       if (!(await docker.images.inspect('alpine:3'))) {
         await docker.images.pull('alpine:3');
       }
 
       // Act
-      await docker.images.tag(HELLO, name);
+      await docker.images.tag(own, name);
       const tagged = await docker.images.inspect(name);
       const listed = await docker.images.list({
         filters: { reference: [name] },
@@ -168,10 +164,11 @@ describe('docker.images', () => {
       await docker.images.remove(name);
 
       // Assert
-      assert.equal(tagged?.Id, hello?.Id);
+      assert.ok(image);
+      assert.equal(tagged?.Id, image.Id);
       assert.deepEqual(
         listed.map(({ Id }) => Id),
-        [hello?.Id],
+        [image.Id],
       );
       await assert.rejects(tagMissing, (error) => {
         assert.ok(error instanceof ImageNotFoundError);
@@ -180,25 +177,23 @@ describe('docker.images', () => {
         return true;
       });
       assert.equal(removed, undefined);
-      assert.equal(
-        await docker.images.inspect(HELLO).then((image) => image?.Id),
-        hello?.Id,
-      );
+      assert.equal((await docker.images.inspect(own))?.Id, image.Id);
     } finally {
-      await removeNames(docker, name);
+      await removeNames(docker, own, name);
     }
   });
 
   test('save() and load() carry images: two removed names come back with the same ID', async (t) => {
     // Arrange
     await using docker = await connect(t.signal);
-    await pullHello(docker);
     const run = randomUUID();
+    const own = `zukhruf-test-${run}:own`;
     const first = `zukhruf-test-${run}:x`;
     const second = `zukhruf-test-${run}:y`;
     try {
-      await docker.images.tag(HELLO, first);
-      await docker.images.tag(HELLO, second);
+      await ownImage(docker, own, { signal: t.signal });
+      await docker.images.tag(own, first);
+      await docker.images.tag(own, second);
       const saved = await docker.images.inspect(first);
 
       // Act
@@ -222,7 +217,7 @@ describe('docker.images', () => {
         [saved?.Id, saved?.Id],
       );
     } finally {
-      await removeNames(docker, first, second);
+      await removeNames(docker, own, first, second);
     }
   });
 
@@ -265,45 +260,14 @@ describe('docker.images', () => {
   });
 
   test('remove() of an image that a container uses rejects with ImageInUseError', async (t) => {
-    // Arrange: an image whose content holds the ID of this run, so no other
-    // test or run can give its ID a second name. On the classic image store, a
+    // Arrange: an image of this test only. On the classic image store, a
     // removal by ID of an image with a second name meets that name before the
     // container: "image is referenced in multiple repositories" (#3732).
     await using docker = await connect(t.signal);
     const run = randomUUID();
     const name = `zukhruf-test-${run}:x`;
-    const file = (name: string, data: Uint8Array) => ({
-      header: {
-        name,
-        type: 'file' as const,
-        size: data.byteLength,
-        mode: 0o644,
-        uid: 0,
-        gid: 0,
-        mtime: new Date(0),
-      },
-      body: data,
-    });
-    const layer = await packTar([file('run', new TextEncoder().encode(run))]);
-    const diffId = hash('sha256', layer, 'hex');
-    // No architecture, so the engine of any platform creates the container; a
-    // create needs a command, which the container never runs.
-    const config = JSON.stringify({
-      os: 'linux',
-      config: { Cmd: ['/run'] },
-      rootfs: { type: 'layers', diff_ids: [`sha256:${diffId}`] },
-    });
-    const manifest = JSON.stringify([
-      { Config: 'config.json', RepoTags: [name], Layers: ['layer.tar'] },
-    ]);
     try {
-      await docker.images.load(
-        await packTar([
-          file('manifest.json', new TextEncoder().encode(manifest)),
-          file('config.json', new TextEncoder().encode(config)),
-          file('layer.tar', layer),
-        ]),
-      );
+      await ownImage(docker, name, { signal: t.signal });
       const image = await docker.images.inspect(name);
       assert.ok(image);
       await using _user = await docker.containers.create(
@@ -328,68 +292,53 @@ describe('docker.images', () => {
   });
 
   test('save() with a platform gives only the content of that platform of a multi-platform image', async (t) => {
-    // Arrange: a tag for each platform. The containerd image store keeps both
-    // platforms under each tag; the classic image store keeps one platform per tag.
+    // Arrange
     await using docker = await connect(t.signal);
-    const run = randomUUID();
-    const tags = [`zukhruf-test-${run}:amd64`, `zukhruf-test-${run}:arm64`];
     await using multiPlatform = await multiPlatformPulls(docker, t.signal);
-    try {
-      for (const [index, platform] of [AMD64, ARM64].entries()) {
-        await multiPlatform.pull(`linux/${platform.architecture}`);
-        await docker.images.tag(MULTI_PLATFORM, tags[index] ?? '');
-      }
+    const save = (platform: typeof AMD64) =>
+      docker.images
+        .save([MULTI_PLATFORM], { platform })
+        .then(archiveArchitectures);
 
-      // Act
-      const saved = await Promise.all(
-        [AMD64, ARM64].map((platform, index) =>
-          docker.images
-            .save([tags[index] ?? ''], { platform })
-            .then(archiveArchitectures),
-        ),
-      );
+    // Act: the classic image store keeps the platform of the last pull only, so
+    // each save follows the pull of its platform. The containerd image store
+    // has both platforms at the second save.
+    await multiPlatform.pull('linux/amd64');
+    const amd64 = await save(AMD64);
+    await multiPlatform.pull('linux/arm64');
+    const arm64 = await save(ARM64);
 
-      // Assert
-      assert.deepEqual(saved, [['amd64'], ['arm64']]);
-    } finally {
-      await removeNames(docker, ...tags);
-    }
+    // Assert
+    assert.deepEqual({ amd64, arm64 }, { amd64: ['amd64'], arm64: ['arm64'] });
   });
 
   test('inspect() with a platform gives that platform of a multi-platform image, or UnsupportedEngineError below API 1.49', async (t) => {
     // Arrange
     await using docker = await connect(t.signal);
-    const run = randomUUID();
-    const tags = [`zukhruf-test-${run}:amd64`, `zukhruf-test-${run}:arm64`];
     await using multiPlatform = await multiPlatformPulls(docker, t.signal);
-    try {
-      for (const [index, platform] of [AMD64, ARM64].entries()) {
-        await multiPlatform.pull(`linux/${platform.architecture}`);
-        await docker.images.tag(MULTI_PLATFORM, tags[index] ?? '');
-      }
-
-      // Act
-      const inspected = await Promise.allSettled(
-        [AMD64, ARM64].map((platform, index) =>
-          docker.images.inspect(tags[index] ?? '', { platform }),
-        ),
+    const inspect = (platform: typeof AMD64) =>
+      docker.images.inspect(MULTI_PLATFORM, { platform }).then(
+        (image) => image?.Architecture,
+        (error: unknown) =>
+          error instanceof UnsupportedEngineError
+            ? error.minimumVersion
+            : error,
       );
 
-      // Assert: the engine of the run decides the partition. Docker 28.0 (API 1.48) has no platform for an inspect.
-      const [major = 0, minor = 0] = docker.apiVersion.split('.').map(Number);
-      assert.deepEqual(
-        inspected.map((result): unknown => {
-          if (result.status === 'fulfilled') return result.value?.Architecture;
-          const reason: unknown = result.reason;
-          return reason instanceof UnsupportedEngineError
-            ? reason.minimumVersion
-            : reason;
-        }),
-        major === 1 && minor < 49 ? ['1.49', '1.49'] : ['amd64', 'arm64'],
-      );
-    } finally {
-      await removeNames(docker, ...tags);
-    }
+    // Act: each inspect follows the pull of its platform, as the saves above.
+    await multiPlatform.pull('linux/amd64');
+    const amd64 = await inspect(AMD64);
+    await multiPlatform.pull('linux/arm64');
+    const arm64 = await inspect(ARM64);
+
+    // Assert: the engine of the run decides the partition. Docker 28.0 (API 1.48) has no platform for an inspect.
+    const [major = 0, minor = 0] = docker.apiVersion.split('.').map(Number);
+    assert.deepEqual(
+      { amd64, arm64 },
+      major === 1 && minor < 49
+        ? { amd64: '1.49', arm64: '1.49' }
+        : { amd64: 'amd64', arm64: 'arm64' },
+    );
   });
 
   test('load() with a platform that the archive does not have loads no image', async (t) => {
@@ -397,13 +346,12 @@ describe('docker.images', () => {
     await using docker = await connect(t.signal);
     const run = randomUUID();
     const name = `zukhruf-test-${run}:amd64`;
-    await using multiPlatform = await multiPlatformPulls(docker, t.signal);
     try {
-      await multiPlatform.pull('linux/amd64');
-      await docker.images.tag(MULTI_PLATFORM, name);
-      const archive = await bytesOf(
-        await docker.images.save([name], { platform: AMD64 }),
-      );
+      await ownImage(docker, name, {
+        platform: 'linux/amd64',
+        signal: t.signal,
+      });
+      const archive = await bytesOf(await docker.images.save([name]));
       await docker.images.remove(name);
 
       // Act

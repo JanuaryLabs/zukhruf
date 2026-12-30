@@ -27,6 +27,7 @@ import {
   localEngineSocket,
   skipWithoutLocalEngine,
 } from './testing/local-engine.ts';
+import { ownImage } from './testing/own-image.ts';
 import { ENTRY, lastJson, runScenario } from './testing/scenario.ts';
 
 const engineSocket = localEngineSocket();
@@ -185,7 +186,7 @@ describe('a create that the engine refuses', () => {
       const image = `zukhruf-pulled-${randomUUID()}:1`;
       const body = await containerBody(t.signal, { Image: image });
       // A proxy in front of the engine holds each 404 of a create until the
-      // other caller's image lands, here as a tag of an image the engine has.
+      // other caller's image lands, here by a build.
       let landed: Promise<void> | undefined;
       let held = 0;
       const proxy = createServer((client) => {
@@ -205,7 +206,7 @@ describe('a create that the engine refuses', () => {
           }
           engine.pause();
           held += 1;
-          landed ??= direct.images.tag(IMAGE, image);
+          landed ??= ownImage(direct, image, { signal: t.signal });
           void landed.then(() => {
             client.write(chunk);
             engine.resume();

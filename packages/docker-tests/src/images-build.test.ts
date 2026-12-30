@@ -9,6 +9,7 @@ import { packTar } from 'modern-tar';
 import type { WallClock } from '@zukhruf/async';
 import {
   BuildFailedError,
+  type ContainerPathStat,
   Docker,
   DockerEngineError,
   NotAFileError,
@@ -34,22 +35,22 @@ async function connect(clock: WallClock = globalThis): Promise<Docker> {
 }
 
 /**
- * Removes the containers of the run, each image with the label of the run,
- * also one that got no name, and each other name, then fails when an image of
- * the run is left.
+ * Removes the containers of the run and each image with the label of the run,
+ * also one that got no name, then fails when an image of the run is left.
  */
-async function removeOwn(
-  docker: Docker,
-  run: string,
-  ...names: string[]
-): Promise<void> {
+async function removeOwn(docker: Docker, run: string): Promise<void> {
   await removeLabeled(run);
   const filters = { label: [`${TEST_LABEL}=${run}`] };
   for (const { Id } of await docker.images.list({ all: true, filters })) {
     await docker.images.remove(Id, { force: true });
   }
-  for (const name of names) await docker.images.remove(name);
   assert.deepEqual(await docker.images.list({ all: true, filters }), []);
+}
+
+/** The modification time in UTC: an engine writes it with the offset of its own time zone. */
+function instant(stat: ContainerPathStat | undefined): string {
+  assert.ok(stat);
+  return Temporal.Instant.from(stat.mtime).toString();
 }
 
 /**
@@ -180,14 +181,18 @@ describe('docker.images.build()', () => {
   });
 
   test('a base image that only the engine has builds: the build uses the image that the caller pulled, and does not ask the registry to pull it', async (t) => {
-    // Arrange: a name of the base that no registry has.
+    // Arrange: a base that no registry has, with the labels of the run, so that it goes with this process.
     await using docker = await connect();
     const run = randomUUID();
     const labels = await runLabels(run, t.signal);
     const base = `zukhruf-test-${run}-base:1`;
     const name = `zukhruf-test-${run}:local`;
-    await docker.images.tag(BASE, base);
     try {
+      await docker.images.build(
+        { files: [{ path: 'Dockerfile', data: `FROM ${BASE}\n` }] },
+        { t: base, platform: PLATFORM, labels },
+      );
+
       // Act
       const { ID } = await docker.images.build(
         { files: [{ path: 'Dockerfile', data: `FROM ${base}\nRUN true\n` }] },
@@ -197,7 +202,7 @@ describe('docker.images.build()', () => {
       // Assert
       assert.equal((await docker.images.inspect(name))?.Id, ID);
     } finally {
-      await removeOwn(docker, run, base);
+      await removeOwn(docker, run);
     }
   });
 
@@ -288,7 +293,7 @@ describe('docker.images.build()', () => {
       const mtimes = await Promise.all(
         ['/ctx/text.txt', '/ctx/data.bin', '/ctx/bin'].map(async (path) => ({
           path,
-          mtime: (await container.stat(path))?.mtime,
+          mtime: instant(await container.stat(path)),
         })),
       );
       assert.deepEqual(mtimes, [
@@ -425,7 +430,7 @@ describe('docker.images.build()', () => {
       });
       const script = await container.stat('/ctx/run.sh');
       assert.equal((script?.mode ?? 0) & 0o777, 0o755);
-      assert.equal(script?.mtime, '2001-02-03T04:05:06Z');
+      assert.equal(instant(script), '2001-02-03T04:05:06Z');
       assert.equal(await text('/owner.txt'), '0:0\n');
     } finally {
       await removeOwn(docker, run);
