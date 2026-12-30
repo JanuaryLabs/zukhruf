@@ -85,6 +85,7 @@ copy-check's near-copy check finds these pairs alike (#6122). Each builds the wo
 - `workspace` of `src/migrations/update-0-8-69/add-sdk-build-edges.test.ts` and of `src/migrations/update-0-8-116/type-check-config-files.test.ts`: the generators each migration reads (the older ports, or a Prisma package).
 - `workspace` of `src/migrations/update-0-8-60/add-generated-source-defaults.test.ts` and of `src/migrations/update-0-8-40/node-env-production.test.ts`: the generators each migration reads (one more Dokploy generator).
 - `today` of `src/migrations/update-0-8-846/run-production-from-compose.test.ts` and of `src/migrations/update-0-8-847/test-backends-in-stack.test.ts`: the generators and the older state that each migration reads (the images of 0.8.850, or the optional endpoint of 0.8.860). Both take the ports of 0.8.850 from `restoreDefaultPorts`.
+- `today` of `src/migrations/remove-error-text-from-spans/remove-error-text-from-spans.test.ts` and of `src/migrations/send-log-records-and-one-otlp-format/send-log-records-and-one-otlp-format.test.ts`: the same three lines, the workspace of one backend as node-app writes it now. A third test that needs exactly this moves it to `src/testing/generator-tree.ts`, beside `initializedTree`.
 - `workspace` of `src/api-report/plugin.test.ts` and of `src/dataset/plugin.test.ts`: the plugin's own target type and the lockfile entries it needs (`@microsoft/api-extractor`, or none).
 
 **`packageJson`, the text of a package.json with a name and version 0.0.0 (test helper).**
