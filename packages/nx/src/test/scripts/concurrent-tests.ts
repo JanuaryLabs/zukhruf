@@ -114,6 +114,11 @@ if (process.env.NODE_TEST_CONTEXT !== undefined) {
 // A process that a test starts does not write a line of its own: its CPU is
 // in the line of its test file.
 //
+// A container is a child of the Docker engine and not of the test, so the
+// kernel does not count it here. What starts a container of its own for a test
+// publishes `{ cpuSeconds }` on `testrig:container:usage` before it removes the
+// container, as @testrig/containers does, and the line adds it (#11112).
+//
 // The line also holds `wall`, the seconds the process ran less its wait for a
 // permit: from its start to its exit, which holds its start-up and the loading
 // of its modules, which the times of its suites leave out (#9597). The wait
@@ -122,6 +127,17 @@ const cpuFile = process.env.ZUKHRUF_TEST_CPU;
 if (process.env.NODE_TEST_CONTEXT !== undefined && cpuFile !== undefined) {
   delete process.env.ZUKHRUF_TEST_CPU;
   const file = relative(dirname(cpuFile), process.argv[1] ?? '');
+  const inContainers: number[] = [];
+  subscribe('testrig:container:usage', (message) => {
+    if (
+      typeof message === 'object' &&
+      message !== null &&
+      'cpuSeconds' in message &&
+      typeof message.cpuSeconds === 'number'
+    ) {
+      inContainers.push(message.cpuSeconds);
+    }
+  });
   process.once('exit', () => {
     const wall = process.uptime() - waited / 1000;
     const stat = readFileSync('/proc/self/stat', 'utf8');
@@ -131,10 +147,11 @@ if (process.env.NODE_TEST_CONTEXT !== undefined && cpuFile !== undefined) {
     const ticks = fields
       .slice(14 - 3, 17 - 3 + 1)
       .reduce((sum, field) => sum + Number(field), 0);
-    appendFileSync(
-      cpuFile,
-      `${JSON.stringify({ file, cpu: ticks / 100, wall })}\n`,
+    const cpu = inContainers.reduce(
+      (sum, seconds) => sum + seconds,
+      ticks / 100,
     );
+    appendFileSync(cpuFile, `${JSON.stringify({ file, cpu, wall })}\n`);
   });
 }
 

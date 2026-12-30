@@ -944,3 +944,37 @@ void test(
     assert.ok(idle.cpu < busy.cpu, String(idle.cpu));
   },
 );
+
+void test(
+  'on Linux, the CPU seconds of a test file count what a fixture publishes for its containers',
+  { skip: onlyLinux },
+  async (t) => {
+    await using folder = await new TemporaryFiles().directory('zukhruf-nx-');
+    await mkdir(join(folder.path, 'src'));
+    // The messages of a fixture that removed two containers.
+    await writeFile(
+      join(folder.path, 'src/containers.test.mjs'),
+      [
+        "import { channel } from 'node:diagnostics_channel';",
+        "import { test } from 'node:test';",
+        "test('containers', () => { for (const cpuSeconds of [100, 20.5]) channel('testrig:container:usage').publish({ id: 'c', cpuSeconds }); });",
+        '',
+      ].join('\n'),
+    );
+
+    const { end, lines } = await runIn(
+      folder.path,
+      ['--selection=src/**/*.test.mjs'],
+      t.signal,
+      cpuReport,
+    );
+
+    assert.deepEqual(end, { exitCode: 0 }, lines.join('\n'));
+    const [measured, ...rest] = await cpuLines(folder.path);
+    assert.deepEqual(rest, []);
+    // The rest is the CPU time of the test file itself, a fraction of a second.
+    const { cpu = 0 } = measured ?? {};
+    assert.ok(cpu >= 120.5, String(cpu));
+    assert.ok(cpu < 150, String(cpu));
+  },
+);
