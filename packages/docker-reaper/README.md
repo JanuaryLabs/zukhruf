@@ -2,7 +2,7 @@
 
 Make sure that what a process creates on a Docker engine goes when the process ends, for any reason, SIGKILL too, and that a container which many processes share goes with its last user.
 
-Two things do the work. The **kernel** ends the containers: each one runs in the process namespace of a lease of its own, or of the keeper that a shared container has. A **reaper** removes what the kernel does not know: volumes, networks, images, folders of the engine's host, and what a process made inside a container that it shares, such as a database.
+Three things do the work. The **kernel** ends the containers: each one runs in the process namespace of a lease of its own, or of the keeper that a shared container has. A **reaper** removes what the kernel does not know: volumes, networks, images, folders of the engine's host, and what a process made inside a container that it shares, such as a database. Until the reaper works, a **guard** on this machine removes what a killed start created and never started.
 
 The words in these documents have one meaning each. See the glossary in [CONTEXT.md](./CONTEXT.md).
 
