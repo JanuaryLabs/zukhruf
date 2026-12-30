@@ -74,7 +74,7 @@
     "pgvector": "^0.3.1"
   },
   "devDependencies": {
-    "@testrig/parameterized": "^0.1.1",
+    "@testrig/parameterized": "^0.1.2",
     "@types/mssql": "^12.3.2",
     "@types/pg": "^8.23.1",
     "@zukhruf/fs": "^0.8.70",

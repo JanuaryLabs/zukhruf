@@ -143,7 +143,7 @@
     "@duckdb/node-api": "^2.0.1-r.1",
     "@google-cloud/bigquery": "^9.6.1",
     "@mswjs/interceptors": "^0.45.16",
-    "@testrig/parameterized": "^0.1.1",
+    "@testrig/parameterized": "^0.1.2",
     "@types/mssql": "^12.3.0",
     "@types/pg": "^8.23.1",
     "@typescript/native": "npm:typescript@7.1.2",

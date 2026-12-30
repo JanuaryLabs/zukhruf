@@ -43,6 +43,6 @@
     "@zukhruf/errors": "^0.8.70"
   },
   "devDependencies": {
-    "@testrig/parameterized": "^0.1.1"
+    "@testrig/parameterized": "^0.1.2"
   }
 }

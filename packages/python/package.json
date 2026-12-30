@@ -40,7 +40,7 @@
     "jsonc-parser": "^3.3.1"
   },
   "devDependencies": {
-    "@testrig/parameterized": "^0.1.1"
+    "@testrig/parameterized": "^0.1.2"
   },
   "publishConfig": {
     "access": "public"

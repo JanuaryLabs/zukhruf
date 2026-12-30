@@ -105,7 +105,7 @@
   },
   "devDependencies": {
     "@npmcli/arborist": "^10.0.5",
-    "@testrig/parameterized": "^0.1.1",
+    "@testrig/parameterized": "^0.1.2",
     "@types/npm-packlist": "^7.0.3",
     "@types/npmcli__arborist": "^6.3.3",
     "@types/semver": "^7.8.0",

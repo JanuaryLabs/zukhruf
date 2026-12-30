@@ -86,6 +86,6 @@
     "tailwindcss": "^4.3.0"
   },
   "devDependencies": {
-    "@testrig/parameterized": "^0.1.1"
+    "@testrig/parameterized": "^0.1.2"
   }
 }

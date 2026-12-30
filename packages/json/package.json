@@ -41,6 +41,6 @@
     "access": "public"
   },
   "devDependencies": {
-    "@testrig/parameterized": "^0.1.1"
+    "@testrig/parameterized": "^0.1.2"
   }
 }
