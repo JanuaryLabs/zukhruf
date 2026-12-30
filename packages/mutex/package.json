@@ -72,14 +72,14 @@
   },
   "devDependencies": {
     "@sinonjs/fake-timers": "15.5.0",
-    "@testrig/chaos": "^0.1.4",
-    "@testrig/clock": "^0.1.4",
-    "@testrig/containers": "^0.1.4",
-    "@testrig/eventually": "^0.1.4",
-    "@testrig/mysql": "^0.1.4",
-    "@testrig/parameterized": "^0.1.4",
-    "@testrig/postgres": "^0.1.4",
-    "@testrig/sqlserver": "^0.1.4",
+    "@testrig/chaos": "^0.1.5",
+    "@testrig/clock": "^0.1.5",
+    "@testrig/containers": "^0.1.5",
+    "@testrig/eventually": "^0.1.5",
+    "@testrig/mysql": "^0.1.5",
+    "@testrig/parameterized": "^0.1.5",
+    "@testrig/postgres": "^0.1.5",
+    "@testrig/sqlserver": "^0.1.5",
     "@types/mssql": "^12.3.2",
     "@types/pg": "^8.23.1",
     "@zukhruf/docker": "^0.8.70",
@@ -91,7 +91,7 @@
     "esbuild": "0.28.2",
     "mariadb": "^3.5.5",
     "mssql": "^12.8.5",
-    "mysql2": "^3.24.6",
+    "mysql2": "^3.27.0",
     "pg": "^8.23.1"
   }
 }

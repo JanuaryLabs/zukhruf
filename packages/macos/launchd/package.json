@@ -49,7 +49,7 @@
     "plist": "^5.1.2"
   },
   "devDependencies": {
-    "@testrig/eventually": "^0.1.4",
-    "@testrig/parameterized": "^0.1.4"
+    "@testrig/eventually": "^0.1.5",
+    "@testrig/parameterized": "^0.1.5"
   }
 }

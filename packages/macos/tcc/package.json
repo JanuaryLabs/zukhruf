@@ -43,8 +43,8 @@
     "@zukhruf/process": "^0.8.70"
   },
   "devDependencies": {
-    "@testrig/eventually": "^0.1.4",
-    "@testrig/parameterized": "^0.1.4",
+    "@testrig/eventually": "^0.1.5",
+    "@testrig/parameterized": "^0.1.5",
     "@zukhruf/fs": "^0.8.70",
     "@zukhruf/launchd": "^0.8.70"
   }

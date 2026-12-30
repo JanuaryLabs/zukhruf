@@ -68,10 +68,10 @@
     "p-memoize": "^9.0.0"
   },
   "devDependencies": {
-    "@testrig/parameterized": "^0.1.4",
-    "@testrig/postgres": "^0.1.4",
-    "@testrig/sqlserver": "^0.1.4",
-    "@testrig/typescript": "^0.1.4",
+    "@testrig/parameterized": "^0.1.5",
+    "@testrig/postgres": "^0.1.5",
+    "@testrig/sqlserver": "^0.1.5",
+    "@testrig/typescript": "^0.1.5",
     "@types/mssql": "^12.3.2",
     "@types/pg": "^8.23.1",
     "@zukhruf/sqlite-open": "^0.8.70",

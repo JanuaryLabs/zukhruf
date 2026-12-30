@@ -69,8 +69,8 @@
     }
   },
   "devDependencies": {
-    "@testrig/parameterized": "^0.1.4",
-    "@testrig/postgres": "^0.1.4",
+    "@testrig/parameterized": "^0.1.5",
+    "@testrig/postgres": "^0.1.5",
     "@zukhruf/process": "^0.8.70",
     "@zukhruf/sqlite-open": "^0.8.70",
     "better-auth": "1.7.30",

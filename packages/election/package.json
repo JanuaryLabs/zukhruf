@@ -47,8 +47,8 @@
   },
   "devDependencies": {
     "@sinonjs/fake-timers": "15.5.0",
-    "@testrig/eventually": "^0.1.4",
-    "@testrig/parameterized": "^0.1.4",
+    "@testrig/eventually": "^0.1.5",
+    "@testrig/parameterized": "^0.1.5",
     "@zukhruf/process": "^0.8.70"
   }
 }

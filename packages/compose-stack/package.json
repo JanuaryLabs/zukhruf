@@ -50,6 +50,6 @@
     "undici": "^8.14.1"
   },
   "devDependencies": {
-    "@testrig/parameterized": "^0.1.4"
+    "@testrig/parameterized": "^0.1.5"
   }
 }

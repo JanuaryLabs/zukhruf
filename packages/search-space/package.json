@@ -57,7 +57,7 @@
     "covertable": "^3.4.0"
   },
   "devDependencies": {
-    "@testrig/parameterized": "^0.1.4",
+    "@testrig/parameterized": "^0.1.5",
     "@zukhruf/random": "^0.8.70"
   }
 }

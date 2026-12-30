@@ -67,10 +67,10 @@
     "@zukhruf/sqlite-transaction": "^0.8.70"
   },
   "devDependencies": {
-    "@testrig/eventually": "^0.1.4",
-    "@testrig/parameterized": "^0.1.4",
-    "@testrig/postgres": "^0.1.4",
-    "@testrig/sqlserver": "^0.1.4",
+    "@testrig/eventually": "^0.1.5",
+    "@testrig/parameterized": "^0.1.5",
+    "@testrig/postgres": "^0.1.5",
+    "@testrig/sqlserver": "^0.1.5",
     "@types/mssql": "^12.3.2",
     "@zukhruf/fs": "^0.8.70",
     "mssql": "^12.8.5"

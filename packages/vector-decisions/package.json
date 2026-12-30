@@ -38,7 +38,7 @@
     "!**/*.test.*"
   ],
   "devDependencies": {
-    "@testrig/parameterized": "^0.1.4",
+    "@testrig/parameterized": "^0.1.5",
     "@zukhruf/sqlite-open": "*",
     "zod": "4.6.7"
   },
