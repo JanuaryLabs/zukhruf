@@ -1,5 +1,5 @@
 import { isJsonObject } from '../json/is-json-object.ts';
-import { RefusedDataError } from '../refused-data-error.ts';
+import { RepeatedEntryError } from '../refused-data-error.ts';
 import { textRows } from './json-lines-rows.ts';
 import { checkKeys } from './qrels-builder.ts';
 import { Row } from './row.ts';
@@ -61,10 +61,10 @@ export class JsonLinesRun implements RunFormat {
     for (const row of textRows(text)) {
       const queryId = row.id([query]);
       if (seen.has(queryId))
-        throw new RefusedDataError(
-          `the query "${queryId}" is listed a second time`,
-          { where: row.where },
-        );
+        throw new RepeatedEntryError(row.where, {
+          kind: 'query',
+          query: queryId,
+        });
       seen.add(queryId);
       const list = row.field(documents);
       if (!Array.isArray(list))
@@ -112,10 +112,11 @@ export class JsonLinesRun implements RunFormat {
       );
       const id = entry.id([document]);
       if (ids.has(id))
-        throw new RefusedDataError(
-          `the document "${id}" of the query "${queryId}" is listed a second time`,
-          { where: row.where },
-        );
+        throw new RepeatedEntryError(row.where, {
+          kind: 'document',
+          document: id,
+          query: queryId,
+        });
       ids.add(id);
       const given = entry.field(score);
       if (typeof given !== 'number')
@@ -123,10 +124,7 @@ export class JsonLinesRun implements RunFormat {
       // JSON.parse reads a number beyond the doubles, such as 1e400, as
       // Infinity, which no run holds.
       if (!Number.isFinite(given))
-        throw new RefusedDataError(
-          `${score} is a finite number, not ${given}`,
-          { where: entry.where },
-        );
+        throw entry.fieldError(score, 'a finite number', given);
       return { id, score: given };
     });
   }

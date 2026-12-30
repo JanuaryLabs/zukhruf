@@ -6,6 +6,59 @@
 
 import { FileSystem } from '@zukhruf/fs';
 
+// @public
+export class CardAliasError extends RefusedCardError {
+    constructor(file: string, line: number, alias: string, anchor: 'around' | 'not-before');
+    // (undocumented)
+    readonly name = "CardAliasError";
+}
+
+// @public
+export class CardNameError extends RefusedCardError {
+    constructor(file: string, refused: {
+        readonly config: string;
+    } | {
+        readonly config: string;
+        readonly split: string;
+    });
+    // (undocumented)
+    readonly name = "CardNameError";
+}
+
+// @public
+export class CardPathError extends RefusedCardError {
+    constructor(file: string, config: string, path: string);
+    // (undocumented)
+    readonly name = "CardPathError";
+}
+
+// @public
+export class CardRepeatError extends RefusedCardError {
+    constructor(file: string, config: string, split: string | undefined);
+    // (undocumented)
+    readonly name = "CardRepeatError";
+}
+
+// @public
+export class CardValueError extends RefusedCardError {
+    constructor(input: {
+        readonly file: string;
+        readonly what: string;
+        readonly verb?: 'is' | 'are';
+        readonly expected: string;
+        readonly given: unknown;
+    });
+    // (undocumented)
+    readonly name = "CardValueError";
+}
+
+// @public
+export class CardYamlError extends RefusedCardError {
+    constructor(file: string, cause: Error, line: number | undefined);
+    // (undocumented)
+    readonly name = "CardYamlError";
+}
+
 // @public (undocumented)
 export type ConfigFiles = {
     readonly kind: 'resolved';
@@ -106,12 +159,16 @@ export class DatasetRepository {
 export function isSplitName(name: string): boolean;
 
 // @public
-export class RefusedCardError extends Error {
-    constructor(file: string, reason: string, input?: ErrorOptions & {
-        readonly line?: number;
-    });
+export abstract class RefusedCardError extends Error {
     // (undocumented)
-    readonly name = "RefusedCardError";
+    abstract readonly name: 'CardYamlError' | 'CardAliasError' | 'CardValueError' | 'CardRepeatError' | 'TwoDefaultConfigsError' | 'CardNameError' | 'CardPathError';
+}
+
+// @public
+export class TwoDefaultConfigsError extends RefusedCardError {
+    constructor(file: string, first: string, second: string);
+    // (undocumented)
+    readonly name = "TwoDefaultConfigsError";
 }
 
 // (No @packageDocumentation comment for this package)

@@ -1,7 +1,9 @@
-import { RefusedDataError } from '../refused-data-error.ts';
-import { emptyId } from './empty-id.ts';
+import {
+  RefusedValueError,
+  RepeatedEntryError,
+} from '../refused-data-error.ts';
+import { NON_EMPTY } from './empty-id.ts';
 import { Qrels } from './qrels.ts';
-import { valueText } from './row.ts';
 import { WHOLE_GRADE } from './whole-grade.ts';
 
 /** A file format of qrels: `parse` reads its text, and `stringify` writes the text that `parse` reads back to the same qrels. */
@@ -29,28 +31,34 @@ export class Judgments {
     grade: string | number | bigint,
   ): void {
     if (query === '')
-      throw new RefusedDataError(emptyId('a query id'), { where });
+      throw new RefusedValueError({
+        where,
+        what: 'a query id',
+        expected: NON_EMPTY,
+        given: query,
+      });
     if (document === '')
-      throw new RefusedDataError(
-        emptyId(`a document id of the query "${query}"`),
-        { where },
-      );
+      throw new RefusedValueError({
+        where,
+        what: `a document id of the query "${query}"`,
+        expected: NON_EMPTY,
+        given: document,
+      });
     const digits = String(grade);
     const value = Number(digits);
     // Digits beyond the safe integers round to a number of 2^53 or more in
     // size, which no Qrels holds.
     if (!WHOLE_NUMBER.test(digits) || !Number.isSafeInteger(value))
-      throw new RefusedDataError(
-        `the grade of "${document}" is ${WHOLE_GRADE}, not ${valueText(grade)}`,
-        { where },
-      );
+      throw new RefusedValueError({
+        where,
+        what: `the grade of "${document}"`,
+        expected: WHOLE_GRADE,
+        given: grade,
+      });
     const judged = this.#grades.get(query) ?? new Map<string, number>();
     // pytrec_eval refuses a pair listed twice (pytrec_eval/__init__.py:75).
     if (judged.has(document))
-      throw new RefusedDataError(
-        `the document "${document}" of the query "${query}" is graded a second time`,
-        { where },
-      );
+      throw new RepeatedEntryError(where, { kind: 'grade', document, query });
     this.#grades.set(query, judged.set(document, value));
   }
 

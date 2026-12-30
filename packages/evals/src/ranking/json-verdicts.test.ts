@@ -6,9 +6,11 @@ import { DifferenceInterval } from '@zukhruf/statistics';
 
 import {
   type AllPairsResult,
+  ContradictoryResultError,
   JsonVerdicts,
   type ManyToOneResult,
   RefusedDataError,
+  RefusedValueError,
   TrecRes,
   compareRuns,
 } from './index.ts';
@@ -599,6 +601,43 @@ void test.each(
     }),
 );
 
+void test.each(
+  [
+    {
+      file: 'means that do not differ by the observed difference',
+      leaf: ContradictoryResultError,
+      pair: {
+        verdict: { ...tested, means: { baseline: 0.1, change: 0.3 } },
+        result: 'better',
+        simultaneous: { bounds: 'low', low: 0 },
+      },
+    },
+    {
+      file: 'means that are no numbers',
+      leaf: RefusedValueError,
+      pair: {
+        verdict: { ...tested, means: { baseline: '0.1', change: 0.3 } },
+        result: 'better',
+        simultaneous: { bounds: 'low', low: 0 },
+      },
+    },
+    {
+      file: 'the bounds of an inconclusive pair on a better one',
+      leaf: ContradictoryResultError,
+      pair: { result: 'better', simultaneous: { bounds: 'none' } },
+    },
+    {
+      file: 'bounds that the format does not know',
+      leaf: RefusedValueError,
+      pair: { result: 'better', simultaneous: { bounds: 'left' } },
+    },
+  ],
+  ({ file, leaf, pair }) =>
+    test(`jsonVerdicts.parse refuses ${file} with a ${leaf.name}`, () => {
+      assert.throws(() => new JsonVerdicts().parse(onePair(pair)), leaf);
+    }),
+);
+
 // The per-query scores of three runs, as trec_eval -q wrote them.
 const runs = [
   new TrecRes().parse(`runid all bm25
@@ -676,7 +715,8 @@ void test.each(
       assert.throws(
         () => format.parse(edited),
         (error) =>
-          error instanceof RefusedDataError && error.message === message,
+          error instanceof ContradictoryResultError &&
+          error.message === message,
       );
     }),
 );

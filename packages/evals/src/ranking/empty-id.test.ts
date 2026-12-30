@@ -11,7 +11,6 @@ import {
   QrelsCase,
   type QrelsFormat,
   RankingComparer,
-  RefusedDataError,
   Run,
   type RunFormat,
   RunScorecards,
@@ -96,9 +95,10 @@ void test.each(
           ]),
           weight: 1,
         }),
-      refusal: new RefusedDataError(
-        'a document id of the qrels is a non-empty string, not ""',
-      ),
+      refusal: {
+        name: 'RefusedValueError',
+        message: 'a document id of the qrels is a non-empty string, not ""',
+      },
     },
   ],
   ({ name, build, refusal }) =>
@@ -144,9 +144,10 @@ void test.each(
         name: 'new Qrels',
         place,
         build: () => new Qrels(judged),
-        refusal: new RefusedDataError(
-          `a ${which} of the qrels is a non-empty string, not ""`,
-        ),
+        refusal: {
+          name: 'RefusedValueError',
+          message: `a ${which} of the qrels is a non-empty string, not ""`,
+        },
       },
       {
         name: 'new Run',
@@ -179,8 +180,8 @@ void test.each(
     },
   ],
   ({ name, parse, message }) =>
-    test(`${name} is a RefusedDataError that names the id`, () => {
-      assert.throws(parse, new RefusedDataError(message));
+    test(`${name} is a RefusedValueError that names the id`, () => {
+      assert.throws(parse, { name: 'RefusedValueError', message });
     }),
 );
 

@@ -311,7 +311,7 @@ The corpus, the queries and the qrels of a retrieval eval (Cranfield; TREC). The
 _Avoid_: dataset (it names any data), benchmark (a test collection with its measures)
 
 **Refused data**:
-What the text of qrels, of a run, of scores or of a verdicts or decision file holds, or a row, and its reader does not accept. A `RefusedDataError` says it, and no other error does: an error of the file system or a mistake in the code keeps its own class. The message for qrels, a run or scores starts with its place, the line or the `where` of the row, then gives the reason; a host puts the file before it. The reason for a verdicts or decision file starts with the JSON path (ranking ADR 0028).
+What the text of qrels, of a run, of scores or of a verdicts or decision file holds, or a row, and its reader does not accept. A leaf of the family `RefusedDataError` says it, one for each next step (ADR 0025): an error of the file system or a mistake in the code keeps its own class, and a host refuses data of its own with a class of its own. The message for qrels, a run or scores starts with its place, the line or the `where` of the row, then gives the reason; a host names the file in an error of its own. The reason for a verdicts or decision file starts with the JSON path (ranking ADR 0028).
 _Avoid_: invalid argument (a caller's value, which a `RangeError` or a `TypeError` refuses), parse error (a file that parses can still be refused)
 
 **Format**:

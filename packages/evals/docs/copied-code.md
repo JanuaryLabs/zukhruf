@@ -42,7 +42,7 @@ The test collection, its files and its pool left this package for `packages/coll
 **The readers of a JSON result that name the path they refuse (source code).**
 
 - Places: `src/ranking/json-verdicts.ts` (source) and `src/ranking/json-decision.ts` (copy, capricious #8014, [ADR 0020](adr/0020-a-decision-ships-a-change-only-when-its-success-measures-win-and-its-guardrails-hold.md)).
-- Same: `refused`, `object`, `string`, `number`, `oneOf`, `array`, `written`, `readTest` and `marginalInterval`: a `RefusedDataError` "`<path>` is `<expected>`, not `<value as JSON>`". Both check an object with the core's `isJsonObject`.
+- Same: `refused`, `object`, `string`, `number`, `oneOf`, `array`, `written`, `readTest` and `marginalInterval`: a `RefusedValueError` "`<path>` is `<expected>`, not `<value as JSON>`"; and `oneAllowed` (#12062), which refuses a word that the rest of the file does not allow. Both check an object with the core's `isJsonObject`.
 - Changed: the copy adds `boolean`, and has no `atLeastOne` or `atLeastTwo`. The copy's `written` and `marginalInterval` say "decide the runs again" where the source's say "compare the runs again", and name "a decision" where the source names "a comparison"; a decision's test carries the same marginal interval since zukhruf #8364 ([ADR 0022](adr/0022-a-verdicts-record-carries-its-means-its-effect-size-and-its-intervals-method.md), [ADR 0023](adr/0023-the-marginal-and-simultaneous-interval-of-a-verdict-is-bca.md)).
 - A fix to one copy is made in both. A third JSON result format of this package moves the readers into one module of `./ranking`, designed from a schema validator's error paths, and every format uses it.
 
@@ -50,7 +50,7 @@ The test collection, its files and its pool left this package for `packages/coll
 
 - Places: `compareRuns` of `src/ranking/compare-runs.ts` (source) and `readCoverage` of `src/ranking/json-verdicts.ts` (copy, #8686).
 - Same: each run of `ComparisonDesign.from(design).systems` has an entry in `coverage.unjudged`, and the refusal says "`<comparison>` compares `<run>`, and no coverage is of it; coverage of: `<runs>`".
-- Changed: `compareRuns` throws a `TypeError` for the first run without coverage and leaves out the coverage of a run outside the design; `JsonVerdicts.parse` throws a `RefusedDataError` at `$.coverage.unjudged` that names every run without coverage, and another that names every run outside the design ("`<comparison>` does not compare `<run>`, and coverage is of it"), since `compareRuns` never writes one.
+- Changed: `compareRuns` throws a `TypeError` for the first run without coverage and leaves out the coverage of a run outside the design; `JsonVerdicts.parse` throws a `ContradictoryResultError` at `$.coverage.unjudged` that names every run without coverage, and another that names every run outside the design ("`<comparison>` does not compare `<run>`, and coverage is of it"), since `compareRuns` never writes one.
 - A fix to one copy is made in both, and the commit names both files. A third place moves the check beside `Coverage` in `src/ranking/comparison-result.ts`.
 
 **The confusion matrix of two lists of labels with the labels of the caller (source code).**
@@ -64,9 +64,9 @@ The test collection, its files and its pool left this package for `packages/coll
 
 - Places: each source is in this package, and each copy is in `packages/collections` of the [capricious repo](https://github.com/ezzabuzaid/capricious) since capricious 341362f (#11270), whose `docs/copied-code.md` records the same two:
   - `emptyId` of `src/ranking/empty-id.ts`; the copy is in `src/empty-id.ts` there.
-  - `valueText` of `src/ranking/row.ts`, with the private `bigints` and `json` that it needs; the copy is in `src/value-text.ts` there.
-- Same: the whole of `emptyId`, so that both packages refuse an empty id with one sentence; and `valueText`, `bigints` and `json` with their comments.
-- Changed: the comment of the copy of `emptyId` says that ranking ADR 0029 is one of `@zukhruf/evals`.
+  - `valueText` of `src/value-text.ts`, with the private `bigints` and `json` that it needs; the copy is in `src/value-text.ts` there.
+- Same: the sentence of `emptyId`, so that both packages refuse an empty id with the same words; and `valueText`, `bigints` and `json` with their comments.
+- Changed: the comment of the copy of `emptyId` says that ranking ADR 0029 is one of `@zukhruf/evals`. The source takes the words `a non-empty string` from `NON_EMPTY`, which the refusals of `./ranking` share, and the copy has them in its sentence. `valueText` here shows a value that has no JSON on one line (#12062); the copy breaks an object wider than 72 characters into lines, until the fix is made there too.
 - They are the only source code that is in both repositories. The rest of the test-collection code is in capricious alone since f6504c060.
 - `./ranking` exports neither: an export would serve that package alone.
 - A fix to one copy is made in both, and the commit names both files. A third place moves `emptyId` into one package (#11561). The copy of `valueText` goes when both places use the public function of `@zukhruf/errors` that #10963 asks for.

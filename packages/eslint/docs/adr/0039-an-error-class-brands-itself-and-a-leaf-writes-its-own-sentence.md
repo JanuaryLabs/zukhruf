@@ -21,10 +21,11 @@ Two rules. They read types, as the rules of [ADR 0023](./0023-the-error-scope-ru
 - **The class can name itself.** `static { errors.brand(PoolError, 'PoolError'); }` in the class `PoolError` is its brand, as with `this`. A report would lead to a second brand, which throws when the module loads.
 - **A class with a brand passes, whatever its base is.** `zukhruf/no-leaf-error-subclass` reports a wrong base.
 
-`zukhruf/no-error-message-parameter` reports a leaf, a class that `brand` or `brandOperational` brands, whose constructor hands one of its own parameters to `super()` as the message, as it is.
+`zukhruf/no-error-message-parameter` reports a leaf, a class that `brand` or `brandOperational` brands, whose constructor hands one of its own parameters to `super()` as the message, as it is or as one branch of a condition.
 
 - **The message is the argument for the base's parameter named `message`,** by the signature that TypeScript resolves: the first of `Error`, the second of `AggregateError`, and any place in a family. `super(path)` to a family whose constructor takes `path` and writes the sentence passes.
 - **`message!`, `message as string` and `super(...args)` count.** They hand over the parameter as it is.
+- **A branch of a condition counts** (`?:`, `??`, `||`, `&&`, also nested): `super(message ?? 'No key.')` and `super(where === undefined ? reason : …)` let the caller write the sentence in one case. One branch that is the parameter is enough. The test of the condition does not count, nor does the left side of `&&`, so a parameter that only chooses the sentence passes.
 - **An expression that builds the sentence passes,** such as a template literal with the facts.
 - **A family passes.** Its leaves hand it their sentence.
 
@@ -37,7 +38,6 @@ Two rules. They read types, as the rules of [ADR 0023](./0023-the-error-scope-ru
 - **Several situations behind one class.** A class with a `reason` or `code` field that picks one of several sentences writes its own text, so it passes. Whether the reasons are one situation is a judgment for a reviewer.
 - **A leaf with no constructor.** It takes the `message` of `Error` from its caller, but it has no `super()` call to report.
 - **A message that is a member or a copy of a parameter,** such as `super(options.message)`, `super(cause.message)` or a template that holds only `${message}`.
-- **A parameter that reaches `super()` through a condition** (`?:`, `??`, `||`), such as `super(where === undefined ? reason : …)`. It is not reported yet (#12040).
 - **A brand after the class,** such as `errors.brand(PoolError, 'PoolError')` below it. The class is reported as one with no brand: move the call into a static block, and do not add a second one.
 - **A family whose parameter for the sentence is not named `message`.**
 - **A scope in a file that is in no program with the linted file,** such as a file of another tsconfig.

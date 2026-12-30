@@ -33,6 +33,26 @@ function withoutTypeSyntax(node: TSESTree.Expression): TSESTree.Expression {
   }
 }
 
+/**
+ * The expressions whose value `node` can take, in the order of the source: the
+ * branches of a condition, and `node` itself when it is none. `a && b` gives
+ * only `b`, because it takes `a` only when that is falsy, which is no sentence.
+ */
+function possibleValues(
+  node: TSESTree.Expression,
+): readonly TSESTree.Expression[] {
+  const value = withoutTypeSyntax(node);
+  if (value.type === AST_NODE_TYPES.ConditionalExpression) {
+    return [value.consequent, value.alternate].flatMap(possibleValues);
+  }
+  if (value.type === AST_NODE_TYPES.LogicalExpression) {
+    return value.operator === '&&'
+      ? possibleValues(value.right)
+      : [value.left, value.right].flatMap(possibleValues);
+  }
+  return [value];
+}
+
 const rule = ESLintUtils.RuleCreator.withoutDocs({
   meta: {
     type: 'problem',
@@ -83,21 +103,23 @@ const rule = ESLintUtils.RuleCreator.withoutDocs({
         }
         const argument = messageArgument(node);
         if (!argument || argument.type === AST_NODE_TYPES.SpreadElement) return;
-        const value = withoutTypeSyntax(argument);
-        if (value.type !== AST_NODE_TYPES.Identifier) return;
-        const isOwnParameter = ASTUtils.findVariable(
-          context.sourceCode.getScope(value),
-          value,
-        )?.defs.some(
-          (definition) =>
-            definition.type === TSESLint.Scope.DefinitionType.Parameter &&
-            definition.node === method.value,
-        );
-        if (!isOwnParameter) return;
+        const parameter = possibleValues(argument)
+          .filter((value) => value.type === AST_NODE_TYPES.Identifier)
+          .find((value) =>
+            ASTUtils.findVariable(
+              context.sourceCode.getScope(value),
+              value,
+            )?.defs.some(
+              (definition) =>
+                definition.type === TSESLint.Scope.DefinitionType.Parameter &&
+                definition.node === method.value,
+            ),
+          );
+        if (!parameter) return;
         context.report({
-          node: argument,
+          node: parameter,
           messageId: 'messageParameter',
-          data: { parameter: value.name },
+          data: { parameter: parameter.name },
         });
       },
     };

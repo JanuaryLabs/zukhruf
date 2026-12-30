@@ -105,14 +105,14 @@ void test('a root that is not there rejects with the error of its file system, a
   );
 });
 
-void test('a refused .huggingface.yaml rejects with a RefusedCardError that names it, and not README.md', async () => {
+void test('a refused .huggingface.yaml rejects with a CardValueError that names it, and not README.md', async () => {
   await using directory = await new TemporaryFiles().directory('dataset-');
   await writeFile(join(directory.path, '.huggingface.yaml'), 'configs: 1\n');
 
   await assert.rejects(
     new DatasetRepository(new DirFileSystem(directory.path)).resolve(),
     {
-      name: 'RefusedCardError',
+      name: 'CardValueError',
       message: '.huggingface.yaml: the configs are a list, not 1',
     },
   );

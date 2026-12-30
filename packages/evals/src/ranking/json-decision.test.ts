@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import { test } from '@testrig/parameterized';
 
 import {
+  ContradictoryResultError,
   type DecisionResult,
   JsonDecision,
   RefusedDataError,
+  RefusedValueError,
   type RunScores,
   decideRuns,
 } from './index.ts';
@@ -355,5 +357,28 @@ void test.each(
           error instanceof RefusedDataError &&
           error.message.startsWith(message),
       );
+    }),
+);
+
+void test.each(
+  [
+    {
+      refusal: 'a decision that the statuses do not give',
+      leaf: ContradictoryResultError,
+      decision: 'dont-ship',
+    },
+    {
+      refusal: 'a decision that the format does not know',
+      leaf: RefusedValueError,
+      decision: 'maybe',
+    },
+  ],
+  ({ refusal, leaf, decision }) =>
+    test(`JsonDecision refuses ${refusal} with a ${leaf.name}`, () => {
+      const json = new JsonDecision();
+      const file: unknown = JSON.parse(json.stringify(decided()));
+      Object.assign(at(file), { decision });
+
+      assert.throws(() => json.parse(JSON.stringify(file)), leaf);
     }),
 );

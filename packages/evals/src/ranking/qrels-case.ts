@@ -1,7 +1,6 @@
-import { RefusedDataError } from '../refused-data-error.ts';
+import { RefusedValueError } from '../refused-data-error.ts';
 import type { Weighted } from '../scoring/scorecard-scorer.ts';
-import { emptyId } from './empty-id.ts';
-import { valueText } from './row.ts';
+import { NON_EMPTY } from './empty-id.ts';
 import { WHOLE_GRADE } from './whole-grade.ts';
 
 // What one query gives the scorers of a ranked list: its qrels, the grade of
@@ -21,12 +20,18 @@ export class QrelsCase implements Weighted {
     readonly weight: number;
   }) {
     if (expected.has(''))
-      throw new RefusedDataError(emptyId('a document id of the qrels'));
+      throw new RefusedValueError({
+        what: 'a document id of the qrels',
+        expected: NON_EMPTY,
+        given: '',
+      });
     for (const [id, grade] of expected)
       if (!Number.isSafeInteger(grade))
-        throw new RefusedDataError(
-          `the grade of "${id}" is ${WHOLE_GRADE}, not ${valueText(grade)}`,
-        );
+        throw new RefusedValueError({
+          what: `the grade of "${id}"`,
+          expected: WHOLE_GRADE,
+          given: grade,
+        });
     this.expected = expected;
     this.weight = weight;
   }

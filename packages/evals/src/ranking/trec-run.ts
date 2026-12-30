@@ -1,4 +1,9 @@
-import { RefusedDataError } from '../refused-data-error.ts';
+import {
+  FieldCountError,
+  OtherRunError,
+  RefusedValueError,
+  RepeatedEntryError,
+} from '../refused-data-error.ts';
 import type { RunFormat } from './run-format.ts';
 import { Run } from './run.ts';
 import { DECIMAL, trecId, trecLines } from './trec-lines.ts';
@@ -10,12 +15,13 @@ export class TrecRun implements RunFormat {
    * dropped, and a field after the name is ignored. The caller names the run,
    * as ranx's `Run.from_file(path, name=...)` does, since a file with no line
    * holds no name: text with no line is the run that answered no query, and
-   * a line whose name is another is a `RefusedDataError`, as is each line
-   * that this refuses.
+   * a line whose name is another is an `OtherRunError`. Each line that this
+   * refuses is a `RefusedDataError`.
    */
   parse(text: string, { name }: { readonly name: string }): Run {
     const scores = new Map<string, Map<string, number>>();
     for (const { number, text: line, fields } of trecLines(text)) {
+      const where = `line ${number}`;
       const [query, , document, , score, runName] = fields;
       if (
         query === undefined ||
@@ -23,29 +29,30 @@ export class TrecRun implements RunFormat {
         score === undefined ||
         runName === undefined
       )
-        throw new RefusedDataError(
-          `a line of a TREC run has 6 fields or more, query iteration document rank score name, not ${fields.length}: ${JSON.stringify(line)}`,
-          { where: `line ${number}` },
-        );
-      if (runName !== name)
-        throw new RefusedDataError(
-          `the line names the run ${JSON.stringify(runName)}, not ${JSON.stringify(name)}`,
-          { where: `line ${number}` },
-        );
+        throw new FieldCountError({
+          where,
+          format: 'trec-run',
+          given: fields.length,
+          line,
+        });
+      if (runName !== name) throw new OtherRunError(where, runName, name);
       const value = Number(score);
       if (!DECIMAL.test(score) || !Number.isFinite(value))
-        throw new RefusedDataError(
-          `the score of "${document}" is a finite decimal number, not ${JSON.stringify(score)}`,
-          { where: `line ${number}` },
-        );
+        throw new RefusedValueError({
+          where,
+          what: `the score of "${document}"`,
+          expected: 'a finite decimal number',
+          given: score,
+        });
       const scored = scores.get(query) ?? new Map<string, number>();
       // trec_eval refuses a document listed twice for a query
       // (form_res_rels.c:132-137), and pytrec_eval's parse_run asserts it.
       if (scored.has(document))
-        throw new RefusedDataError(
-          `the document "${document}" of the query "${query}" is listed a second time`,
-          { where: `line ${number}` },
-        );
+        throw new RepeatedEntryError(where, {
+          kind: 'document',
+          document,
+          query,
+        });
       scores.set(query, scored.set(document, value));
     }
     return new Run(

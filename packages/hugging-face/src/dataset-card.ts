@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { inspect } from 'node:util';
 
 import {
   Document,
@@ -21,16 +20,23 @@ import { isValidName } from '@zukhruf/fs';
 
 import { type DataFilesPatterns, DatasetConfig } from './dataset-config.ts';
 import { DatasetFiles } from './dataset-files.ts';
-import { RefusedCardError } from './errors.ts';
+import {
+  CardAliasError,
+  CardNameError,
+  CardPathError,
+  CardRepeatError,
+  CardValueError,
+  CardYamlError,
+  LINE_BREAK,
+  RefusedCardError,
+  TwoDefaultConfigsError,
+} from './errors.ts';
 import { isSplitName } from './split-name.ts';
 
 // REGEX_YAML_BLOCK (huggingface_hub/repocard.py:34). Its \s is Python's: a
 // byte-order mark, which \s of JavaScript holds, is no space.
 const FRONT_MATTER =
   /^(\p{White_Space}*---(?:\r\n|\r|\n))([\s\S]*?)(?:\r\n|\r|\n)---[ \t]*(?:\r\n|\n|$)/u;
-
-// \r alone ends a line in YAML, and `yaml` does not read it so.
-const LINE_BREAK = /\r\n?|\n/g;
 
 // INVALID_WINDOWS_CHARACTERS_IN_PATH, which datasets/builder.py:125-133 refuses in the name of a config.
 const REFUSED_IN_CONFIG_NAME = /[<>:/\\|?*]/;
@@ -237,7 +243,7 @@ function parseFront(name: string, yaml: string, linesBefore: number): Front {
     linesBefore + lineCounter.linePos(offset).line;
   const [error] = document.errors;
   if (error !== undefined)
-    throw notYaml(name, error, { line: lineAt(error.pos[0]) });
+    throw new CardYamlError(name, error, lineAt(error.pos[0]));
   const anchors = new Map<string, Node>();
   const targets = new Map<Node, Node>();
   visit(document, {
@@ -248,19 +254,10 @@ function parseFront(name: string, yaml: string, linesBefore: number): Front {
       const { source, range } = alias;
       assert.ok(range, 'yaml gives each node that it parsed a range');
       if (path.some((node) => isNode(node) && node.anchor === source))
-        throw new RefusedCardError(
-          name,
-          `the alias ${quote(source)} is inside its own anchor`,
-          { line: lineAt(range[0]) },
-        );
+        throw new CardAliasError(name, lineAt(range[0]), source, 'around');
       const target = anchors.get(source);
-      // The words of yaml, whose own error has no position.
       if (target === undefined)
-        throw new RefusedCardError(
-          name,
-          `the YAML cannot be read: Unresolved alias (the anchor must be set before the alias): ${quote(source)}`,
-          { line: lineAt(range[0]) },
-        );
+        throw new CardAliasError(name, lineAt(range[0]), source, 'not-before');
       targets.set(alias, target);
     },
   });
@@ -269,7 +266,7 @@ function parseFront(name: string, yaml: string, linesBefore: number): Front {
     data = document.toJS();
   } catch (error) {
     if (!Error.isError(error) || !UNREADABLE.test(error.message)) throw error;
-    let at: { readonly line?: number } = {};
+    let line: number | undefined;
     // `yaml` decides what a wrong merge is, and this walk only finds its line.
     if (error.message.startsWith('Merge sources'))
       visit(document, {
@@ -277,18 +274,20 @@ function parseFront(name: string, yaml: string, linesBefore: number): Front {
           if (!isMergeKey(document, key) || isOrderedMap(path.at(-1))) return;
           if (isMergeSource(targets, value)) return;
           assert.ok(key.range, 'yaml gives each node that it parsed a range');
-          at = { line: lineAt(key.range[0]) };
+          line = lineAt(key.range[0]);
           return visit.BREAK;
         },
       });
-    throw notYaml(name, error, at);
+    throw new CardYamlError(name, error, line);
   }
   if (data === null) return { document, data: {} };
   if (!isMapping(data))
-    throw new RefusedCardError(
-      name,
-      `the YAML is a mapping, not ${shown(data)}`,
-    );
+    throw new CardValueError({
+      file: name,
+      what: 'the YAML',
+      expected: 'a mapping',
+      given: data,
+    });
   return { document, data };
 }
 
@@ -363,28 +362,25 @@ function createNode(document: Document, value: unknown): Node {
 function readConfigs(file: string, data: Mapping): readonly DatasetConfig[] {
   const items: unknown = data['configs'] ?? [];
   if (!isList(items))
-    throw new RefusedCardError(
+    throw new CardValueError({
       file,
-      `the configs are a list, not ${shown(items)}`,
-    );
+      what: 'the configs',
+      verb: 'are',
+      expected: 'a list',
+      given: items,
+    });
   const configs = new Map<string, DatasetConfig>();
   const defaults: DatasetConfig[] = [];
   for (const item of items) {
     const { config, isDefault } = readConfig(file, item);
     if (configs.has(config.name))
-      throw new RefusedCardError(
-        file,
-        `the config ${quote(config.name)} is declared twice`,
-      );
+      throw new CardRepeatError(file, config.name, undefined);
     configs.set(config.name, config);
     if (isDefault || config.name === 'default') defaults.push(config);
   }
   const [first, second] = defaults;
   if (first !== undefined && second !== undefined)
-    throw new RefusedCardError(
-      file,
-      `two configs are the default, ${quote(first.name)} and ${quote(second.name)}`,
-    );
+    throw new TwoDefaultConfigsError(file, first.name, second.name);
   return [...configs.values()];
 }
 
@@ -394,108 +390,104 @@ function readConfig(
 ): { readonly config: DatasetConfig; readonly isDefault: boolean } {
   const name = isMapping(item) ? item['config_name'] : undefined;
   if (!isMapping(item) || typeof name !== 'string')
-    throw new RefusedCardError(
+    throw new CardValueError({
       file,
-      `each config has a config_name that is a text, not ${shown(item)}`,
-    );
-  const refused = (problem: string) =>
-    new RefusedCardError(file, `the config ${quote(name)} ${problem}`);
+      what: 'each config has a config_name that',
+      expected: 'a text',
+      given: item,
+    });
+  const place = { file, config: name };
   if (REFUSED_IN_CONFIG_NAME.test(name))
-    throw refused(
-      `has one of < > : / \\ | ? * in its name, which Hugging Face datasets refuses`,
-    );
+    throw new CardNameError(file, { config: name });
   const isDefault = item['default'] ?? false;
   if (typeof isDefault !== 'boolean')
-    throw refused(
-      `has a default that is true or false, not ${shown(isDefault)}`,
-    );
+    throw new CardValueError({
+      file,
+      what: `the config ${quote(name)} has a default that`,
+      expected: 'true or false',
+      given: isDefault,
+    });
   return {
     config: new DatasetConfig({
       name,
-      dataDir: readDataDir(refused, item['data_dir']),
-      patterns: readPatterns(refused, item['data_files']),
+      dataDir: readDataDir(place, item['data_dir']),
+      patterns: readPatterns(place, item['data_files']),
     }),
     isDefault,
   };
 }
 
-/** The error of a config with this problem. */
-type RefuseConfig = (problem: string) => RefusedCardError;
+/** The config that is read, and the file that has it. */
+interface ConfigPlace {
+  readonly file: string;
+  readonly config: string;
+}
 
-function readDataDir(
-  refused: RefuseConfig,
-  dataDir: unknown,
-): string | undefined {
+function readDataDir(place: ConfigPlace, dataDir: unknown): string | undefined {
   // An empty data_dir is as absent (datasets/load.py:330).
   if (dataDir === undefined || dataDir === null || dataDir === '')
     return undefined;
   if (typeof dataDir !== 'string')
-    throw refused(`has a data_dir that is a text, not ${shown(dataDir)}`);
-  return readPath(refused, dataDir);
+    throw new CardValueError({
+      file: place.file,
+      what: `the config ${quote(place.config)} has a data_dir that`,
+      expected: 'a text',
+      given: dataDir,
+    });
+  return readPath(place, dataDir);
 }
 
 /** `sanitize_patterns` (datasets/data_files.py:123-161), after the check of datasets/utils/metadata.py:52-100. */
 function readPatterns(
-  refused: RefuseConfig,
+  place: ConfigPlace,
   files: unknown,
 ): DataFilesPatterns | undefined {
   if (files === undefined || files === null) return undefined;
-  if (isPaths(files)) return new Map([['train', readPaths(refused, files)]]);
-  if (!isList(files) || files.length === 0)
-    throw dataFilesError(refused, files);
+  if (isPaths(files)) return new Map([['train', readPaths(place, files)]]);
+  if (!isList(files) || files.length === 0) throw dataFilesError(place, files);
   const splits = new Map<string, Texts>();
   for (const file of files) {
     if (!isMapping(file) || Object.keys(file).length !== 2)
-      throw dataFilesError(refused, files);
+      throw dataFilesError(place, files);
     const { split, path } = file;
-    if (!isPaths(path)) throw dataFilesError(refused, files);
-    if (typeof split !== 'string' || !isSplitName(split))
-      throw refused(
-        `has the split ${typeof split === 'string' ? quote(split) : shown(split)}, which datasets does not take as the name of a split: a name is words of letters, digits and underscores, joined by dots`,
-      );
-    if (splits.has(split)) throw refused(`has the split ${quote(split)} twice`);
-    splits.set(split, readPaths(refused, path));
+    if (!isPaths(path)) throw dataFilesError(place, files);
+    if (typeof split !== 'string')
+      throw new CardValueError({
+        file: place.file,
+        what: `the config ${quote(place.config)} has a split that`,
+        expected: 'a text',
+        given: split,
+      });
+    if (!isSplitName(split))
+      throw new CardNameError(place.file, { config: place.config, split });
+    if (splits.has(split))
+      throw new CardRepeatError(place.file, place.config, split);
+    splits.set(split, readPaths(place, path));
   }
   return splits;
 }
 
-function readPaths(refused: RefuseConfig, paths: string | Texts): Texts {
+function readPaths(place: ConfigPlace, paths: string | Texts): Texts {
   const [first, ...rest] = typeof paths === 'string' ? [paths] : paths;
-  return [
-    readPath(refused, first),
-    ...rest.map((path) => readPath(refused, path)),
-  ];
+  return [readPath(place, first), ...rest.map((path) => readPath(place, path))];
 }
 
 /** The path with no slash at its end. A `FileSystem` opens no name with an empty, `.` or `..` part (#10865). */
-function readPath(refused: RefuseConfig, path: string): string {
+function readPath(place: ConfigPlace, path: string): string {
   const relative = path.endsWith('/') ? path.slice(0, -1) : path;
   if (!isValidName(relative))
-    throw refused(
-      `names ${quote(path)}: a path is relative to the root of the dataset, with no empty, "." or ".." part and no lone surrogate`,
-    );
+    throw new CardPathError(place.file, place.config, path);
   return relative;
 }
 
-function dataFilesError(
-  refused: RefuseConfig,
-  files: unknown,
-): RefusedCardError {
-  return refused(
-    `has data_files that are a path, a list of paths or a list of { split, path }, and no list is empty, not ${shown(files)}`,
-  );
-}
-
-/** On one line: a message of `yaml` can quote a line break of the card. */
-function notYaml(
-  file: string,
-  error: Error,
-  at: { readonly line?: number },
-): RefusedCardError {
-  const reason = error.message.replaceAll(LINE_BREAK, String.raw`\n`);
-  return new RefusedCardError(file, `the YAML cannot be read: ${reason}`, {
-    ...at,
-    cause: error,
+function dataFilesError(place: ConfigPlace, files: unknown): CardValueError {
+  return new CardValueError({
+    file: place.file,
+    what: `the config ${quote(place.config)} has data_files that`,
+    verb: 'are',
+    expected:
+      'a path, a list of paths or a list of { split, path }, and no list is empty',
+    given: files,
   });
 }
 
@@ -520,13 +512,4 @@ function isMapping(value: unknown): value is Mapping {
     value !== null &&
     Object.getPrototypeOf(value) === Object.prototype
   );
-}
-
-/** On one line: with `compact: true` and an infinite `breakLength`, `inspect` breaks no list. */
-function shown(value: unknown): string {
-  return inspect(value, {
-    breakLength: Infinity,
-    compact: true,
-    maxStringLength: 128,
-  });
 }

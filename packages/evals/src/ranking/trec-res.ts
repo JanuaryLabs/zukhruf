@@ -1,4 +1,9 @@
-import { RefusedDataError } from '../refused-data-error.ts';
+import {
+  FieldCountError,
+  MissingRunNameError,
+  RefusedValueError,
+  RepeatedEntryError,
+} from '../refused-data-error.ts';
 import type { RunScores } from './run-scores.ts';
 import { DECIMAL, trecId, trecLines } from './trec-lines.ts';
 
@@ -22,6 +27,7 @@ export class TrecRes {
     let run: string | undefined;
     const scores = new Map<string, Map<string, number>>();
     for (const { number, text: line, fields } of trecLines(text)) {
+      const where = `line ${number}`;
       const [measure, query, value] = fields;
       if (
         fields.length !== 3 ||
@@ -29,36 +35,34 @@ export class TrecRes {
         query === undefined ||
         value === undefined
       )
-        throw new RefusedDataError(
-          `a line of trec_eval -q scores has 3 fields, measure query value, not ${fields.length}: ${JSON.stringify(line)}`,
-          { where: `line ${number}` },
-        );
+        throw new FieldCountError({
+          where,
+          format: 'trec-res',
+          given: fields.length,
+          line,
+        });
       if (measure === RUN_ID && query === ALL) {
         run = value;
         continue;
       }
       const parsed = Number(value);
       if (!DECIMAL.test(value) || !Number.isFinite(parsed))
-        throw new RefusedDataError(
-          `the value of ${measure} for "${query}" is a finite decimal number, not ${JSON.stringify(value)}`,
-          { where: `line ${number}` },
-        );
+        throw new RefusedValueError({
+          where,
+          what: `the value of ${measure} for "${query}"`,
+          expected: 'a finite decimal number',
+          given: value,
+        });
       if (query === ALL) continue;
       const queries = scores.getOrInsertComputed(
         measure,
         () => new Map<string, number>(),
       );
       if (queries.has(query))
-        throw new RefusedDataError(
-          `the value of ${measure} for "${query}" is given a second time`,
-          { where: `line ${number}` },
-        );
+        throw new RepeatedEntryError(where, { kind: 'value', measure, query });
       queries.set(query, parsed);
     }
-    if (run === undefined)
-      throw new RefusedDataError(
-        `the scores hold no line "${RUN_ID} ${ALL} <run>"`,
-      );
+    if (run === undefined) throw new MissingRunNameError();
     return { run, scores };
   }
 

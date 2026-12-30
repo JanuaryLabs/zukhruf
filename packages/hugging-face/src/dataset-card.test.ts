@@ -5,9 +5,16 @@ import { test } from 'node:test';
 import { report } from '@zukhruf/errors';
 
 import {
+  CardAliasError,
+  CardNameError,
+  CardPathError,
+  CardRepeatError,
+  CardValueError,
+  CardYamlError,
   type DataFilesPatterns,
   DatasetCard,
   RefusedCardError,
+  TwoDefaultConfigsError,
 } from './index.ts';
 
 type Splits = Readonly<Record<string, readonly string[]>>;
@@ -87,6 +94,16 @@ function outcome(call: () => unknown): string {
   } catch (error) {
     return Error.isError(error) ? error.name : typeof error;
   }
+}
+
+/** What the call throws, or undefined. */
+function thrownBy(call: () => unknown): unknown {
+  try {
+    call();
+  } catch (error) {
+    return error;
+  }
+  return undefined;
 }
 
 /** The message of the RefusedCardError that the call throws. */
@@ -215,7 +232,7 @@ void test('a scalar is a text where PyYAML reads a text, and any other is refuse
 
   assert.deepEqual(texts.map(read), texts);
   assert.deepEqual(
-    others.filter((other) => outcome(() => read(other)) !== 'RefusedCardError'),
+    others.filter((other) => outcome(() => read(other)) !== 'CardValueError'),
     [],
   );
 });
@@ -234,7 +251,7 @@ void test('a config name with one of the characters that datasets refuses is ref
 
   assert.deepEqual(
     outcomes,
-    characters.map(() => 'RefusedCardError'),
+    characters.map(() => 'CardNameError'),
   );
 });
 
@@ -284,7 +301,7 @@ void test('the refusal of a split name names the config, the file and the split,
 void test('an alias inside its own anchor is refused', () => {
   assert.throws(
     () => DatasetCard.parse('README.md', '---\na: &a [*a]\n---\n'),
-    RefusedCardError,
+    CardAliasError,
   );
 });
 
@@ -310,7 +327,9 @@ void test('the refusal of each rule is one line that starts with the file, and n
     'configs: [{ config_name: a, data_files: [{ split: "a\\nb", path: a }] }]':
       'README.md: the config "a" has the split "a\\nb", which datasets does not take as the name of a split: a name is words of letters, digits and underscores, joined by dots',
     'configs: [{ config_name: a, data_files: [{ split: 1, path: a }] }]':
-      'README.md: the config "a" has the split 1, which datasets does not take as the name of a split: a name is words of letters, digits and underscores, joined by dots',
+      'README.md: the config "a" has a split that is a text, not 1',
+    'configs: [{ config_name: a, data_files: [{ splt: t, path: a }] }]':
+      'README.md: the config "a" has a split that is a text, not undefined',
     'configs: [{ config_name: a, data_files: [] }]':
       'README.md: the config "a" has data_files that are a path, a list of paths or a list of { split, path }, and no list is empty, not []',
     '- 1': 'README.md: the YAML is a mapping, not [ 1 ]',
@@ -323,6 +342,46 @@ void test('the refusal of each rule is one line that starts with the file, and n
   );
 
   assert.deepEqual(messages, Object.values(refusals));
+});
+
+void test('a refusal of each class is a RefusedCardError too, and report calls it operational', () => {
+  const classes = {
+    'a: "b': CardYamlError,
+    'a: *nope': CardAliasError,
+    '- 1': CardValueError,
+    'configs: [{ config_name: a }, { config_name: a }]': CardRepeatError,
+    'configs: [{ config_name: a, data_files: [{ split: t, path: a }, { split: t, path: b }] }]':
+      CardRepeatError,
+    'configs: [{ config_name: default }, { config_name: b, default: true }]':
+      TwoDefaultConfigsError,
+    'configs: [{ config_name: a/b }]': CardNameError,
+    'configs: [{ config_name: a, data_files: [{ split: a-b, path: a }] }]':
+      CardNameError,
+    'configs: [{ config_name: a, data_files: [{ split: 1, path: a }] }]':
+      CardValueError,
+    'configs: [{ config_name: a, data_files: [{ splt: t, path: a }] }]':
+      CardValueError,
+    'configs: [{ config_name: a, data_files: ./a }]': CardPathError,
+  };
+
+  const refusals = Object.keys(classes).map((yaml) => {
+    const error = thrownBy(() =>
+      DatasetCard.parse('README.md', `---\n${yaml}\n---\n`),
+    );
+    return { error, report: report(error).kind };
+  });
+
+  assert.deepEqual(
+    refusals.filter(({ error }) => !(error instanceof RefusedCardError)),
+    [],
+  );
+  assert.deepEqual(
+    refusals.map(({ error, report: kind }) => [
+      Object.values(classes).find((leaf) => error instanceof leaf),
+      kind,
+    ]),
+    Object.values(classes).map((leaf) => [leaf, 'operational']),
+  );
 });
 
 void test('the refusal of YAML that cannot be read is one line, with the line of README.md and not of its front matter', () => {

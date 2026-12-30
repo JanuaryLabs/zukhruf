@@ -523,7 +523,8 @@ Each error class of a package of zukhruf that has an `ErrorScope` has a brand, a
 - `@zukhruf/launchd`: `LaunchdUnavailableError` (010b7290f, #10419).
 - `@zukhruf/batch`: `BatchMismatchError`, `UnknownStartError`, `UnknownPriceError` and `NoRouteStartedError` (f165ff193, #10151).
 - `@zukhruf/journal`: `CorruptJournalError` (#10773).
-- `@zukhruf/evals`: `RefusedDataError` (ff6188d88, #10865) and `UnscoredAnswerError`.
+- `@zukhruf/evals`: each leaf of the family `RefusedDataError` (ff6188d88, #10865), and `UnscoredAnswerError`.
+- `@zukhruf/hugging-face`: each leaf of the family `RefusedCardError` (e114b9c96).
 - `@zukhruf/retrieval`: `ModelUnavailableError` (#6629).
 
 The last two of `@zukhruf/process` are leaves of its family `StartError` (`brandFamily`), whose other leaves, `WorkingDirectoryError` and `SpawnRefusedError`, are branded and not operational (c7d9507b5).
@@ -546,7 +547,7 @@ The last two of `@zukhruf/process` are leaves of its family `StartError` (`brand
 
 `@zukhruf/schema-drift` uses `quote` for the refused name in the message of the `RangeError` of `new SqlServerDeclaration` (#10982). It is the `RangeError` of JavaScript, so it has no brand.
 
-`@zukhruf/hugging-face` brands `RefusedCardError`, which is operational (e114b9c96), and uses `quote` for each name that a card or a folder gives it (#11604): a config, a split, a path and the name of an alias in the message of a `RefusedCardError`, and a config, a split, a pattern, a `data_dir` and each file in the `message` of a `DataFilesProblem`, which is a value and no error.
+`@zukhruf/hugging-face` uses `quote` for each name that a card or a folder gives it (#11604): a config, a split, a path and the name of an alias in the message of a leaf of `RefusedCardError`, and a config, a split, a pattern, a `data_dir` and each file in the `message` of a `DataFilesProblem`, which is a value and no error.
 
 `@zukhruf/nx` uses `quote` in the two lines that the script of its `dataset` target writes itself, on stderr: for a config that declares no `data_files`, and for a data file that no split names (#11604). They are lines of a check and no errors.
 
@@ -638,7 +639,7 @@ The compiler checks one call at a time, so six states pass it. Six rules of [@zu
 | `zukhruf/no-foreign-error-scope`     | A scope whose package is not the `name` of the nearest `package.json` with a name, or is not a string literal                                                                                                                                                                                             |                                                                                                                                                                                       |
 | `zukhruf/unique-error-name`          | Two `brand`, `brandOperational` or `brandFamily` calls with one name in one package: two classes then answer `instanceof` for each other's errors. The scope cannot refuse it at run time, since a module evaluated again brands the same name legally                                                    | A brand in a file of another TypeScript program, or in a test, `src/testing` or a fixture: a test that imports a module again (`?copy`) brands its names again, legally               |
 | `zukhruf/require-error-brand`        | A class that extends `Error`, directly or through other classes, with no brand in a static block, in a package that constructs an `ErrorScope`. An ambient class, such as one in a `.d.ts` or a `declare module`, passes: it can have no static block                                                     | A scope in a file of another TypeScript program                                                                                                                                       |
-| `zukhruf/no-error-message-parameter` | The constructor of a leaf that hands one of its own parameters to `super()` as the message, as it is                                                                                                                                                                                                      | A class with no constructor, a member such as `options.message`, and a parameter that reaches `super()` through a condition (`?:`, `??`, `\|\|`)                                      |
+| `zukhruf/no-error-message-parameter` | The constructor of a leaf that hands one of its own parameters to `super()` as the message, as it is or as one branch of a condition                                                                                                                                                                      | A class with no constructor, a member such as `options.message`, and a parameter that only chooses between sentences                                                                  |
 
 ## Documentation
 

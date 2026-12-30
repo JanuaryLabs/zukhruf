@@ -2,7 +2,11 @@ import { DifferenceInterval, quantileMethodNames } from '@zukhruf/statistics';
 
 import { isJsonObject } from '../json/is-json-object.ts';
 import { parseJson } from '../json/parse-json.ts';
-import { RefusedDataError } from '../refused-data-error.ts';
+import {
+  ContradictoryResultError,
+  OutdatedFileError,
+  RefusedValueError,
+} from '../refused-data-error.ts';
 import type { PairVerdict } from '../scoring/all-pairs-verdicts.ts';
 import type {
   AdjustedVerdict,
@@ -18,6 +22,7 @@ import type {
   HalfLineInterval,
   TwoSidedInterval,
 } from '../scoring/simultaneous-interval.ts';
+import { oneOfWords } from '../value-text.ts';
 import type {
   AllPairsDesign,
   AllPairsResult,
@@ -32,6 +37,9 @@ import { ComparisonDesign } from './designs.ts';
 
 type Decided = TestedVerdict['result'];
 
+const RESULTS = ['better', 'worse', 'inconclusive', 'untested'];
+const BOUNDS = ['low', 'high', 'both', 'none'];
+
 /**
  * The verdicts of a comparison as JSON, the file that ranx's `Report.save`
  * writes beside `compare` (ranking ADR 0017): `{ comparison, evaluation,
@@ -43,26 +51,24 @@ type Decided = TestedVerdict['result'];
 export class JsonVerdicts {
   /**
    * The result that `stringify` wrote, each difference a `DifferenceInterval`,
-   * and a key that the format does not know left out. A value of another shape,
-   * the gate's rules included (an open gate's primary verdict is better; a
-   * closed gate's secondary verdicts are inconclusive or untested), is a
-   * RefusedDataError that names its path, such as `$.verdicts[0].primary`. A
-   * tested verdict with no simultaneous interval is a file written before
-   * verdicts had one (ADR 0019): a RefusedDataError that says to compare the
-   * runs again; so is a test with no marginal interval and a tested verdict
-   * with no means or no effect size (ADR 0022), whose means must differ by its
-   * observed difference. A better or worse verdict takes a half-line from 0,
-   * and an inconclusive one two bounds, low at most high, at a level in (0, 1),
-   * or none: another pairing is a RefusedDataError. A coverage that has no
-   * entry for a run of the design, or has one for a run outside it, which
-   * `compareRuns` never gives, is a RefusedDataError that names the comparison
-   * and each such run.
+   * and a key that the format does not know left out. A value of another shape
+   * is a RefusedValueError that names its path, such as
+   * `$.verdicts[0].primary`. A value of the right shape that the rest of the
+   * file does not allow is a ContradictoryResultError, the gate's rules
+   * included: an open gate's primary verdict is better, and a closed gate's
+   * secondary verdicts are inconclusive or untested. A tested verdict with no
+   * simultaneous interval is a file written before verdicts had one (ADR 0019):
+   * an OutdatedFileError, which says to compare the runs again; so is a test
+   * with no marginal interval and a tested verdict with no means or no effect
+   * size (ADR 0022), whose means must differ by its observed difference. A
+   * better or worse verdict takes a half-line from 0, and an inconclusive one
+   * two bounds, low at most high, at a level in (0, 1), or none: another
+   * pairing is a ContradictoryResultError. So is a coverage that has no entry
+   * for a run of the design, or has one for a run outside it, which
+   * `compareRuns` never gives; it names the comparison and each such run.
    */
   parse(text: string): ComparisonResult {
-    const root = object(
-      parseJson(text, ({ message }) => `not JSON: ${message}`),
-      '$',
-    );
+    const root = object(parseJson(text), '$');
     const design = object(root.design, '$.design');
     const declared = {
       comparison: string(root.comparison, '$.comparison'),
@@ -130,10 +136,8 @@ function refused(
   at: string,
   expected: string,
   value: unknown,
-): RefusedDataError {
-  return new RefusedDataError(
-    `${at} is ${expected}, not ${JSON.stringify(value)}`,
-  );
+): RefusedValueError {
+  return new RefusedValueError({ what: at, expected, given: value });
 }
 
 function object(value: unknown, at: string): Readonly<Record<string, unknown>> {
@@ -157,13 +161,28 @@ function oneOf<const R extends string>(
   results: readonly R[],
 ): R {
   const found = results.find((result) => result === value);
-  if (found === undefined)
-    throw refused(
-      at,
-      `one of ${results.map((result) => JSON.stringify(result)).join(', ')}`,
-      value,
-    );
+  if (found === undefined) throw refused(at, oneOfWords(results), value);
   return found;
+}
+
+// One of the words of the format that the rest of the file allows at this place.
+function oneAllowed<const R extends string>(
+  value: unknown,
+  at: string,
+  words: readonly string[],
+  allowed: readonly R[],
+): R {
+  if (
+    typeof value === 'string' &&
+    words.includes(value) &&
+    !allowed.some((word) => word === value)
+  )
+    throw new ContradictoryResultError({
+      at,
+      expected: oneOfWords(allowed),
+      given: value,
+    });
+  return oneOf(value, at, allowed);
 }
 
 function array<T>(value: unknown, at: string, each: Read<T>): T[] {
@@ -205,16 +224,14 @@ function readTest(value: unknown): ComparisonTest {
 // The marginal interval of a comparison's verdicts: the BCa method at a level
 // above 0 and below 1, its quantiles read by a method of numpy.quantile. A
 // percentile interval is a file written before the marginal interval was BCa
-// (ADR 0023): a RefusedDataError that says to compare the runs again.
+// (ADR 0023).
 function marginalInterval(value: unknown, at: string): MarginalInterval {
-  const read = object(
-    written(value, at, 'a comparison named its marginal interval'),
-    at,
-  );
+  const read = object(written(value, at, 'interval'), at);
   if (read.method === 'percentile')
-    throw new RefusedDataError(
-      `${at}.method is "percentile": the file was written before the marginal interval was BCa; compare the runs again`,
-    );
+    throw new OutdatedFileError(`${at}.method`, {
+      file: 'verdicts',
+      method: read.method,
+    });
   const level = number(read.level, `${at}.level`);
   if (!(level > 0 && level < 1))
     throw refused(`${at}.level`, 'a level above 0 and below 1', level);
@@ -241,19 +258,14 @@ function readCoverage(
     ),
   );
   const { systems } = ComparisonDesign.from(design);
-  const uncovered = systems.filter(
-    (system) => !Object.hasOwn(unjudged, system),
-  );
-  if (uncovered.length > 0)
-    throw new RefusedDataError(
-      `$.coverage.unjudged: ${comparison} compares ${uncovered.join(', ')}, and no coverage is of ${uncovered.length === 1 ? 'it' : 'them'}; coverage of: ${Object.keys(unjudged).join(', ')}`,
-    );
-  const compared = new Set<string>(systems);
-  const outside = Object.keys(unjudged).filter((run) => !compared.has(run));
-  if (outside.length > 0)
-    throw new RefusedDataError(
-      `$.coverage.unjudged: ${comparison} does not compare ${outside.join(', ')}, and coverage is of ${outside.length === 1 ? 'it' : 'them'}; ${comparison} compares: ${systems.join(', ')}`,
-    );
+  const covered = Object.keys(unjudged);
+  if (new Set<string>(systems).symmetricDifference(new Set(covered)).size > 0)
+    throw new ContradictoryResultError({
+      at: '$.coverage.unjudged',
+      comparison,
+      compared: systems,
+      covered,
+    });
   return { k, unjudged };
 }
 
@@ -296,13 +308,20 @@ function tested(value: unknown, at: string): TestedVerdict {
   };
 }
 
-// A key that files written before a verdict carried it lack: a RefusedDataError
-// that says to compare the runs again.
-function written(value: unknown, at: string, carried: string): unknown {
+// A key that files written before a verdict carried it lack.
+function written(
+  value: unknown,
+  at: string,
+  lacks:
+    | 'interval'
+    | 'means'
+    | 'effectSize'
+    | 'smallestP'
+    | 'simultaneous'
+    | 'alpha',
+): unknown {
   if (value === undefined)
-    throw new RefusedDataError(
-      `${at} is missing: the file was written before ${carried}; compare the runs again`,
-    );
+    throw new OutdatedFileError(at, { file: 'verdicts', lacks });
   return value;
 }
 
@@ -313,27 +332,21 @@ function means(
   at: string,
   observed: number,
 ): TestedVerdict['means'] {
-  const read = object(
-    written(value, at, 'a verdict carried the means of its runs'),
-    at,
-  );
+  const read = object(written(value, at, 'means'), at);
   const baseline = number(read.baseline, `${at}.baseline`);
   const change = number(read.change, `${at}.change`);
   if (change - baseline !== observed)
-    throw refused(
+    throw new ContradictoryResultError({
       at,
-      `means whose difference is the observed difference (${observed})`,
-      read,
-    );
+      expected: `means whose difference is the observed difference (${observed})`,
+      given: read,
+    });
   return { baseline, change };
 }
 
 // The effect size of a tested verdict, by its kind.
 function effectSize(value: unknown, at: string): EffectSize {
-  const read = object(
-    written(value, at, 'a verdict carried its effect size'),
-    at,
-  );
+  const read = object(written(value, at, 'effectSize'), at);
   const kind = oneOf(read.kind, `${at}.kind`, ['standardized', 'constant']);
   if (kind === 'standardized')
     return { kind, value: number(read.value, `${at}.value`) };
@@ -342,13 +355,15 @@ function effectSize(value: unknown, at: string): EffectSize {
 
 // The smallest p of a tested verdict: above 0, at most 1 and at most its p.
 function smallestP(value: unknown, at: string, p: number): number {
-  const read = number(
-    written(value, at, 'a verdict carried its smallest p'),
-    at,
-  );
+  const read = number(written(value, at, 'smallestP'), at);
   if (!(read > 0 && read <= 1))
     throw refused(at, 'a p above 0 and at most 1', read);
-  if (!(read <= p)) throw refused(at, `a number at most p (${p})`, read);
+  if (!(read <= p))
+    throw new ContradictoryResultError({
+      at,
+      expected: `a number at most p (${p})`,
+      given: read,
+    });
   return read;
 }
 
@@ -365,7 +380,9 @@ function scored<const R extends Decided>(
     return {
       verdict: {
         ...counts(verdict, `${at}.verdict`),
-        result: oneOf(verdict.result, `${at}.verdict.result`, ['untested']),
+        result: oneAllowed(verdict.result, `${at}.verdict.result`, RESULTS, [
+          'untested',
+        ]),
       },
       result: 'untested',
     };
@@ -394,7 +411,12 @@ function adjusted<const R extends Decided>(
   const score = object(value, at);
   const verdict = tested(score.verdict, `${at}.verdict`);
   const adjustedP = number(score.adjusted, `${at}.adjusted`);
-  const result: Decided = oneOf(score.result, `${at}.result`, results);
+  const result: Decided = oneAllowed(
+    score.result,
+    `${at}.result`,
+    RESULTS,
+    results,
+  );
   const read: AdjustedVerdict =
     result === 'inconclusive'
       ? {
@@ -411,19 +433,12 @@ function adjusted<const R extends Decided>(
         };
   // oneOf has read the result from results, so this holds.
   if (!allowed(read, results))
-    throw refused(
-      `${at}.result`,
-      `one of ${results.map((each) => JSON.stringify(each)).join(', ')}`,
-      result,
-    );
+    throw refused(`${at}.result`, oneOfWords(results), result);
   return read;
 }
 
 function interval(value: unknown, at: string) {
-  return object(
-    written(value, at, 'a verdict carried its simultaneous interval'),
-    at,
-  );
+  return object(written(value, at, 'simultaneous'), at);
 }
 
 // The interval of an inconclusive score: two bounds, low at most high, at a
@@ -431,14 +446,13 @@ function interval(value: unknown, at: string) {
 // level in place of alpha was written before #9202: compare the runs again.
 function twoSided(value: unknown, at: string): TwoSidedInterval {
   const read = interval(value, at);
-  const bounds = oneOf(read.bounds, `${at}.bounds`, ['both', 'none']);
+  const bounds = oneAllowed(read.bounds, `${at}.bounds`, BOUNDS, [
+    'both',
+    'none',
+  ]);
   if (bounds === 'none') return { bounds };
   const alpha = number(
-    written(
-      read.alpha,
-      `${at}.alpha`,
-      'an inconclusive interval carried its local level alpha',
-    ),
+    written(read.alpha, `${at}.alpha`, 'alpha'),
     `${at}.alpha`,
   );
   if (!(alpha > 0 && alpha < 1))
@@ -446,19 +460,28 @@ function twoSided(value: unknown, at: string): TwoSidedInterval {
   const low = number(read.low, `${at}.low`);
   const high = number(read.high, `${at}.high`);
   if (!(low <= high))
-    throw refused(`${at}.high`, `a number at least low (${low})`, high);
+    throw new ContradictoryResultError({
+      at: `${at}.high`,
+      expected: `a number at least low (${low})`,
+      given: high,
+    });
   return { bounds, alpha, low, high };
 }
 
 // The interval of a better or worse score: a half-line from 0.
 function halfLine(value: unknown, at: string): HalfLineInterval {
   const read = interval(value, at);
-  const bounds = oneOf(read.bounds, `${at}.bounds`, ['low', 'high']);
+  const bounds = oneAllowed(read.bounds, `${at}.bounds`, BOUNDS, [
+    'low',
+    'high',
+  ]);
   if (bounds === 'low') return { bounds, low: zero(read.low, `${at}.low`) };
   return { bounds, high: zero(read.high, `${at}.high`) };
 }
 
 function zero(value: unknown, at: string): 0 {
+  if (typeof value === 'number' && value !== 0)
+    throw new ContradictoryResultError({ at, expected: '0', given: value });
   if (value !== 0) throw refused(at, '0', value);
   return value;
 }

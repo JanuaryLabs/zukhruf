@@ -1,4 +1,4 @@
-import { RefusedDataError } from '../refused-data-error.ts';
+import { FieldCountError } from '../refused-data-error.ts';
 import { Judgments, type QrelsFormat, gradeLines } from './qrels-format.ts';
 import type { Qrels } from './qrels.ts';
 import { trecId, trecLines } from './trec-lines.ts';
@@ -15,10 +15,12 @@ export class TrecQrels implements QrelsFormat {
         document === undefined ||
         grade === undefined
       )
-        throw new RefusedDataError(
-          `a line of TREC qrels has 4 fields, query iteration document grade, not ${fields.length}: ${JSON.stringify(line)}`,
-          { where: `line ${number}` },
-        );
+        throw new FieldCountError({
+          where: `line ${number}`,
+          format: 'trec-qrels',
+          given: fields.length,
+          line,
+        });
       grades.add(`line ${number}`, query, document, grade);
     }
     return grades.qrels();

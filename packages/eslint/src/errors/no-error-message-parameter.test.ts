@@ -136,3 +136,103 @@ test('a leaf that writes its own sentence passes, and so do a family and a class
     invalid: [],
   });
 });
+
+test('a parameter that is one branch of a condition is reported at that branch', async () => {
+  // Arrange
+  const leaf = (parameters: string, message: string) =>
+    [
+      `import { ErrorScope } from '@zukhruf/errors';`,
+      `const errors = new ErrorScope('@x/pool');`,
+      `export class LostError extends Error {`,
+      `  static { errors.brand(this, 'LostError'); }`,
+      `  constructor(${parameters}) {`,
+      `    super(${message});`,
+      `  }`,
+      `}`,
+      ``,
+    ].join('\n');
+  const message = 'message: string';
+  const optional = 'message?: string';
+  const both = 'job: string | undefined, message: string';
+  const cases: [parameters: string, argument: string, reported?: string][] = [
+    [both, 'job === undefined ? message : `The job ${job} is lost.`'],
+    [both, "job === undefined ? 'A job is lost.' : message"],
+    [optional, "message ?? 'A job is lost.'"],
+    [message, "message || 'A job is lost.'"],
+    [both, "job === undefined ? '' : job && message"],
+    [both, "((job ? (message) : 'A job is lost.'))"],
+    [both, "job ? `The job ${job} is lost.` : (message || 'A job is lost.')"],
+    [optional, "(message as string | undefined) ?? 'A job is lost.'"],
+    [optional, "(message ? message! : 'A job is lost.') satisfies string"],
+    ['first?: string, second?: string', 'first ?? second', 'first'],
+    [
+      'lost: boolean, ...args: [string, ErrorOptions]',
+      "...(lost ? args : ['A job is lost.'])",
+      'args',
+    ],
+  ];
+  await using fixture = await errorsWorkspace('.', {
+    'src/errors.ts': leaf(message, 'message'),
+  });
+
+  // Act + Assert
+  typedRuleTester(fixture.root).run('no-error-message-parameter', rule, {
+    valid: [],
+    invalid: cases.map(([parameters, argument, reported = 'message']) => ({
+      filename: fixture.path('src/errors.ts'),
+      code: leaf(parameters, argument),
+      errors: [
+        {
+          messageId: 'messageParameter' as const,
+          data: { parameter: reported },
+          line: 6,
+        },
+      ],
+    })),
+  });
+});
+
+test('a condition whose branches each write a sentence passes', async () => {
+  // Arrange
+  const leaf = (parameters: string, message: string) =>
+    [
+      `import { ErrorScope } from '@zukhruf/errors';`,
+      `const errors = new ErrorScope('@x/pool');`,
+      `export class LostError extends Error {`,
+      `  static { errors.brandOperational(this, 'LostError'); }`,
+      `  constructor(${parameters}) {`,
+      `    super(${message});`,
+      `  }`,
+      `}`,
+      ``,
+    ].join('\n');
+  const optional = 'job: string | undefined';
+  const cases: [parameters: string, argument: string][] = [
+    ["kind: 'a' | 'b'", "kind === 'a' ? 'One.' : 'Two.'"],
+    [
+      optional,
+      "job === undefined ? 'A job is lost.' : `The job ${job} is lost.`",
+    ],
+    [optional, "job ? `The job ${job} is lost.` : 'A job is lost.'"],
+    [optional, "`The job ${job ?? 'with no name'} is lost.`"],
+    [optional, "`The job${job ? ` ${job}` : ''} is lost.`"],
+    [optional, "'A job is lost' + (job ? `: ${job}` : '.')"],
+    ['job: string', 'job && `The job ${job} is lost.`'],
+    [
+      'jobs: string[]',
+      "jobs.length > 1 ? `${jobs.join()} are lost.` : 'A job is lost.'",
+    ],
+  ];
+  await using fixture = await errorsWorkspace('.', {
+    'src/errors.ts': leaf('job: string', '`The job ${job} is lost.`'),
+  });
+
+  // Act + Assert
+  typedRuleTester(fixture.root).run('no-error-message-parameter', rule, {
+    valid: cases.map(([parameters, argument]) => ({
+      filename: fixture.path('src/errors.ts'),
+      code: leaf(parameters, argument),
+    })),
+    invalid: [],
+  });
+});

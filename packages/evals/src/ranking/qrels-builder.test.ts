@@ -277,14 +277,15 @@ void test.each(
 
       assert.throws(
         () => builder.add(new Row('qrels.parquet: row 2', fields)),
-        new RefusedDataError(message),
+        (error) =>
+          error instanceof RefusedDataError && error.message === message,
       );
     }),
 );
 
-test('qrelsBuilder.build with no row at all is a RefusedDataError that names no file', () => {
-  assert.throws(
-    () => new QrelsBuilder().build(),
-    new RefusedDataError('the qrels hold one query or more, not none'),
-  );
+test('qrelsBuilder.build with no row at all is an EmptyQrelsError that names no file', () => {
+  assert.throws(() => new QrelsBuilder().build(), {
+    name: 'EmptyQrelsError',
+    message: 'the qrels hold one query or more, not none',
+  });
 });

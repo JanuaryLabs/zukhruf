@@ -1,7 +1,6 @@
-import { RefusedDataError } from '../refused-data-error.ts';
-import { emptyId } from './empty-id.ts';
+import { EmptyQrelsError, RefusedValueError } from '../refused-data-error.ts';
+import { NON_EMPTY } from './empty-id.ts';
 import { QrelsCase } from './qrels-case.ts';
-import { valueText } from './row.ts';
 import { WHOLE_GRADE } from './whole-grade.ts';
 
 /**
@@ -15,25 +14,29 @@ export class Qrels {
   readonly #cases: ReadonlyMap<string, QrelsCase>;
 
   constructor(grades: ReadonlyMap<string, ReadonlyMap<string, number>>) {
-    if (grades.size === 0)
-      throw new RefusedDataError('the qrels hold one query or more, not none');
+    if (grades.size === 0) throw new EmptyQrelsError();
     const cases = new Map<string, QrelsCase>();
     for (const [query, documents] of grades) {
       if (query === '')
-        throw new RefusedDataError(emptyId('a query id of the qrels'));
-      if (documents.size === 0)
-        throw new RefusedDataError(
-          `the query "${query}" of the qrels has one judged document or more, not none`,
-        );
+        throw new RefusedValueError({
+          what: 'a query id of the qrels',
+          expected: NON_EMPTY,
+          given: query,
+        });
+      if (documents.size === 0) throw new EmptyQrelsError({ id: query });
       if (documents.has(''))
-        throw new RefusedDataError(
-          emptyId(`a document id of the query "${query}" of the qrels`),
-        );
+        throw new RefusedValueError({
+          what: `a document id of the query "${query}" of the qrels`,
+          expected: NON_EMPTY,
+          given: '',
+        });
       for (const [document, grade] of documents)
         if (!Number.isSafeInteger(grade))
-          throw new RefusedDataError(
-            `the grade of "${document}" for the query "${query}" is ${WHOLE_GRADE}, not ${valueText(grade)}`,
-          );
+          throw new RefusedValueError({
+            what: `the grade of "${document}" for the query "${query}"`,
+            expected: WHOLE_GRADE,
+            given: grade,
+          });
       cases.set(
         query,
         new QrelsCase({ expected: new Map(documents), weight: 1 }),

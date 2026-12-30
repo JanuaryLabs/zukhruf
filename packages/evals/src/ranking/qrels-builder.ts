@@ -30,8 +30,8 @@ export class QrelsBuilder {
 
   /**
    * Adds the grade of the row. An id or a grade of another type, an empty id, a
-   * grade that is no safe integer and a pair graded twice are each a
-   * `RefusedDataError` that names the row.
+   * grade that is no safe integer are each a `RefusedValueError` that names the
+   * row, and a pair graded twice is a `RepeatedEntryError` that does.
    */
   add(row: Row): void {
     const { query, document, grade } = this.#keys;
@@ -46,9 +46,9 @@ export class QrelsBuilder {
   }
 
   /**
-   * The qrels of the rows so far. No row at all is a `RefusedDataError`, "the
-   * qrels hold one query or more, not none", before which the reader that
-   * opened the files puts their names.
+   * The qrels of the rows so far. No row at all is an `EmptyQrelsError`, which
+   * names no file: the reader that opened the files says their names in an error
+   * of its own, with this one as the cause.
    */
   build(): Qrels {
     return this.#grades.qrels();

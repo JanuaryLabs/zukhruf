@@ -193,6 +193,18 @@ The split keywords are `train` and `training`; `validation`, `valid`, `dev` and 
 | `TypeError`                  | Thrown: `resolve` got a path that `isValidName` of `@zukhruf/fs` refuses                                                                                                                                                                                                                                                                                                                                                                                               | Fix the code                                                |
 | An error of the `FileSystem` | Rejected by `DatasetRepository#resolve`, as it is. A root that is not there is one. A `README.md` that is there and cannot be read is not "no card"                                                                                                                                                                                                                                                                                                                    | What the caller does for its file system                    |
 
+`RefusedCardError` is an abstract family. The class that is thrown says what the author does:
+
+| Class                    | What the author does                                                                  |
+| ------------------------ | ------------------------------------------------------------------------------------- |
+| `CardYamlError`          | Repairs the YAML. The error of the parser is the `cause`                              |
+| `CardAliasError`         | Points the alias at an anchor that is set before it                                   |
+| `CardValueError`         | Writes the value that is expected, such as a list for `configs` or a text for `split` |
+| `CardRepeatError`        | Removes or renames one of two configs, or of two splits of a config, with one name    |
+| `TwoDefaultConfigsError` | Takes the default from one of two configs                                             |
+| `CardNameError`          | Renames a config or a split                                                           |
+| `CardPathError`          | Writes a path relative to the root of the dataset                                     |
+
 A problem is a value of a refused config, and never thrown. Its `message` is the reason, and `configsFile` of the card is the file to print before it:
 
 | Problem                | When                                                                                                                                                                                                                                    | What the caller does                                       |
@@ -389,13 +401,20 @@ export type DataFilesProblem = {
 /** Whether Hugging Face datasets takes the name for a split. The letters and digits are those of the Unicode version of the running Node.js, so a name with a character that a newer Unicode version added can pass here and fail in a `datasets` that runs on an older Python. */
 export function isSplitName(name: string): boolean;
 
-/** Branded by the ErrorScope of the package. */
-export class RefusedCardError extends Error {
-  constructor(
-    file: string,
-    reason: string,
-    options?: ErrorOptions & { line?: number },
-  );
+/** A family: only a leaf is thrown. */
+export abstract class RefusedCardError extends Error {
+  abstract readonly name:
+    | 'CardYamlError'
+    | 'CardAliasError'
+    | 'CardValueError'
+    | 'CardRepeatError'
+    | 'TwoDefaultConfigsError'
+    | 'CardNameError'
+    | 'CardPathError';
+}
+/** One of the seven leaves. Each has a constructor that takes the facts, and writes the sentence. */
+export class CardYamlError extends RefusedCardError {
+  readonly name: 'CardYamlError';
 }
 ```
 

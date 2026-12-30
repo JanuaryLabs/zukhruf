@@ -280,8 +280,8 @@ void test.each(
     },
   ],
   ({ reader, read, message }, index) =>
-    test(`${reader} refuses a value that is no grade with a RefusedDataError (${index})`, () => {
-      assert.throws(read, new RefusedDataError(message));
+    test(`${reader} refuses a value that is no grade with a RefusedValueError (${index})`, () => {
+      assert.throws(read, { name: 'RefusedValueError', message });
     }),
 );
 
@@ -322,11 +322,11 @@ void test.each(
     },
   ],
   ({ name, text, message }) =>
-    test(`jsonQrels.parse refuses ${name} with a RefusedDataError`, () => {
-      assert.throws(
-        () => new JsonQrels().parse(text),
-        new RefusedDataError(message),
-      );
+    test(`jsonQrels.parse refuses ${name} with a RefusedValueError`, () => {
+      assert.throws(() => new JsonQrels().parse(text), {
+        name: 'RefusedValueError',
+        message,
+      });
     }),
 );
 
@@ -357,21 +357,17 @@ void test.each(
     { name: '1e21', grade: 1e21, shown: '1e+21' },
   ],
   ({ name, grade, shown }) =>
-    test(`new Qrels and new QrelsCase refuse the grade ${name} with a RefusedDataError that shows it`, () => {
+    test(`new Qrels and new QrelsCase refuse the grade ${name} with a RefusedValueError that shows it`, () => {
       const expected = new Map([['d1', grade]]);
 
-      assert.throws(
-        () => new Qrels(new Map([['q1', expected]])),
-        new RefusedDataError(
-          `the grade of "d1" for the query "q1" is a whole number from -9007199254740991 to 9007199254740991, not ${shown}`,
-        ),
-      );
-      assert.throws(
-        () => new QrelsCase({ expected, weight: 1 }),
-        new RefusedDataError(
-          `the grade of "d1" is a whole number from -9007199254740991 to 9007199254740991, not ${shown}`,
-        ),
-      );
+      assert.throws(() => new Qrels(new Map([['q1', expected]])), {
+        name: 'RefusedValueError',
+        message: `the grade of "d1" for the query "q1" is a whole number from -9007199254740991 to 9007199254740991, not ${shown}`,
+      });
+      assert.throws(() => new QrelsCase({ expected, weight: 1 }), {
+        name: 'RefusedValueError',
+        message: `the grade of "d1" is a whole number from -9007199254740991 to 9007199254740991, not ${shown}`,
+      });
     }),
 );
 
@@ -487,8 +483,8 @@ void test.each(
     },
   ],
   ({ name, read, message }) =>
-    test(`${name} refuses qrels with no query with a RefusedDataError`, () => {
-      assert.throws(read, new RefusedDataError(message));
+    test(`${name} refuses qrels with no query with an EmptyQrelsError`, () => {
+      assert.throws(read, { name: 'EmptyQrelsError', message });
     }),
 );
 

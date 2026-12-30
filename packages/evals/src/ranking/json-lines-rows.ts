@@ -1,6 +1,6 @@
 import { isJsonObject } from '../json/is-json-object.ts';
 import { parseJson } from '../json/parse-json.ts';
-import { RefusedDataError } from '../refused-data-error.ts';
+import { RefusedValueError } from '../refused-data-error.ts';
 import { Row } from './row.ts';
 
 /**
@@ -10,15 +10,14 @@ import { Row } from './row.ts';
  * `where` and a colon.
  */
 export function parseRow(where: string, line: string): Row {
-  const value = parseJson(
-    line,
-    () => `${where}: not JSON: ${JSON.stringify(line)}`,
-  );
+  const value = parseJson(line, where);
   if (!isJsonObject(value))
-    throw new RefusedDataError(
-      `a line is a JSON object, not ${JSON.stringify(value)}`,
-      { where },
-    );
+    throw new RefusedValueError({
+      where,
+      what: 'a line',
+      expected: 'a JSON object',
+      given: value,
+    });
   return new Row(where, value);
 }
 

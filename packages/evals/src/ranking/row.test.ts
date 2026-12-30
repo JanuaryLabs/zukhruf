@@ -2,7 +2,13 @@ import assert from 'node:assert/strict';
 
 import { test } from '@testrig/parameterized';
 
-import { RefusedDataError, Row, isJudged, parseRow } from './index.ts';
+import {
+  RefusedDataError,
+  RefusedValueError,
+  Row,
+  isJudged,
+  parseRow,
+} from './index.ts';
 
 void test.each(
   [
@@ -90,16 +96,17 @@ test('row.id takes the first of the names that the row has', () => {
 test('row.id refuses a value of another type and a row with none of the names, and names the row', () => {
   assert.throws(
     () => new Row('corpus.parquet: row 1', { _id: true }).id(['_id', 'id']),
-    new RefusedDataError(
-      'corpus.parquet: row 1: _id or id is a string or a number, not true',
-    ),
+    {
+      name: 'RefusedValueError',
+      message:
+        'corpus.parquet: row 1: _id or id is a string or a number, not true',
+    },
   );
-  assert.throws(
-    () => new Row('corpus.parquet: row 1', {}).id(['_id']),
-    new RefusedDataError(
+  assert.throws(() => new Row('corpus.parquet: row 1', {}).id(['_id']), {
+    name: 'RefusedValueError',
+    message:
       'corpus.parquet: row 1: _id is a string or a number, not undefined',
-    ),
-  );
+  });
 });
 
 void test.each(
@@ -109,22 +116,25 @@ void test.each(
     { fields: { _id: '', id: 'd1' }, name: '_id' },
   ],
   ({ fields, name }) =>
-    test(`row.id refuses the empty string of ${JSON.stringify(fields)} with a RefusedDataError that names the row and the field`, () => {
+    test(`row.id refuses the empty string of ${JSON.stringify(fields)} with a RefusedValueError that names the row and the field`, () => {
       assert.throws(
         () => new Row('corpus.parquet: row 1', fields).id(['_id', 'id']),
-        new RefusedDataError(
-          `corpus.parquet: row 1: ${name} is a non-empty string or a number, not ""`,
-        ),
+        {
+          name: 'RefusedValueError',
+          message: `corpus.parquet: row 1: ${name} is a non-empty string or a number, not ""`,
+        },
       );
     }),
 );
 
-test('row.id refuses an object with a RefusedDataError that shows it', () => {
+test('row.id refuses an object with a RefusedValueError that shows it', () => {
   assert.throws(
     () => new Row('corpus.parquet: row 1', { _id: { a: 1 } }).id(['_id']),
-    new RefusedDataError(
-      'corpus.parquet: row 1: _id is a string or a number, not {"a":1}',
-    ),
+    {
+      name: 'RefusedValueError',
+      message:
+        'corpus.parquet: row 1: _id is a string or a number, not {"a":1}',
+    },
   );
 });
 
@@ -147,6 +157,7 @@ void test.each(
       shown: '9007199254740993',
     },
     { type: 'a string of digits in quotes', value: '7', shown: '"7"' },
+    { type: 'NaN, which JSON has not', value: Number.NaN, shown: 'NaN' },
     {
       type: 'an array of a bigint and a string',
       value: [7n, '7'],
@@ -159,12 +170,12 @@ void test.each(
     },
   ],
   ({ type, value, shown }) =>
-    test(`row.fieldError gives a RefusedDataError that names the row and the field, and shows ${type}`, () => {
+    test(`row.fieldError gives a RefusedValueError that names the row and the field, and shows ${type}`, () => {
       const row = new Row('corpus.parquet: row 2', {});
 
       const error = row.fieldError('score', 'true or false', value);
 
-      assert.ok(error instanceof RefusedDataError);
+      assert.ok(error instanceof RefusedValueError);
       assert.equal(
         error.message,
         `corpus.parquet: row 2: score is true or false, not ${shown}`,

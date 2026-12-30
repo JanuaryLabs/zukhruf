@@ -2,7 +2,11 @@ import { quantileMethodNames } from '@zukhruf/statistics';
 
 import { isJsonObject } from '../json/is-json-object.ts';
 import { parseJson } from '../json/parse-json.ts';
-import { RefusedDataError } from '../refused-data-error.ts';
+import {
+  ContradictoryResultError,
+  OutdatedFileError,
+  RefusedValueError,
+} from '../refused-data-error.ts';
 import { ALPHA } from '../scoring/paired-comparison.ts';
 import {
   type DecisionRule,
@@ -20,6 +24,7 @@ import {
   successStatus,
   superiorityAlpha,
 } from '../scoring/risk-aware-decision.ts';
+import { oneOfWords } from '../value-text.ts';
 import type { ComparisonTest, MarginalInterval } from './comparison-result.ts';
 import type { DecisionResult } from './decision-result.ts';
 
@@ -35,25 +40,23 @@ import type { DecisionResult } from './decision-result.ts';
 export class JsonDecision {
   /**
    * The result that `stringify` wrote, a key that the format does not know left
-   * out. A value of another shape is a RefusedDataError that names its path,
-   * such as `$.measures[0].status`, and so is a value that contradicts the
-   * rule: a rule with no success measure and no guardrail or with a measure
-   * named twice, a margin that is not one finite number above 0, a relative
-   * margin of a measure whose baseline mean is not above 0, a test with no
-   * marginal interval or a percentile one (written before the interval was BCa:
-   * decide the runs again), a paired count that is not a whole number of 0 or
-   * more or fewer than its ties, a difference that is not change − baseline,
-   * two bounds that one distribution cannot give, measures that are not the
-   * rule's in its order, a bound on the side that its direction does not test
-   * or at another level or threshold than the rule gives, a status that its
-   * bounds do not give, a secondary interval at another level or with a low
-   * above its high, and a decision that the statuses do not give.
+   * out. A value of another shape is a RefusedValueError that names its path,
+   * such as `$.measures[0].status`, and so is a rule with no success measure and
+   * no guardrail or with a measure named twice, a margin that is not one finite
+   * number above 0, and a count that is not a whole number of 0 or more. A test
+   * with no marginal interval, or with a percentile one, was written before the
+   * interval was BCa: an OutdatedFileError. A value that the rest of the file
+   * does not allow is a ContradictoryResultError: a relative margin of a measure
+   * whose baseline mean is not above 0, more ties than paired tests, a
+   * difference that is not change − baseline, two bounds that one distribution
+   * cannot give, measures that are not the rule's in its order, a bound on the
+   * side that its direction does not test or at another level or threshold than
+   * the rule gives, a status that its bounds do not give, a secondary interval
+   * at another level or with a low above its high, and a decision that the
+   * statuses do not give.
    */
   parse(text: string): DecisionResult {
-    const root = object(
-      parseJson(text, ({ message }) => `not JSON: ${message}`),
-      '$',
-    );
+    const root = object(parseJson(text), '$');
     const rule = readRule(root.rule);
     const expected = [
       ...rule.success.map((measure) => ({ role: 'success', measure }) as const),
@@ -66,15 +69,24 @@ export class JsonDecision {
     ];
     const read = array(root.measures, '$.measures', (value) => value);
     if (read.length !== expected.length)
-      throw refused(
-        '$.measures',
-        `the ${expected.length} measures of the rule`,
-        root.measures,
-      );
+      throw new ContradictoryResultError({
+        at: '$.measures',
+        expected: `the ${expected.length} measures of the rule`,
+        given: read,
+      });
     const measures = expected.map((declared, index): MeasureOutcome => {
       const at = `$.measures[${index}]`;
       const value = object(read[index], at);
-      oneOf(value.role, `${at}.role`, [declared.role]);
+      oneAllowed(value.role, `${at}.role`, ROLES, [declared.role]);
+      if (
+        typeof value.measure === 'string' &&
+        value.measure !== declared.measure
+      )
+        throw new ContradictoryResultError({
+          at: `${at}.measure`,
+          expected: oneOfWords([declared.measure]),
+          given: value.measure,
+        });
       const measured = {
         measure: oneOf(value.measure, `${at}.measure`, [declared.measure]),
         higherIsBetter: boolean(value.higherIsBetter, `${at}.higherIsBetter`),
@@ -92,11 +104,11 @@ export class JsonDecision {
     const decision = oneOf(root.decision, '$.decision', ['ship', 'dont-ship']);
     const given = applyDecisionRule(measures);
     if (decision !== given)
-      throw refused(
-        '$.decision',
-        `${JSON.stringify(given)}, which the statuses give`,
-        decision,
-      );
+      throw new ContradictoryResultError({
+        at: '$.decision',
+        expected: `${JSON.stringify(given)}, which the statuses give`,
+        given: decision,
+      });
     return {
       name: string(root.name, '$.name'),
       evaluation: string(root.evaluation, '$.evaluation'),
@@ -139,16 +151,17 @@ type Measured = {
   readonly ties: number;
 };
 
+const ROLES = ['success', 'guardrail', 'secondary'];
+const STATUSES = ['won', 'safe', 'lost', 'neutral', 'reported', 'untested'];
+
 type Read<T> = (value: unknown, at: string) => T;
 
 function refused(
   at: string,
   expected: string,
   value: unknown,
-): RefusedDataError {
-  return new RefusedDataError(
-    `${at} is ${expected}, not ${JSON.stringify(value)}`,
-  );
+): RefusedValueError {
+  return new RefusedValueError({ what: at, expected, given: value });
 }
 
 function object(value: unknown, at: string): Readonly<Record<string, unknown>> {
@@ -177,13 +190,28 @@ function oneOf<const R extends string>(
   results: readonly R[],
 ): R {
   const found = results.find((result) => result === value);
-  if (found === undefined)
-    throw refused(
-      at,
-      `one of ${results.map((result) => JSON.stringify(result)).join(', ')}`,
-      value,
-    );
+  if (found === undefined) throw refused(at, oneOfWords(results), value);
   return found;
+}
+
+// One of the words of the format that the rest of the file allows at this place.
+function oneAllowed<const R extends string>(
+  value: unknown,
+  at: string,
+  words: readonly string[],
+  allowed: readonly R[],
+): R {
+  if (
+    typeof value === 'string' &&
+    words.includes(value) &&
+    !allowed.some((word) => word === value)
+  )
+    throw new ContradictoryResultError({
+      at,
+      expected: oneOfWords(allowed),
+      given: value,
+    });
+  return oneOf(value, at, allowed);
 }
 
 function array<T>(value: unknown, at: string, each: Read<T>): T[] {
@@ -191,13 +219,10 @@ function array<T>(value: unknown, at: string, each: Read<T>): T[] {
   return value.map((item: unknown, index) => each(item, `${at}[${index}]`));
 }
 
-// A key that a file written before the format carried it lacks: a
-// RefusedDataError that says to decide the runs again.
-function written(value: unknown, at: string, carried: string): unknown {
+// A key that a file written before the format carried it lacks.
+function written(value: unknown, at: string, lacks: 'interval'): unknown {
   if (value === undefined)
-    throw new RefusedDataError(
-      `${at} is missing: the file was written before ${carried}; decide the runs again`,
-    );
+    throw new OutdatedFileError(at, { file: 'decision', lacks });
   return value;
 }
 
@@ -213,17 +238,14 @@ function readTest(value: unknown): ComparisonTest {
 // The marginal interval that the decision's bounds are cut from: the BCa
 // method at a level above 0 and below 1, its quantiles read by a method of
 // numpy.quantile. A percentile interval is a file written before the marginal
-// interval was BCa (ADR 0023): a RefusedDataError that says to decide the runs
-// again.
+// interval was BCa (ADR 0023).
 function marginalInterval(value: unknown, at: string): MarginalInterval {
-  const read = object(
-    written(value, at, 'a decision named its marginal interval'),
-    at,
-  );
+  const read = object(written(value, at, 'interval'), at);
   if (read.method === 'percentile')
-    throw new RefusedDataError(
-      `${at}.method is "percentile": the file was written before the marginal interval was BCa; decide the runs again`,
-    );
+    throw new OutdatedFileError(`${at}.method`, {
+      file: 'decision',
+      method: read.method,
+    });
   const level = number(read.level, `${at}.level`);
   if (!(level > 0 && level < 1))
     throw refused(`${at}.level`, 'a level above 0 and below 1', level);
@@ -291,12 +313,15 @@ function counts(value: Readonly<Record<string, unknown>>, at: string) {
   if (!(Number.isInteger(paired) && paired >= 0))
     throw refused(`${at}.paired`, 'a whole number of 0 or more', paired);
   const ties = number(value.ties, `${at}.ties`);
-  if (!(Number.isInteger(ties) && ties >= 0 && ties <= paired))
-    throw refused(
-      `${at}.ties`,
-      `a whole number from 0 to paired (${paired})`,
-      ties,
-    );
+  const expected = `a whole number from 0 to paired (${paired})`;
+  if (!(Number.isInteger(ties) && ties >= 0))
+    throw refused(`${at}.ties`, expected, ties);
+  if (ties > paired)
+    throw new ContradictoryResultError({
+      at: `${at}.ties`,
+      expected,
+      given: ties,
+    });
   return { paired, ties };
 }
 
@@ -308,11 +333,11 @@ function means(value: Readonly<Record<string, unknown>>, at: string) {
   const difference = number(value.difference, `${at}.difference`);
   const tolerance = 1e-9 * Math.max(1, Math.abs(baseline), Math.abs(change));
   if (!(Math.abs(difference - (change - baseline)) <= tolerance))
-    throw refused(
-      `${at}.difference`,
-      `change − baseline (${change - baseline})`,
-      difference,
-    );
+    throw new ContradictoryResultError({
+      at: `${at}.difference`,
+      expected: `change − baseline (${change - baseline})`,
+      given: difference,
+    });
   return { baseline, change, difference };
 }
 
@@ -330,11 +355,24 @@ function ordered(
       ? ['deterioration', deterioration.low, name, test.high]
       : [name, test.low, 'deterioration', deterioration.high];
   if (low !== undefined && high !== undefined && low > high)
-    throw refused(
-      `${at}.${highAt}.high`,
-      `a number at least ${lowAt}.low (${low}), as both are quantiles of one distribution`,
-      high,
-    );
+    throw new ContradictoryResultError({
+      at: `${at}.${highAt}.high`,
+      expected: `a number at least ${lowAt}.low (${low}), as both are quantiles of one distribution`,
+      given: high,
+    });
+}
+
+// A number that the rule, or the method, fixes. `source` says which.
+function checkFixed(
+  value: unknown,
+  at: string,
+  fixed: number,
+  source: string,
+): void {
+  const expected = `${fixed}, ${source}`;
+  if (typeof value !== 'number') throw refused(at, expected, value);
+  if (value !== fixed)
+    throw new ContradictoryResultError({ at, expected, given: value });
 }
 
 // A bound of the side, level and threshold that the rule gives the test.
@@ -352,21 +390,20 @@ function bound(
   },
 ): OneSidedBound {
   const read = object(value, at);
-  if (read.level !== level)
-    throw refused(`${at}.level`, `${level}, which the rule gives`, read.level);
-  if (read.threshold !== threshold)
-    throw refused(
-      `${at}.threshold`,
-      `${threshold}, which the rule gives`,
-      read.threshold,
-    );
+  checkFixed(read.level, `${at}.level`, level, 'which the rule gives');
+  checkFixed(
+    read.threshold,
+    `${at}.threshold`,
+    threshold,
+    'which the rule gives',
+  );
   const other = side === 'low' ? 'high' : 'low';
   if (read[other] !== undefined)
-    throw refused(
-      `${at}.${other}`,
-      `left out, since the test reads the ${side} bound`,
-      read[other],
-    );
+    throw new ContradictoryResultError({
+      at: `${at}.${other}`,
+      expected: `left out, since the test reads the ${side} bound`,
+      given: read[other],
+    });
   const boundAt = `${at}.${side}`;
   return side === 'low'
     ? { level, threshold, low: number(read.low, boundAt) }
@@ -387,13 +424,13 @@ function given<const S extends string>(
   statuses: readonly S[],
   computed: S,
 ): S {
-  const status = oneOf(value, at, statuses);
+  const status = oneAllowed(value, at, STATUSES, statuses);
   if (status !== computed)
-    throw refused(
+    throw new ContradictoryResultError({
       at,
-      `${JSON.stringify(computed)}, which its bounds give`,
-      status,
-    );
+      expected: `${JSON.stringify(computed)}, which its bounds give`,
+      given: status,
+    });
   return status;
 }
 
@@ -445,21 +482,21 @@ function guardrailOutcome(
     margin.absolute !== declared.absolute ||
     margin.relative !== declared.relative
   )
-    throw refused(
-      `${at}.margin`,
-      `${JSON.stringify(declared)}, the rule's margin`,
-      value.margin,
-    );
+    throw new ContradictoryResultError({
+      at: `${at}.margin`,
+      expected: `${JSON.stringify(declared)}, the rule's margin`,
+      given: value.margin,
+    });
   if (value.status === 'untested')
     return { role: 'guardrail', ...measured, margin, status: 'untested' };
   const { higherIsBetter } = measured;
   const read = means(value, at);
   if (margin.relative !== undefined && !(read.baseline > 0))
-    throw refused(
-      `${at}.baseline`,
-      `a mean above 0, as the relative margin of ${measure} is a share of it`,
-      read.baseline,
-    );
+    throw new ContradictoryResultError({
+      at: `${at}.baseline`,
+      expected: `a mean above 0, as the relative margin of ${measure} is a share of it`,
+      given: read.baseline,
+    });
   const bounds = {
     nonInferiority: bound(value.nonInferiority, `${at}.nonInferiority`, {
       side: betterSide(higherIsBetter),
@@ -499,23 +536,23 @@ function secondaryOutcome(
 ): SecondaryOutcome {
   if (value.status === 'untested')
     return { role: 'secondary', ...measured, status: 'untested' };
-  oneOf(value.status, `${at}.status`, ['reported']);
+  oneAllowed(value.status, `${at}.status`, STATUSES, ['reported']);
   const interval = object(value.interval, `${at}.interval`);
   const level = 1 - ALPHA;
-  if (interval.level !== level)
-    throw refused(
-      `${at}.interval.level`,
-      `${level}, the level of a secondary interval`,
-      interval.level,
-    );
+  checkFixed(
+    interval.level,
+    `${at}.interval.level`,
+    level,
+    'the level of a secondary interval',
+  );
   const low = number(interval.low, `${at}.interval.low`);
   const high = number(interval.high, `${at}.interval.high`);
   if (!(low <= high))
-    throw refused(
-      `${at}.interval.high`,
-      `a number at least low (${low})`,
-      high,
-    );
+    throw new ContradictoryResultError({
+      at: `${at}.interval.high`,
+      expected: `a number at least low (${low})`,
+      given: high,
+    });
   return {
     role: 'secondary',
     ...measured,

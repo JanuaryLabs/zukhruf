@@ -64,7 +64,7 @@ A class with several situations becomes a family with a leaf for each one ([ADR 
 ## Consequences
 
 - **This breaks a consumer that brands a class with no constructor**: its next typecheck fails with TS2345 at the `brand` call. The fix is a constructor that takes the facts, and the callers then give facts in place of a sentence. Nothing changes at run time, and the keys stay.
-- `RefusedDataError` of `@zukhruf/evals`, `RefusedCardError` of `@zukhruf/hugging-face` and `WorkerUnavailableError` of `@zukhruf/pool` had no constructor. Each has one now. `ComposeStackStartError` of `@zukhruf/compose-stack` took a finished `message`, which the type does not see. It takes the reports of the services now.
+- `RefusedDataError` of `@zukhruf/evals`, `RefusedCardError` of `@zukhruf/hugging-face` and `WorkerUnavailableError` of `@zukhruf/pool` had no constructor. The first two are families now, whose leaves take the facts, and the third has one of its own. `ComposeStackStartError` of `@zukhruf/compose-stack` took a finished `message`, which the type does not see. It takes the reports of the services now.
 - The type cannot tell a fact from a sentence in a parameter with another name, such as `reason`. Whether the text is a fact is a judgment for a reviewer.
 
 ## Confirmation

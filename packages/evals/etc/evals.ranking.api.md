@@ -154,6 +154,22 @@ export function confidenceScores(scores: readonly number[]): {
     readonly diff1: number;
 };
 
+// @public
+export class ContradictoryResultError extends RefusedDataError {
+    constructor(facts: {
+        readonly at: string;
+        readonly expected: string;
+        readonly given: unknown;
+    } | {
+        readonly at: string;
+        readonly comparison: string;
+        readonly compared: readonly string[];
+        readonly covered: readonly string[];
+    });
+    // (undocumented)
+    readonly name = "ContradictoryResultError";
+}
+
 // @public (undocumented)
 export class Counts {
     constructor(input: {
@@ -254,6 +270,15 @@ export type EffectSize = {
     readonly difference: number;
 };
 
+// @public
+export class EmptyQrelsError extends RefusedDataError {
+    constructor(query?: {
+        readonly id: string;
+    });
+    // (undocumented)
+    readonly name = "EmptyQrelsError";
+}
+
 // @public (undocumented)
 export type EveryOption = keyof MeasureOptions;
 
@@ -277,6 +302,18 @@ export type FamilyChange = {
     readonly change: string;
     readonly family: number;
 };
+
+// @public
+export class FieldCountError extends RefusedDataError {
+    constructor(input: {
+        readonly where: string;
+        readonly format: 'trec-qrels' | 'beir-qrels' | 'trec-run' | 'trec-res';
+        readonly given: number;
+        readonly line: string;
+    });
+    // (undocumented)
+    readonly name = "FieldCountError";
+}
 
 // @public
 export type Guardrail<Measure extends string = string> = {
@@ -466,6 +503,13 @@ export type MeasureOptions = {
 export type MeasureOutcome = SuccessOutcome | GuardrailOutcome | SecondaryOutcome;
 
 // @public
+export class MissingRunNameError extends RefusedDataError {
+    constructor();
+    // (undocumented)
+    readonly name = "MissingRunNameError";
+}
+
+// @public
 export type NoOptions<Allowed> = {
     readonly [Key in keyof Allowed]?: never;
 };
@@ -486,6 +530,16 @@ export type NormalizedDcgOptions = {
     readonly k: number;
     readonly judgedOnly?: boolean;
 };
+
+// @public
+export class NotJsonError extends RefusedDataError {
+    constructor(cause: SyntaxError, line?: {
+        readonly where: string;
+        readonly text: string;
+    });
+    // (undocumented)
+    readonly name = "NotJsonError";
+}
 
 // @public
 export type OneSidedBound = {
@@ -515,12 +569,35 @@ export type OpenGate = FamilyChange & {
 // @public (undocumented)
 export type OptionValue<F, Key extends keyof MeasureOptions> = Key extends keyof F ? F[Key] : undefined;
 
+// @public
+export class OtherRunError extends RefusedDataError {
+    constructor(where: string, given: string, expected: string);
+    // (undocumented)
+    readonly name = "OtherRunError";
+}
+
 // @public (undocumented)
 export type OutcomeMeans = {
     readonly baseline: number;
     readonly change: number;
     readonly difference: number;
 };
+
+// @public
+export class OutdatedFileError extends RefusedDataError {
+    constructor(at: string, outdated: {
+        readonly file: 'verdicts';
+        readonly lacks: 'means' | 'effectSize' | 'smallestP' | 'simultaneous' | 'alpha';
+    } | {
+        readonly file: 'verdicts' | 'decision';
+        readonly lacks: 'interval';
+    } | {
+        readonly file: 'verdicts' | 'decision';
+        readonly method: 'percentile';
+    });
+    // (undocumented)
+    readonly name = "OutdatedFileError";
+}
 
 // @public (undocumented)
 export class PairedComparison {
@@ -600,6 +677,13 @@ export type QrelsKeys = {
 export class QrelsVarsCase implements CaseReader<QrelsCase> {
     // (undocumented)
     from(vars: Readonly<Record<string, unknown>>): QrelsCase;
+}
+
+// @public
+export class QuotedFieldError extends RefusedDataError {
+    constructor(where: string, line: string);
+    // (undocumented)
+    readonly name = "QuotedFieldError";
 }
 
 // @public (undocumented)
@@ -725,12 +809,22 @@ export type ReciprocalRankOptions = {
 };
 
 // @public
-export class RefusedDataError extends Error {
-    constructor(reason: string, input?: ErrorOptions & {
+export abstract class RefusedDataError extends Error {
+    // (undocumented)
+    abstract readonly name: 'RefusedValueError' | 'NotJsonError' | 'RepeatedEntryError' | 'FieldCountError' | 'QuotedFieldError' | 'OtherRunError' | 'MissingRunNameError' | 'EmptyQrelsError' | 'ContradictoryResultError' | 'OutdatedFileError';
+}
+
+// @public
+export class RefusedValueError extends RefusedDataError {
+    constructor(input: {
         readonly where?: string;
+        readonly what: string;
+        readonly verb?: 'is' | 'are';
+        readonly expected: string;
+        readonly given: unknown;
     });
     // (undocumented)
-    readonly name = "RefusedDataError";
+    readonly name = "RefusedValueError";
 }
 
 // @public
@@ -743,10 +837,28 @@ export class RelevanceEvaluator {
 export type RelParam<L> = L extends number ? number extends L ? [] | [`rel=${number}`] : L extends 1 ? [] : [`rel=${L}`] : [];
 
 // @public
+export class RepeatedEntryError extends RefusedDataError {
+    constructor(where: string, entry: {
+        readonly kind: 'grade' | 'document';
+        readonly document: string;
+        readonly query: string;
+    } | {
+        readonly kind: 'query';
+        readonly query: string;
+    } | {
+        readonly kind: 'value';
+        readonly measure: string;
+        readonly query: string;
+    });
+    // (undocumented)
+    readonly name = "RepeatedEntryError";
+}
+
+// @public
 export class Row {
     constructor(where: string, fields: Readonly<Record<string, unknown>>);
     field(name: string): unknown;
-    fieldError(name: string, expected: string, value: unknown): RefusedDataError;
+    fieldError(name: string, expected: string, value: unknown): RefusedValueError;
     readonly fields: Readonly<Record<string, unknown>>;
     id(names: readonly string[]): string;
     readonly where: string;

@@ -1,6 +1,4 @@
-import { inspect } from 'node:util';
-
-import { RefusedDataError } from '../refused-data-error.ts';
+import { RefusedValueError } from '../refused-data-error.ts';
 
 /**
  * One row of a file, a JSON object or a parquet row, whose fields a reader
@@ -29,7 +27,7 @@ export class Row {
   /**
    * The id in the first of the fields `names` that the row has. A number or a
    * bigint is its string; the empty string and any other value are each a
-   * RefusedDataError.
+   * RefusedValueError.
    */
   id(names: readonly string[]): string {
     // BEIR's Hugging Face loader (beir/datasets/data_loader_hf.py:119, :142)
@@ -50,34 +48,17 @@ export class Row {
     return String(value);
   }
 
-  /** The refusal of the field `name`, which holds `value` in place of what is `expected`. */
-  fieldError(name: string, expected: string, value: unknown): RefusedDataError {
-    return new RefusedDataError(
-      `${name} is ${expected}, not ${JSON.stringify(value, bigints)}`,
-      { where: this.where },
-    );
-  }
-}
-
-// typescript-eslint reads the libs of TypeScript 6, which lack JSON.rawJSON, so
-// its type is written here; TypeScript 7 checks it against its own lib.
-const json: { rawJSON(text: string): unknown } = JSON;
-
-// JSON.stringify throws on a bigint, which a parquet INT64 gives. This replacer
-// writes its digits, and no quotes, which would show it as a string.
-function bigints(_key: string, value: unknown): unknown {
-  return typeof value === 'bigint' ? json.rawJSON(value.toString()) : value;
-}
-
-// A value as a refusal shows it. JSON has no NaN and no Infinity, and gives
-// null for them. JSON.stringify throws on a value that has no JSON, such as a
-// cycle, and on one nested deeper than the stack, which JSON.parse reads;
-// inspect shows both.
-export function valueText(value: unknown): string {
-  if (typeof value === 'number') return String(value);
-  try {
-    return JSON.stringify(value, bigints);
-  } catch {
-    return inspect(value);
+  /** The refusal of the field `name`, which holds `value` in place of what is `expected`, such as `a string`. */
+  fieldError(
+    name: string,
+    expected: string,
+    value: unknown,
+  ): RefusedValueError {
+    return new RefusedValueError({
+      where: this.where,
+      what: name,
+      expected,
+      given: value,
+    });
   }
 }

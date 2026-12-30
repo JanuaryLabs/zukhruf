@@ -1,5 +1,7 @@
 # The card names the file of its configs, and a message is a reason with no file
 
+Amended on 2026-12-30 (#12062) for decision 4: `RefusedCardError` is an abstract family, and the class that is thrown is one of seven leaves, one for each next step of the author. A leaf takes the facts and writes the reason. The messages stay letter for letter, but for one, and `instanceof RefusedCardError` still catches each one. A split that is missing or is no text has no name to change, so it is a `CardValueError`, as a `data_dir` that is no text: `the config "a" has a split that is a text, not 1`. It was `the config "a" has the split 1, which datasets does not take as the name of a split: …`.
+
 Status: Accepted 2026-12-27 (backlog #11534, #11542, #11604).
 
 Decision-makers: Ezz, on 2026-12-27, who chose to do both items now, as one design: the new member and the new texts, and to give each name by `quote` in the same change. His choices of 2026-12-26 stand: a problem has a `message`, there are seven kinds, and a line of the Nx dataset check is the file, the sentence of the package and a full stop ([ADR 0008](./0008-a-problem-carries-its-sentence-and-the-rule-of-a-split-name-is-public.md)). The zukhruf session of that day, on the name of the member and on the words, from the sources below.
