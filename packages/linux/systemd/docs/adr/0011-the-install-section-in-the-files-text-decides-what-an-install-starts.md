@@ -1,6 +1,6 @@
 # The `[Install]` section in the file's text decides what an install starts
 
-Tests changed on 2026-12-29 (#11961): of the tests that this document names, these stay: "install() writes a service and its timer, starts and enables the timer only, and a second install changes nothing", "install() of a changed file stops the old unit, moves its links, and leaves a unit with no [Install] section running", "install() leaves a unit that refuses a stop running, and uninstall() ends it", "install() of a changed slice keeps the services in it, and of a changed socket stops its running service first", "install() of a template moves the links of its enabled instances, and uninstall() ends each instance", "install() of a file with no [Install] over a unit of a vendor that has one stops that unit and removes its link" in `src/local-manager.test.ts`. The others are deleted.
+Tests changed on 2026-12-29 (#11961): the tests that this document names are all in place. The ones that were deleted that day are back since 2026-12-30 (#11966). Each one runs one time and not four, as root on 263. The first install also runs as a user and on 259.
 
 Status: Accepted 2026-12-25 (backlog #10186).
 
