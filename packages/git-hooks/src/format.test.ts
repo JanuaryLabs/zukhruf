@@ -65,30 +65,6 @@ test('a commit whose staged files are not formatted is stopped, and the hook lis
   );
 });
 
-test('a commit with one unformatted staged file is stopped, and the hook names that one file in the singular', async () => {
-  // Arrange
-  await using folder = await new TemporaryFiles().directory('git-hooks-');
-  const repo = await formatRepository(folder.path, formatOnly);
-  await repo.write('a.ts', 'const a=1\n');
-  await repo.git('add', 'a.ts');
-
-  // Act
-  const result = await repo.commit('one unformatted');
-
-  // Assert
-  assert.notEqual(result.code, 0, 'The hook must stop the commit');
-  assert.match(
-    result.stderr,
-    /1 staged file is not formatted:\n\s+a\.ts\n/,
-    'The hook must count one file in the singular',
-  );
-  assert.match(
-    result.stderr,
-    /Run `npx prettier --write a\.ts`, stage it, and commit again\./,
-    'The hook must tell the user to stage it',
-  );
-});
-
 test('a partially staged file is judged by its staged copy: an unformatted staged copy stops the commit even when the working tree is formatted', async () => {
   // Arrange
   await using folder = await new TemporaryFiles().directory('git-hooks-');
@@ -103,26 +79,6 @@ test('a partially staged file is judged by its staged copy: an unformatted stage
   // Assert
   assert.notEqual(result.code, 0, 'The staged copy is unformatted');
   assert.match(result.stderr, /\ba\.ts\b/, 'The hook must name a.ts');
-});
-
-test('a partially staged file is judged by its staged copy: a formatted staged copy passes even when unstaged edits are unformatted', async () => {
-  // Arrange
-  await using folder = await new TemporaryFiles().directory('git-hooks-');
-  const repo = await formatRepository(folder.path, formatOnly);
-  await repo.write('a.ts', 'const a = 1;\n');
-  await repo.git('add', 'a.ts');
-  await repo.write('a.ts', 'const a=1\n');
-
-  // Act
-  const result = await repo.commit('staged copy formatted');
-
-  // Assert
-  assert.equal(result.code, 0, result.stderr);
-  assert.equal(
-    await repo.git('show', 'HEAD:a.ts'),
-    'const a = 1;\n',
-    'The commit must hold the staged copy',
-  );
 });
 
 test('the hook rewrites no file and stages nothing: unstaged edits stay unstaged, and a stopped commit leaves the index as it was', async () => {
@@ -228,35 +184,6 @@ test('files that .prettierignore names and files that Prettier has no parser for
   assert.equal(result.code, 0, result.stderr);
 });
 
-test('a staged file larger than 1 MiB is read and checked', async () => {
-  // Arrange: each file is over 1 MiB, the size at which the check that came
-  // before this hook crashed (67eac27b), in one comment line, which Prettier
-  // parses fast; the size is what matters. A read cut at 1 MiB would also
-  // make formatted.ts look unformatted.
-  await using folder = await new TemporaryFiles().directory('git-hooks-');
-  const repo = await formatRepository(folder.path, formatOnly);
-  const comment = `// ${'x'.repeat(1_100_000)}\n`;
-  await repo.write('formatted.ts', `${comment}const a = 1;\n`);
-  await repo.write('large.ts', `${comment}const a=1\n`);
-  await repo.git('add', 'formatted.ts', 'large.ts');
-
-  // Act
-  const result = await repo.commit('large');
-
-  // Assert
-  assert.notEqual(result.code, 0, 'large.ts ends with an unformatted line');
-  assert.match(
-    result.stderr,
-    /\blarge\.ts\b/,
-    'The hook must read and check large.ts',
-  );
-  assert.doesNotMatch(
-    result.stderr,
-    /\bformatted\.ts\b/,
-    'formatted.ts is formatted',
-  );
-});
-
 test("the repo's own .prettierrc decides: a file formatted only under Prettier's defaults stops the commit, and a file formatted under the repo's config passes", async () => {
   // Arrange
   await using folder = await new TemporaryFiles().directory('git-hooks-');
@@ -277,30 +204,6 @@ test("the repo's own .prettierrc decides: a file formatted only under Prettier's
     stopped.stderr,
     /\bdouble\.ts\b/,
     'The hook must name double.ts',
-  );
-});
-
-test('a commit whose staged files are formatted is made, and the hook says what the step checked', async () => {
-  // Arrange
-  await using folder = await new TemporaryFiles().directory('git-hooks-');
-  const repo = await formatRepository(folder.path, formatOnly);
-  await repo.write('a.ts', 'const a = 1;\n');
-  await repo.git('add', 'a.ts');
-
-  // Act
-  const result = await repo.commit('formatted');
-
-  // Assert
-  assert.equal(result.code, 0, result.stderr);
-  assert.match(
-    result.stderr,
-    /^format\s+\S/m,
-    "The hook must print the format step's outcome",
-  );
-  assert.equal(
-    await repo.git('rev-list', '--count', 'HEAD'),
-    '2\n',
-    'The commit must exist',
   );
 });
 

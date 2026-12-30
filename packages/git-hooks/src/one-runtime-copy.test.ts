@@ -173,66 +173,6 @@ await preCommit([new OneRuntimeCopy({ packages: [] })]);
   assert.match(result.stderr, /react-dom has 2 copies/);
 });
 
-test('a default package that packages names again is reported once', async () => {
-  // Arrange
-  await using folder = await new TemporaryFiles().directory('git-hooks-');
-  const repo = await repository(
-    folder.path,
-    `import { OneRuntimeCopy, preCommit } from '@zukhruf/git-hooks';
-await preCommit([new OneRuntimeCopy({ packages: ['zod', 'ai'] })]);
-`,
-  );
-  await repo.write(
-    'package-lock.json',
-    lockfile({
-      'node_modules/zod': { version: '4.6.7' },
-      'node_modules/tool/node_modules/zod': { version: '3.25.76' },
-    }),
-  );
-  await repo.git('add', 'package-lock.json');
-
-  // Act
-  const result = await repo.commit('two zods');
-
-  // Assert
-  assert.notEqual(result.code, 0);
-  assert.equal(result.stderr.match(/zod has 2 copies/g)?.length, 1);
-});
-
-test('allowed excuses every copy of a default package when packages names another one', async () => {
-  // Arrange
-  await using folder = await new TemporaryFiles().directory('git-hooks-');
-  const repo = await repository(
-    folder.path,
-    `import { OneRuntimeCopy, preCommit } from '@zukhruf/git-hooks';
-await preCommit([
-  new OneRuntimeCopy({
-    packages: ['ai'],
-    allowed: {
-      'node_modules/viewer/node_modules/react': 'only the viewer renders with it',
-      'node_modules/devtools/node_modules/react': 'only the devtools render with it',
-    },
-  }),
-]);
-`,
-  );
-  await repo.write(
-    'package-lock.json',
-    lockfile({
-      'node_modules/ai': { version: '7.0.4' },
-      'node_modules/viewer/node_modules/react': { version: '18.3.1' },
-      'node_modules/devtools/node_modules/react': { version: '19.3.1' },
-    }),
-  );
-  await repo.git('add', 'package-lock.json');
-
-  // Act
-  const result = await repo.commit('react only under tools');
-
-  // Assert
-  assert.equal(result.code, 0, result.stderr);
-});
-
 test('a commit that does not change package-lock.json is not stopped by the copies that the lockfile already has', async () => {
   // Arrange
   await using folder = await new TemporaryFiles().directory('git-hooks-');

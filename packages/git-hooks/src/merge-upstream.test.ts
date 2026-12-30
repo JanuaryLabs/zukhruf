@@ -3,7 +3,6 @@ import { hash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import {
   chmod,
-  lstat,
   mkdir,
   readFile,
   readdir,
@@ -68,23 +67,6 @@ async function upstreamRepository(top: string, withHook = hook) {
     },
   };
 }
-
-test('a push of a branch that has each commit of its remote branch passes and pushes', async () => {
-  // Arrange
-  await using folder = await new TemporaryFiles().directory('git-hooks-');
-  const repo = await upstreamRepository(folder.path);
-  await repo.write('b.txt', 'b\n');
-  const local = await repo.commit('second');
-
-  // Act
-  const result = await repo.push('--quiet', 'origin', 'main');
-
-  // Assert
-  assert.equal(result.code, 0, result.stderr);
-  assert.match(result.stderr, /^pull\s+up to date with origin\/main$/m);
-  assert.equal(await repo.head(), local);
-  assert.equal(await repo.remoteHead(), local);
-});
 
 test('a push of a tag only, while the branch of HEAD is behind its remote branch, skips the step and pushes the tag', async () => {
   // Arrange
@@ -251,46 +233,6 @@ test('a fetch that fails skips the step, and the push goes on', async () => {
   );
   assert.equal(await repo.head(), local);
   assert.equal(await repo.remoteHead(), local);
-});
-
-test('a merge that brings a changed lockfile installs it in its folder of the working tree', async () => {
-  // Arrange
-  await using folder = await new TemporaryFiles().directory('git-hooks-');
-  const repo = await upstreamRepository(folder.path);
-  // A dependency on a folder of the repo installs without a registry.
-  await repo.peerWrite(
-    'shared/package.json',
-    JSON.stringify({ name: 'shared', version: '1.0.0' }),
-  );
-  await repo.peerWrite(
-    'package.json',
-    `${JSON.stringify({ name: 'probe', private: true, type: 'module', dependencies: { shared: 'file:shared' } }, null, 2)}\n`,
-  );
-  const npm = await new Command(
-    'npm',
-    ['install', '--offline', '--no-audit', '--no-fund'],
-    { env: repo.environment, clock: globalThis, cwd: repo.peer },
-  ).run();
-  if (npm.exitCode !== 0) throw new ExitError('npm', npm);
-  await repo.peerPush('peer');
-  await repo.write('b.txt', 'b\n');
-  await repo.commit('second');
-
-  // Act
-  const result = await repo.push('--quiet', 'origin', 'main');
-
-  // Assert
-  assert.notEqual(result.code, 0, result.stderr);
-  assert.match(
-    result.stderr,
-    /^pull\s+merged 1 commit from origin\/main as [0-9a-f]{7}; push again$/m,
-  );
-  assert.doesNotMatch(result.stderr, /npm could not install/);
-  assert.ok(existsSync(join(repo.root, 'package-lock.json')));
-  assert.ok(
-    (await lstat(join(repo.root, 'node_modules/shared'))).isSymbolicLink(),
-  );
-  assert.equal(await repo.git('status', '--porcelain'), '');
 });
 
 test('a merge that brings a changed lockfile with patchedDependencies installs the dependency patched in the working tree', async () => {
@@ -1138,36 +1080,6 @@ test('git push origin HEAD, for which git gives the hook the local ref HEAD, mer
   // Act
   const stopped = await repo.push('--quiet', 'origin', 'HEAD');
   const again = await repo.push('--quiet', 'origin', 'HEAD');
-
-  // Assert
-  assert.notEqual(stopped.code, 0, stopped.stderr);
-  assert.match(
-    stopped.stderr,
-    /^pull\s+merged 1 commit from origin\/main as [0-9a-f]{7}; push again$/m,
-  );
-  const merge = await repo.head();
-  assert.equal(
-    (await repo.git('rev-list', '--parents', '--max-count=1', merge)).trim(),
-    `${merge} ${local} ${incoming}`,
-  );
-  assert.equal(await repo.read('peer.txt'), 'from the peer\n');
-  assert.equal(await repo.git('status', '--porcelain'), '');
-  assert.equal(again.code, 0, again.stderr);
-  assert.equal(await repo.remoteHead(), merge);
-});
-
-test('git push origin HEAD:main, for which git gives the hook the local ref HEAD, merges a branch behind its remote branch and stops the push once, as git push origin main does', async () => {
-  // Arrange
-  await using folder = await new TemporaryFiles().directory('git-hooks-');
-  const repo = await upstreamRepository(folder.path);
-  await repo.peerWrite('peer.txt', 'from the peer\n');
-  const incoming = await repo.peerPush('peer');
-  await repo.write('b.txt', 'b\n');
-  const local = await repo.commit('second');
-
-  // Act
-  const stopped = await repo.push('--quiet', 'origin', 'HEAD:main');
-  const again = await repo.push('--quiet', 'origin', 'HEAD:main');
 
   // Assert
   assert.notEqual(stopped.code, 0, stopped.stderr);

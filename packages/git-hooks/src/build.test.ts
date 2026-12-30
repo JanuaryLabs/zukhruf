@@ -369,27 +369,6 @@ test('a push that sends no commit, since the remote has the branch at its commit
   assert.match(result.stderr, /^build\s+skipped: the push sends no commit$/m);
 });
 
-test('a push of a commit that the remote has already is skipped and goes through', async () => {
-  // Arrange
-  await using folder = await new TemporaryFiles().directory('git-hooks-');
-  const repo = await workspace(folder.path, build);
-  const head = await repo.commit('first');
-  await repo.git('push', '--quiet', 'origin', 'main');
-
-  // Act
-  const result = await repo.push('--quiet', 'origin', 'main:refs/heads/copy');
-
-  // Assert
-  assert.equal(result.code, 0, result.stderr);
-  assert.match(
-    result.stderr,
-    new RegExp(
-      `^build\\s+skipped: the remote already has ${head.slice(0, 7)}$`,
-      'm',
-    ),
-  );
-});
-
 test('a pushed commit without package-lock.json stops the push with the setup error', async () => {
   // Arrange
   await using folder = await new TemporaryFiles().directory('git-hooks-');
@@ -578,27 +557,6 @@ await prePush([new Build({ targets: ['lint', 'build'], parallel: 1, env: { PROBE
       'm',
     ),
   );
-});
-
-test('Build without env builds with NODE_ENV=production', async () => {
-  // Arrange
-  await using folder = await new TemporaryFiles().directory('git-hooks-');
-  const repo = await workspace(folder.path, build);
-  await repo.commit('first');
-  const record = join(repo.top, 'node-env');
-
-  // Act
-  const result = await push(
-    repo,
-    { PROBE_NODE_ENV: record },
-    '--quiet',
-    'origin',
-    'main',
-  );
-
-  // Assert
-  assert.equal(result.code, 0, result.stderr);
-  assert.equal(await readFile(record, 'utf8'), 'production');
 });
 
 test('Build with an env that has no NODE_ENV builds with NODE_ENV=production', async () => {

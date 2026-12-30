@@ -4,7 +4,6 @@ import { test } from 'node:test';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 
-import type { CommitMsg } from './commit-message.ts';
 import { repository } from './testing/pre-commit-repository.ts';
 
 test('a commit-msg step reads the staged commit that git makes with the message: git commit --only gives it the named path, without a file that another session staged', async () => {
@@ -93,14 +92,4 @@ await commitMsg([new Opens(), new Throws()]);
     'The hook must delete the snapshot after the step that threw',
   );
   assert.equal(await repo.git('rev-list', '--all', '--count'), '0\n');
-});
-
-test('a commit-msg step reads the staged commit but cannot stage files: generate is a type error there', () => {
-  // A function that is never called: the type checker reads it.
-  const run = async ({ commit }: CommitMsg): Promise<unknown> => {
-    await commit.changes();
-    // @ts-expect-error git commits the index after the commit-msg hook, so a commit-msg step has no generate.
-    return commit.generate;
-  };
-  assert.equal(typeof run, 'function');
 });

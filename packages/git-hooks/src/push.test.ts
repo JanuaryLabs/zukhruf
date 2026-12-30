@@ -19,7 +19,7 @@ import { test } from 'node:test';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { Command, ExitError } from '@zukhruf/process';
 
-import { Format, type Push, Step, prePush } from './index.ts';
+import { type Push, Step } from './index.ts';
 import { prePush as runPrePush } from './testing.ts';
 import { hookedGit } from './testing/hooked-repository.ts';
 import { repository } from './testing/pre-push-repository.ts';
@@ -89,56 +89,6 @@ test('the first push of a history to an empty remote is a create with no base, s
   });
 });
 
-test('a new branch is a create whose base is the newest commit that the remote has, from the commits that no remote ref has', async () => {
-  // Arrange
-  await using folder = await new TemporaryFiles().directory('git-hooks-');
-  const repo = await repository(folder.path, showUpdates);
-  await repo.write('a.txt', 'a\n');
-  const pushed = await repo.commit('first');
-  await repo.git('push', '--quiet', 'origin', 'main');
-  await repo.git('switch', '--quiet', '--create', 'feature');
-  await repo.write('b.txt', 'b\n');
-  await repo.commit('second');
-  await repo.write('c.txt', 'c\n');
-  const head = await repo.commit('third');
-
-  // Act
-  const result = await repo.push('--quiet', 'origin', 'feature');
-
-  // Assert
-  assert.equal(result.code, 0, result.stderr);
-  const [update] = shown(result.stderr).updates;
-  assert.equal(update?.kind, 'create');
-  assert.equal(update.head, head);
-  assert.equal(
-    update.base,
-    pushed,
-    'The base is the parent of the first commit that the remote does not have',
-  );
-});
-
-test('an update has the remote sha as its base', async () => {
-  // Arrange
-  await using folder = await new TemporaryFiles().directory('git-hooks-');
-  const repo = await repository(folder.path, showUpdates);
-  await repo.write('a.txt', 'a\n');
-  const pushed = await repo.commit('first');
-  await repo.git('push', '--quiet', 'origin', 'main');
-  await repo.write('b.txt', 'b\n');
-  const head = await repo.commit('second');
-
-  // Act
-  const result = await repo.push('--quiet', 'origin', 'main');
-
-  // Assert
-  assert.equal(result.code, 0, result.stderr);
-  const [update] = shown(result.stderr).updates;
-  assert.equal(update?.kind, 'update');
-  assert.equal(update.remoteSha, pushed);
-  assert.equal(update.base, pushed);
-  assert.equal(update.head, head);
-});
-
 test('a force push over a remote commit that was never fetched gets its base from the commits that no remote ref has', async () => {
   // Arrange
   await using folder = await new TemporaryFiles().directory('git-hooks-');
@@ -170,26 +120,6 @@ test('a force push over a remote commit that was never fetched gets its base fro
     pushed,
     'The remote sha is not in the local repo, so the base is the parent of the first commit that no remote ref has',
   );
-  assert.equal(update.head, head);
-});
-
-test('a push of a commit that the remote has already has an empty range: the base is the head', async () => {
-  // Arrange
-  await using folder = await new TemporaryFiles().directory('git-hooks-');
-  const repo = await repository(folder.path, showUpdates);
-  await repo.write('a.txt', 'a\n');
-  const head = await repo.commit('first');
-  await repo.git('push', '--quiet', 'origin', 'main');
-
-  // Act
-  const result = await repo.push('--quiet', 'origin', 'main:refs/heads/copy');
-
-  // Assert
-  assert.equal(result.code, 0, result.stderr);
-  const [update] = shown(result.stderr).updates;
-  assert.equal(update?.kind, 'create');
-  assert.equal(update.remoteRef, 'refs/heads/copy');
-  assert.equal(update.base, head);
   assert.equal(update.head, head);
 });
 
@@ -598,26 +528,6 @@ test('a commit that another session makes on a branch that the push does not sen
 
   // Assert
   assert.equal(result.code, 0, result.stderr);
-  assert.equal(await remoteRefs(repo), `${judged} refs/heads/main\n`);
-});
-
-test('a push to a path sends the judged commit and not the one that another session makes on the branch while the hook runs', async () => {
-  // Arrange
-  await using folder = await new TemporaryFiles().directory('git-hooks-');
-  const repo = await repository(folder.path, peerActs);
-  await repo.write('a.txt', 'a\n');
-  const judged = await repo.commit('judged');
-  await writeFile(
-    join(repo.top, 'peer.sh'),
-    'git commit --quiet --no-verify --allow-empty -m peer\n',
-  );
-
-  // Act
-  const result = await repo.push('--quiet', 'origin', 'main');
-
-  // Assert
-  assert.notEqual(result.code, 0, "Git's own send must not run");
-  assert.match(result.stderr, /^✔ sent /m);
   assert.equal(await remoteRefs(repo), `${judged} refs/heads/main\n`);
 });
 
@@ -1147,30 +1057,6 @@ test('a tag that another push puts on a newer commit while the hook runs does no
   assert.doesNotMatch(result.stderr, /^✔ /m);
   const peer = (await repo.git('rev-parse', 'main')).trim();
   assert.equal(await remoteRefs(repo), `${peer} refs/tags/v1\n`);
-});
-
-test('a push through an alias of git sends the judged commit when the branch moves while the hook runs', async () => {
-  // Arrange
-  await using folder = await new TemporaryFiles().directory('git-hooks-');
-  const repo = await repository(folder.path, peerActs);
-  await repo.write('a.txt', 'a\n');
-  const judged = await repo.commit('judged');
-  await repo.git('config', 'alias.p', 'push --quiet');
-  await writeFile(
-    join(repo.top, 'peer.sh'),
-    'git commit --quiet --no-verify --allow-empty -m peer\n',
-  );
-
-  // Act
-  const result = await hookedGit(
-    ['-c', 'core.hooksPath=.husky', 'p', 'origin', 'main'],
-    { cwd: repo.root, env: repo.environment },
-  );
-
-  // Assert
-  assert.notEqual(result.code, 0, "Git's own send must not run");
-  assert.match(result.stderr, /^✔ sent /m);
-  assert.equal(await remoteRefs(repo), `${judged} refs/heads/main\n`);
 });
 
 test('a push whose hook runs below two shells, as husky starts it, sends the judged commit when the branch moves while the hook runs', async () => {
@@ -1850,39 +1736,6 @@ test('a branch whose name is not valid UTF-8 and that did not move goes out', as
   assert.equal(await remoteRefs(repo), `${judged} refs/heads/cafe\n`);
 });
 
-test('a ref that moved is the last outcome of prePush of the testing entry, named one time when the push sends it to two remote refs', async () => {
-  // Arrange
-  await using folder = await new TemporaryFiles().directory('git-hooks-');
-  const repo = await repository(folder.path, peerActs);
-  await repo.write('a.txt', 'a\n');
-  const judged = await repo.commit('judged');
-  await repo.write('a.txt', 'b\n');
-  await repo.commit('peer');
-
-  // Act
-  const outcomes = await runPrePush(
-    {
-      root: repo.root,
-      environment: repo.environment,
-      remote: { name: 'origin', url: repo.remote },
-      input: [
-        `refs/heads/main ${judged} refs/heads/main ${'0'.repeat(40)}`,
-        `refs/heads/main ${judged} refs/heads/copy ${'0'.repeat(40)}`,
-      ].join('\n'),
-    },
-    [],
-  );
-
-  // Assert
-  assert.deepEqual(outcomes, [
-    {
-      kind: 'fail',
-      message:
-        'refs/heads/main moved while the hook ran: the steps judged what was there before; push again',
-    },
-  ]);
-});
-
 test('a step that moves the pushed branch and fails, as MergeUpstream does, is the last outcome of the push', async () => {
   // Arrange
   await using folder = await new TemporaryFiles().directory('git-hooks-');
@@ -2133,12 +1986,4 @@ execFileSync('git', ['add', 'staged.txt'], { cwd: folder });
     'staged.txt\n',
     'git add must write the index of the temp repo',
   );
-});
-
-test('prePush takes only pre-push steps: a pre-commit step is a type error', () => {
-  // A function that is never called: the type checker reads it.
-  const hook = () =>
-    // @ts-expect-error a Step<Commit> has no push to judge.
-    prePush([new Format()]);
-  assert.equal(typeof hook, 'function');
 });

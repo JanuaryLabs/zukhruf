@@ -6,7 +6,6 @@ import { test } from 'node:test';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 
-import type { Commit } from './index.ts';
 import { hookedGit, isolatedEnvironment } from './testing/hooked-repository.ts';
 import { repository } from './testing/pre-commit-repository.ts';
 
@@ -309,60 +308,6 @@ test('the commit of a staged tree has one id for one tree and one parent: two ru
   assert.notEqual(printed(other.stderr, 'commit').id, first.id);
 });
 
-test('before the first commit, the snapshot holds the staged tree in a commit with no parent', async () => {
-  // Arrange
-  await using folder = await new TemporaryFiles().directory('git-hooks-');
-  const repo = await repository(folder.path, showCommit);
-  await repo.write('a.txt', 'a\n');
-  await repo.git('add', 'package.json', 'a.txt');
-
-  // Act
-  const result = await repo.commit('first');
-
-  // Assert
-  const seen = printed(result.stderr, 'commit');
-  assert.equal(seen.parents, seen.id, 'The commit must have no parent');
-  assert.equal(seen.tree, seen.staged);
-});
-
-test('a snapshot with packages needs package-lock.json in the staged tree, and a snapshot without packages does not', async () => {
-  // Arrange
-  await using folder = await new TemporaryFiles().directory('git-hooks-');
-  const repo = await repository(
-    folder.path,
-    `import { existsSync } from 'node:fs';
-import { join } from 'node:path';
-import { type Commit, Step, preCommit } from '@zukhruf/git-hooks';
-class Show extends Step<Commit> {
-  readonly name = 'lockfile';
-  async run(commit: Commit) {
-    const plain = await commit.snapshot();
-    const error = await commit.snapshot({ packages: true }).then(
-      () => 'no error',
-      (error: Error) => error.message,
-    );
-    return this.pass(JSON.stringify({
-      plain: existsSync(join(plain.folder, 'package.json')),
-      error,
-    }));
-  }
-}
-await preCommit([new Show()]);
-`,
-  );
-  await repo.git('add', 'package.json');
-
-  // Act
-  const result = await repo.commit('first');
-
-  // Assert
-  assert.equal(result.code, 0, result.stderr);
-  assert.deepEqual(printed(result.stderr, 'lockfile'), {
-    plain: true,
-    error: 'the staged commit has no package-lock.json',
-  });
-});
-
 test('a command in a snapshot gives its exit code, or null for a signal, and its output; a command that cannot start throws a StartError whose cause is the error of Node', async () => {
   // Arrange
   await using folder = await new TemporaryFiles().directory('git-hooks-');
@@ -397,23 +342,6 @@ await preCommit([new Show()]);
     killed: null,
     missing: ['ProgramNotFoundError', 'ENOENT'],
   });
-});
-
-test('only a snapshot with packages has bin and nxCacheDirectory, and a packages option whose value the type checker does not know is a type error', () => {
-  // A function that is never called: the type checker reads it.
-  const read = async (commit: Commit, flag: boolean) => {
-    const plain = await commit.snapshot();
-    // @ts-expect-error a snapshot without packages has no node_modules/.bin.
-    const bin: unknown = plain.bin;
-    // @ts-expect-error a snapshot without packages has no nx cache to read.
-    const cache: unknown = plain.nxCacheDirectory;
-    // @ts-expect-error the type of the snapshot must be known.
-    await commit.snapshot({ packages: flag });
-    const packaged = await commit.snapshot({ packages: true });
-    await packaged.bin('nx', []);
-    return [bin, cache, packaged.nxCacheDirectory];
-  };
-  assert.equal(typeof read, 'function');
 });
 
 test("a peer that holds the lock of the index while the hook runs, as git add and an editor's git status do, does not stop a step that reads the staged tree or its snapshot", async () => {

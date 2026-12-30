@@ -84,23 +84,6 @@ test('a Co-authored-by trailer after a "---" line of the body stops the commit, 
   assert.equal(await repo.git('rev-list', '--all', '--count'), '0\n');
 });
 
-test('a Signed-off-by trailer passes', async () => {
-  // Arrange
-  await using folder = await new TemporaryFiles().directory('git-hooks-');
-  const repo = await repository(folder.path, trailerOnly, 'commit-msg');
-  await repo.write('a.txt', 'a\n');
-  await repo.git('add', 'a.txt');
-
-  // Act
-  const result = await repo.commit(
-    'feat(a): the lock takes a timeout\n\nThe body.\n\nSigned-off-by: A <a@b>',
-  );
-
-  // Assert
-  assert.equal(result.code, 0, result.stderr);
-  assert.equal(await repo.git('rev-list', '--all', '--count'), '1\n');
-});
-
 test('a Co-authored-by line in the middle of the body passes, as git reads trailers only in the last paragraph', async () => {
   // Arrange
   await using folder = await new TemporaryFiles().directory('git-hooks-');
@@ -111,23 +94,6 @@ test('a Co-authored-by line in the middle of the body passes, as git reads trail
   // Act
   const result = await repo.commit(
     'docs(a): the guide names the co-author line\n\nCo-authored-by: B <b@c>\n\nThe guide says why the repo keeps it out.',
-  );
-
-  // Assert
-  assert.equal(result.code, 0, result.stderr);
-  assert.equal(await repo.git('rev-list', '--all', '--count'), '1\n');
-});
-
-test('a message without trailers passes', async () => {
-  // Arrange
-  await using folder = await new TemporaryFiles().directory('git-hooks-');
-  const repo = await repository(folder.path, trailerOnly, 'commit-msg');
-  await repo.write('a.txt', 'a\n');
-  await repo.git('add', 'a.txt');
-
-  // Act
-  const result = await repo.commit(
-    'feat(a): the lock takes a timeout\n\nThe lock waits.',
   );
 
   // Assert

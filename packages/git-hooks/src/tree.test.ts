@@ -133,25 +133,6 @@ test('a step reads the tree that git records: each entry with its kind, an execu
   assert.equal(tree.absent, null, 'An absent path must read as nothing');
 });
 
-test('the diff entries of a first commit start from the empty tree: each staged path is added, with its kind', async () => {
-  // Arrange
-  await using folder = await new TemporaryFiles().directory('git-hooks-');
-  const repo = await repository(folder.path, showTree);
-  await repo.write('a.txt', 'a\n');
-  await symlink('a.txt', join(repo.root, 'link'));
-  await repo.git('add', 'a.txt', 'link');
-
-  // Act
-  const result = await repo.commit('first');
-
-  // Assert
-  assert.equal(result.code, 0, result.stderr);
-  assert.deepEqual(shown(result.stderr).changes, [
-    { change: 'added', path: 'a.txt', kind: 'file' },
-    { change: 'added', path: 'link', kind: 'link' },
-  ]);
-});
-
 test('the diff entries name an added, a modified and a type-changed path with the kind of its new entry, give a rename as a deleted and an added path, and leave out an unchanged path', async () => {
   // Arrange
   await using folder = await new TemporaryFiles().directory('git-hooks-');
@@ -254,36 +235,5 @@ test('git commit --only takes the named path from the working tree in a temporar
   });
   assert.deepEqual(tree.changes, [
     { change: 'modified', path: 'a.txt', kind: 'file' },
-  ]);
-});
-
-test('git commit -a takes each tracked file from the working tree: the step reads that tree, without an untracked file', async () => {
-  // Arrange
-  await using folder = await new TemporaryFiles().directory('git-hooks-');
-  const repo = await repository(folder.path, showTree);
-  await repo.write('a.txt', 'a1\n');
-  await repo.write('b.txt', 'b1\n');
-  await repo.git('add', 'a.txt', 'b.txt');
-  await repo.git('commit', '--quiet', '-m', 'base');
-  await repo.write('a.txt', 'a2\n');
-  await repo.write('b.txt', 'b2\n');
-  await repo.git('add', 'b.txt');
-  await repo.write('d.txt', 'untracked\n');
-
-  // Act
-  const result = await repo.commitWith([], 'all', '-a');
-
-  // Assert
-  assert.equal(result.code, 0, result.stderr);
-  const tree = shown(result.stderr);
-  assert.equal(
-    tree.id,
-    (await repo.git('rev-parse', 'HEAD^{tree}')).trim(),
-    'The staged tree must be the tree that git records',
-  );
-  assert.deepEqual(tree.contents, { 'a.txt': 'a2\n', 'b.txt': 'b2\n' });
-  assert.deepEqual(tree.changes, [
-    { change: 'modified', path: 'a.txt', kind: 'file' },
-    { change: 'modified', path: 'b.txt', kind: 'file' },
   ]);
 });

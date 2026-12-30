@@ -1,5 +1,7 @@
 # A commit-msg step reads the message and the staged commit
 
+Tests changed on 2026-12-30 (#11984): the test of `src/commit-msg.test.ts` that `generate` is a type error in a commit-msg step is deleted, so only the compiler shows it now, in the hook file of a repo. The two tests that the Confirmation names stay.
+
 Status: Accepted 2026-12-15 (backlog #8368, #5842, #6065).
 
 Decision-makers: the owner, 2026-12-15 (session 77cedb94, recorded on #8368): "a commit-msg step gets { message, commit } (the staged Commit; git runs commit-msg with the commit index) in place of the message alone". The shape of the run: the implementer session of step 1 of that plan, from `runPreCommit` of this package.

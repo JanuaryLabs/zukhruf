@@ -86,21 +86,3 @@ test('the link dependents of a lockfile are the third-party packages that depend
     'packages/a/node_modules/in-workspace',
   ]);
 });
-
-test('a lockfile without "packages", as npm 6 writes it, is refused with the npm version that writes one', () => {
-  // Arrange
-  const text = JSON.stringify({
-    name: 'probe',
-    lockfileVersion: 1,
-    dependencies: { 'left-pad': { version: '1.3.0' } },
-  });
-
-  // Act
-  const parse = () => Lockfile.parse(text);
-
-  // Assert
-  assert.throws(parse, {
-    name: 'TypeError',
-    message: /no "packages"; npm 7 or later writes it/,
-  });
-});

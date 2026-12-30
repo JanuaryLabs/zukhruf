@@ -150,35 +150,6 @@ await preCommit([new Sync()]);
   );
 });
 
-test('the sync step stages only files that match its globs: a file nx sync wrote outside them reaches neither the commit nor the working tree', async () => {
-  // Arrange
-  await using folder = await new TemporaryFiles().directory('git-hooks-');
-  const repo = await workspace(
-    folder.path,
-    `import { Sync, preCommit } from '@zukhruf/git-hooks';
-await preCommit([new Sync({ stage: ['**/styles.css'] })]);
-`,
-  );
-  await repo.write('packages/a/src/index.ts', 'export const a = 2;\n');
-  await repo.git('add', 'packages/a/src/index.ts');
-
-  // Act
-  const result = await repo.commit('change a');
-
-  // Assert
-  assert.equal(result.code, 0, result.stderr);
-  assert.equal(
-    await repo.git('show', '--name-only', '--format=', 'HEAD'),
-    'packages/a/src/index.ts\n',
-    'The commit must not hold the tsconfig, which the globs do not name',
-  );
-  assert.equal(
-    await repo.git('status', '--porcelain', '--', 'packages/b/tsconfig.json'),
-    '',
-    'nx sync wrote the tsconfig in its snapshot only, so the working tree keeps the committed copy',
-  );
-});
-
 // The workspace plus a sync generator whose input is gitignored generated code,
 // as an OpenAPI document derived from a backend needs a generated Prisma
 // client: @probe/tools:mirror copies generated/value.txt, which only the

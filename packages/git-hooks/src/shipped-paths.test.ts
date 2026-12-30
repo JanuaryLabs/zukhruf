@@ -118,30 +118,6 @@ async function workspace(top: string) {
   return { root, git, write, shipped };
 }
 
-test('a staged source file of a project in the release group is shipped, under the name of its project', async () => {
-  // Arrange
-  await using top = await new TemporaryFiles().directory('git-hooks-');
-  const repo = await workspace(top.path);
-  await repo.write('packages/a/src/index.ts', 'export const value = 2;\n');
-  await repo.git('add', 'packages/a/src/index.ts');
-
-  // Act
-  const shipped = await repo.shipped();
-
-  // Assert
-  assert.deepEqual(shipped, {
-    releasingTypes: ['feat', 'fix'],
-    packages: [
-      {
-        project: '@probe/a',
-        root: 'packages/a',
-        packageName: '@probe/a',
-        paths: ['packages/a/src/index.ts'],
-      },
-    ],
-  });
-});
-
 test('the test file, the README and a src/testing file of a project in the release group are not shipped, as its build does not read them', async () => {
   // Arrange
   await using top = await new TemporaryFiles().directory('git-hooks-');

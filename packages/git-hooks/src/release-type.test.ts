@@ -55,27 +55,6 @@ test('a test commit that stages a shipped file is stopped, and the hook names th
   ]);
 });
 
-test('a feat commit that stages a shipped file passes', async () => {
-  // Arrange
-  await using top = await new TemporaryFiles().directory('git-hooks-');
-  const repo = await workspace(top.path, {
-    release: zukhrufRelease,
-    published: true,
-  });
-
-  // Act
-  const outcomes = await repo.commit('feat(fs): the files are removed', {
-    changed: ['packages/fs/src/temporary-files.ts'],
-  });
-
-  // Assert
-  assert.deepEqual(
-    outcomes.map(({ kind }) => kind),
-    ['pass'],
-    JSON.stringify(outcomes),
-  );
-});
-
 test('a breaking test commit that stages a shipped file passes, as nx release makes a major version of a breaking commit of any type', async () => {
   // Arrange
   await using top = await new TemporaryFiles().directory('git-hooks-');

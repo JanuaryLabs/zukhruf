@@ -1,5 +1,7 @@
 # A pre-push step merges the remote branch into the branch that HEAD is on
 
+Tests changed on 2026-12-30 (#11984): three cases of `src/merge-upstream.test.ts` that the Confirmation names are deleted: `git push origin HEAD:main` (the test of `git push origin HEAD` stays), an incoming lockfile with a `file:` dependency, and a push of a branch that already has each commit of its remote branch, which the second push of the first merge test now shows. The install of an incoming lockfile is shown by the test with `patchedDependencies`; it runs `npm install`, not `npm ci`, since #8092.
+
 Amended on 2026-12-13 (#8092): decision 8 no longer runs `npm ci`, which deletes `node_modules` before it fetches, so a failed install left a checkout whose hook could not load. `push.installWorkingTree` runs `npm ci --dry-run`, then `npm install --no-save --include=dev`, which puts `node_modules` back when it fails, and the message line names the lockfile, that `node_modules` keeps its packages, and the command to run once the cause is fixed ([ADR 0009](./0009-the-lockfile-step-runs-npm-ci-with-npm-latest.md), amendment of 2026-12-13).
 
 Status: Accepted 2026-12-09.

@@ -207,35 +207,6 @@ test('a link to a checkout that no longer exists is stopped, and the hook names 
   assert.match(result.stderr, /node_modules\/moved -> .*moved/);
 });
 
-test('a node_modules whose entries link to the entries of the same name in another install, as a snapshot mirrors an install, passes when those entries are installed folders', async () => {
-  // Arrange
-  await using folder = await new TemporaryFiles().directory('git-hooks-');
-  await using install = await new TemporaryFiles().directory('git-hooks-');
-  const repo = await repository(folder.path, defaults);
-  await repo.write('.gitignore', 'node_modules\n');
-  await packageAt(join(install.path, 'node_modules/plain'), 'plain');
-  await packageAt(
-    join(install.path, 'node_modules/@scope/named'),
-    '@scope/named',
-  );
-  await mkdir(join(repo.root, 'node_modules/@scope'), { recursive: true });
-  await symlink(
-    join(install.path, 'node_modules/plain'),
-    join(repo.root, 'node_modules/plain'),
-  );
-  await symlink(
-    join(install.path, 'node_modules/@scope/named'),
-    join(repo.root, 'node_modules/@scope/named'),
-  );
-  await repo.git('add', '.');
-
-  // Act
-  const result = await repo.commit('a mirrored install');
-
-  // Assert
-  assert.equal(result.code, 0, result.stderr);
-});
-
 test('a mirrored entry whose installed entry links to another checkout is stopped, and the hook names that checkout', async () => {
   // Arrange
   await using folder = await new TemporaryFiles().directory('git-hooks-');

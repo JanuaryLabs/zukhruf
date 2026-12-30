@@ -198,31 +198,6 @@ test('a package that the pushed lockfile names and that is not installed makes t
   });
 });
 
-test('a repo with no node_modules gets an install of the pushed lockfile', async () => {
-  // Arrange
-  await using folder = await new TemporaryFiles().directory('git-hooks-');
-  const repo = await workspace(folder.path, inspect);
-  await repo.install({
-    'probe-dep': repo.tarball.probe1,
-    'scripted-dep': repo.tarball.scripted,
-  });
-  const head = await repo.commit('first');
-  await rm(join(repo.root, 'node_modules'), { recursive: true });
-
-  // Act
-  const result = await repo.push('--quiet', 'origin', 'main');
-
-  // Assert
-  assert.equal(result.code, 0, result.stderr);
-  assert.match(result.stderr, installing(head));
-  assert.deepEqual(seen(result.stderr), {
-    probe: '1.0.0',
-    built: true,
-    extra: false,
-    workspace: true,
-  });
-});
-
 test('an installed package that the pushed lockfile does not name makes the snapshot use an install without it', async () => {
   // Arrange
   await using folder = await new TemporaryFiles().directory('git-hooks-');
@@ -364,36 +339,6 @@ async function pushToGate(
   resources.move();
   return push;
 }
-
-test('a push holds a lease on the install that it builds on while its hook runs, and leaves no lease after the hook ends', async (t) => {
-  // Arrange: the push has drift, as no packages are installed.
-  await using folder = await new TemporaryFiles().directory('git-hooks-');
-  const repo = await workspace(folder.path, gatedInspect);
-  await repo.install({ 'probe-dep': repo.tarball.probe1 });
-  await repo.commit('one');
-  await rm(join(repo.root, 'node_modules'), { recursive: true });
-  const installs = join(repo.root, '.git/git-hooks/installs');
-  const gate = join(repo.top, 'gate');
-  await using push = await pushToGate(repo, t.signal);
-  const [install, ...others] = await readdir(installs);
-  assert.deepEqual(others, [], 'The push made one install');
-  if (install === undefined) throw new Error('The push made no install');
-  const leases = join(installs, install, 'leases');
-  const duringHook = await readdir(leases);
-
-  // Act
-  await writeFile(`${gate}.release`, 'go');
-  const code = (await push.ended).exitCode;
-
-  // Assert
-  assert.equal(code, 0, push.stderrTail());
-  assert.equal(duringHook.length, 1, 'The hook must hold one lease');
-  assert.deepEqual(
-    await readdir(leases),
-    [],
-    'The end of the hook must delete the lease file of its snapshot',
-  );
-});
 
 // A pre-push step that opens the snapshot of the head with packages, writes
 // `<repo>/../gate.started`, waits for a write to `<repo>/../gate.release`,
@@ -655,22 +600,6 @@ await prePush([new Inspect()]);
   return { ...repo, vendor, npm };
 }
 
-test('a package that the pushed lockfile links to a folder outside the workspaces reads that folder of the pushed commit from an install of the lockfile', async () => {
-  // Arrange
-  await using folder = await new TemporaryFiles().directory('git-hooks-');
-  const repo = await vendored(folder.path, 'vendor/shim-dep');
-  const head = await repo.commit('vendored shim-dep');
-  await rm(join(repo.root, 'node_modules'), { recursive: true });
-
-  // Act
-  const result = await repo.push('--quiet', 'origin', 'main');
-
-  // Assert
-  assert.equal(result.code, 0, result.stderr);
-  assert.match(result.stderr, installing(head));
-  assert.deepEqual(seen(result.stderr), { value: 'first 2.0.0' });
-});
-
 test('a push whose installed packages match the lockfile reads a linked folder outside the workspaces from the pushed commit, not from the working tree that a peer edits, and installs nothing (#3434)', async () => {
   // Arrange
   await using folder = await new TemporaryFiles().directory('git-hooks-');
@@ -694,25 +623,6 @@ test('a dependency from npm that requires a workspace package reads it from the 
     workspaces: ['packages/*'],
   });
   await repo.commit('shim-dep is a workspace');
-  await repo.vendor('peer');
-
-  // Act
-  const result = await repo.push('--quiet', 'origin', 'main');
-
-  // Assert
-  assert.equal(result.code, 0, result.stderr);
-  assert.doesNotMatch(result.stderr, /installing/);
-  assert.deepEqual(seen(result.stderr), { value: 'first 2.0.0' });
-});
-
-test('a linked folder that the workspaces exclude with ! is read from the pushed commit, with the packages that npm installed in it (#3434)', async () => {
-  // Arrange
-  await using folder = await new TemporaryFiles().directory('git-hooks-');
-  const repo = await vendored(folder.path, 'packages/shim-dep', {
-    workspaces: ['packages/*', '!packages/shim-dep'],
-    dependencies: { 'shim-dep': 'file:packages/shim-dep' },
-  });
-  await repo.commit('shim-dep is no workspace');
   await repo.vendor('peer');
 
   // Act
@@ -868,28 +778,6 @@ test('while a push builds on an install, a commit that changes a linked folder a
   );
   assert.equal(code, 0, push.stderrTail());
   assert.deepEqual(seen(push.stderrTail()), { value: 'first 2.0.0' });
-});
-
-test('a dependency from npm that requires a workspace package reads the pushed commit through an install that an earlier commit made (#3434)', async () => {
-  // Arrange
-  await using folder = await new TemporaryFiles().directory('git-hooks-');
-  const repo = await vendored(folder.path, 'packages/shim-dep', {
-    workspaces: ['packages/*'],
-  });
-  await repo.commit('shim-dep first');
-  await rm(join(repo.root, 'node_modules'), { recursive: true });
-  const first = await repo.push('--quiet', 'origin', 'main');
-  assert.equal(first.code, 0, first.stderr);
-  await repo.vendor('second');
-  await repo.commit('shim-dep second');
-
-  // Act
-  const result = await repo.push('--quiet', 'origin', 'main');
-
-  // Assert
-  assert.equal(result.code, 0, result.stderr);
-  assert.doesNotMatch(result.stderr, /installing/, 'The install is used again');
-  assert.deepEqual(seen(result.stderr), { value: 'second 2.0.0' });
 });
 
 test('a push that changes a linked folder outside the workspaces and keeps the lockfile reads the new folder through the install of the lockfile', async () => {

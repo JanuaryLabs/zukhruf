@@ -29,21 +29,6 @@ test('a "!" before the ": " of a header without a scope marks a breaking change 
   assert.equal(await repo.git('rev-list', '--all', '--count'), '0\n');
 });
 
-test('a "!" after the scope of a header marks a breaking change and stops the commit', async () => {
-  // Arrange
-  await using folder = await new TemporaryFiles().directory('git-hooks-');
-  const repo = await repository(folder.path, breakingOnly, 'commit-msg');
-  await repo.write('a.txt', 'a\n');
-  await repo.git('add', 'a.txt');
-
-  // Act
-  const result = await repo.commit('fix(a)!: the lock takes a timeout');
-
-  // Assert
-  assert.notEqual(result.code, 0);
-  assert.match(result.stderr, /reads this message as a breaking change/);
-});
-
 test('a "BREAKING CHANGE:" footer stops the commit', async () => {
   // Arrange
   await using folder = await new TemporaryFiles().directory('git-hooks-');

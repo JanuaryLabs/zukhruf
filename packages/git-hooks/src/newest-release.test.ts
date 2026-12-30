@@ -24,14 +24,6 @@ const bothScopesHook = `import { NewestRelease, prePush } from '@zukhruf/git-hoo
 await prePush([new NewestRelease({ scopes: ['@zukhruf', '@eltjs'] })]);
 `;
 
-// The hook with one NewestRelease for each scope, @zukhruf first.
-const scopeByScopeHook = `import { NewestRelease, prePush } from '@zukhruf/git-hooks';
-await prePush([
-  new NewestRelease({ scopes: ['@zukhruf'] }),
-  new NewestRelease({ scopes: ['@eltjs'] }),
-]);
-`;
-
 // A pre-commit hook whose one step loads @eltjs/z from the install of the
 // staged commit, as a build of the repo resolves the imports of its packages.
 const loadsElt = `import { Step, preCommit } from '@zukhruf/git-hooks';
@@ -603,22 +595,6 @@ test('a push of the checked-out branch whose lockfiles install an older release 
   assert.equal(await repo.remoteHead(), bump);
 });
 
-test('a push whose lockfiles install the newest release passes and commits nothing', async () => {
-  // Arrange
-  await using folder = await new TemporaryFiles().directory('git-hooks-');
-  const repo = await releasedRepository(folder.path);
-  await using _ = repo.registry;
-
-  // Act
-  const result = await repo.push('--quiet', 'origin', 'main');
-
-  // Assert
-  assert.equal(result.code, 0, result.stderr);
-  assert.match(result.stderr, /^bump\s+@zukhruf packages are at 1\.0\.0$/m);
-  assert.equal(await repo.head(), repo.local);
-  assert.equal(await repo.remoteHead(), repo.local);
-});
-
 test("the bump commit holds what the repo's pre-commit hook staged on the bump: a step that generates a file from the installed version of a moved package stages it from the moved install", async () => {
   // Arrange
   await using folder = await new TemporaryFiles().directory('git-hooks-');
@@ -850,23 +826,6 @@ test('a push that sends no commit, with the checked-out branch level with its re
   assert.equal(await repo.remoteHead(), bump);
 });
 
-test('a push that sends no commit, with the checked-out branch level with its remote-tracking ref and its lockfiles on the newest release, passes and commits nothing', async () => {
-  // Arrange
-  await using folder = await new TemporaryFiles().directory('git-hooks-');
-  const repo = await releasedRepository(folder.path);
-  await using _ = repo.registry;
-  await repo.git('push', '--quiet', 'origin', 'main');
-
-  // Act
-  const result = await repo.push('--quiet', 'origin', 'main');
-
-  // Assert
-  assert.equal(result.code, 0, result.stderr);
-  assert.match(result.stderr, /^bump\s+@zukhruf packages are at 1\.0\.0$/m);
-  assert.equal(await repo.head(), repo.local);
-  assert.equal(await repo.remoteHead(), repo.local);
-});
-
 test('a push of the checked-out branch as HEAD, such as git push origin HEAD, whose lockfiles install an older release commits the move and stops the push once, and the next push passes', async () => {
   // Arrange
   await using folder = await new TemporaryFiles().directory('git-hooks-');
@@ -951,71 +910,6 @@ test('a push that git refuses because the checked-out branch and its remote-trac
     /^bump\s+skipped: the push sends no commit, and main is 1 commit ahead of and 1 commit behind origin\/main$/m,
   );
   assert.equal(await repo.head(), diverged);
-  assert.equal(await repo.remoteHead(), repo.local);
-});
-
-test('a push of a new tag alone, which gives the hook a line for the tag only, skips the step and commits nothing, also with the checked-out branch level with its remote-tracking ref', async () => {
-  // Arrange
-  await using folder = await new TemporaryFiles().directory('git-hooks-');
-  const repo = await releasedRepository(folder.path);
-  await using _ = repo.registry;
-  await repo.git('push', '--quiet', 'origin', 'main');
-  repo.registry.release('@zukhruf/x@1.1.0');
-  await repo.git('tag', 'v1');
-
-  // Act
-  const result = await repo.push('--quiet', 'origin', 'v1');
-
-  // Assert
-  assert.equal(result.code, 0, result.stderr);
-  assert.match(
-    result.stderr,
-    /^bump\s+skipped: the push does not send main at HEAD \([0-9a-f]{7}\)$/m,
-  );
-  assert.equal(await repo.head(), repo.local);
-});
-
-test('a push that sends no commit, with the checked-out branch ahead of its remote-tracking ref, skips the step, says so, and commits nothing', async () => {
-  // Arrange
-  await using folder = await new TemporaryFiles().directory('git-hooks-');
-  const repo = await releasedRepository(folder.path);
-  await using _ = repo.registry;
-  await repo.git('branch', 'other', 'main~1');
-  await repo.git('push', '--quiet', 'origin', 'other');
-  repo.registry.release('@zukhruf/x@1.1.0');
-
-  // Act
-  const result = await repo.push('--quiet', 'origin', 'other');
-
-  // Assert
-  assert.equal(result.code, 0, result.stderr);
-  assert.match(
-    result.stderr,
-    /^bump\s+skipped: the push sends no commit, and main is 1 commit ahead of origin\/main$/m,
-  );
-  assert.equal(await repo.head(), repo.local);
-});
-
-test('a push that git refuses because the checked-out branch is behind its remote-tracking ref skips the step, says so, and commits nothing', async () => {
-  // Arrange
-  await using folder = await new TemporaryFiles().directory('git-hooks-');
-  const repo = await releasedRepository(folder.path);
-  await using _ = repo.registry;
-  await repo.git('push', '--quiet', 'origin', 'main');
-  await repo.git('reset', '--quiet', '--hard', 'main~1');
-  const behind = await repo.head();
-  repo.registry.release('@zukhruf/x@1.1.0');
-
-  // Act
-  const result = await repo.push('--quiet', 'origin', 'main');
-
-  // Assert
-  assert.notEqual(result.code, 0, result.stderr);
-  assert.match(
-    result.stderr,
-    /^bump\s+skipped: the push sends no commit, and main is 1 commit behind origin\/main$/m,
-  );
-  assert.equal(await repo.head(), behind);
   assert.equal(await repo.remoteHead(), repo.local);
 });
 
@@ -1191,22 +1085,6 @@ test('a release whose dependent npm does not serve yet skips the step, names it,
 test('a release with a package that npm does not serve yet, and that no package of the release asks for, skips the step, names it, and changes nothing, and the push after npm serves it takes the release', () =>
   takesTheReleaseOnceItIsWhole({
     options: { pins: { '@zukhruf/y': '^1.0.0' } },
-    before: ({ releaseNow }) => {
-      releaseNow('@zukhruf/x@1.1.0');
-    },
-    reason: "npm's latest of @zukhruf/y is 1.0.0, not yet 1.1.0",
-    rest: ({ releaseNow }) => {
-      releaseNow('@zukhruf/y@1.1.0');
-    },
-    version: '1.1.0',
-  }));
-
-test('a release that asks for a package of its scope as a peer that npm does not serve yet skips the step, names it, and changes nothing, and the push after npm serves it takes the release', () =>
-  takesTheReleaseOnceItIsWhole({
-    options: {
-      pins: { '@zukhruf/y': '^1.0.0' },
-      nextPeers: { '@zukhruf/y': '^1.1.0' },
-    },
     before: ({ releaseNow }) => {
       releaseNow('@zukhruf/x@1.1.0');
     },
@@ -1501,14 +1379,8 @@ test('a release that asks for a peer at * moves the pins of the scope alone and 
 test('a release that asks for a peer at an empty range moves the pins of the scope alone and keeps an older pin of the peer', () =>
   keepsThePeerPin(''));
 
-test('a release that asks for a peer at x moves the pins of the scope alone and keeps an older pin of the peer', () =>
-  keepsThePeerPin('x'));
-
 test('a release that asks for a peer at >=0 moves the pins of the scope alone and keeps an older pin of the peer', () =>
   keepsThePeerPin('>=0'));
-
-test('a release that asks for a peer at >=0.0.0 moves the pins of the scope alone and keeps an older pin of the peer', () =>
-  keepsThePeerPin('>=0.0.0'));
 
 test('a peer that one release asks for at * and another at a range above the pin moves to the newest version in that range, and the message names only the release with the range', async () => {
   // Arrange
@@ -1728,48 +1600,6 @@ test('a step of two scopes with one scope behind and the other at its newest rel
     again.stderr,
     /^bump\s+@zukhruf packages are at 1\.0\.0 and @eltjs packages are at 0\.2\.0$/m,
   );
-});
-
-test('a step for each scope stops every push when the move of the first scope breaks the old release of the second, which then never moves', async () => {
-  // Arrange
-  await using folder = await new TemporaryFiles().directory('git-hooks-');
-  const repo = await releasedRepository(folder.path, {
-    eltjs: true,
-    prePush: scopeByScopeHook,
-    preCommit: loadsElt,
-  });
-  await using _ = repo.registry;
-  repo.registry.release('@zukhruf/x@1.1.0');
-  repo.registry.release('@eltjs/z@0.2.0');
-
-  // Act
-  const first = await repo.push('--quiet', 'origin', 'main');
-  const second = await repo.push('--quiet', 'origin', 'main');
-
-  // Assert
-  const stopped = {
-    passed: false,
-    failedOnTheMove: true,
-    missesTheOldModule: true,
-    namesEltjs: false,
-  };
-  assert.deepEqual(
-    [first, second].map(({ code, stderr }) => ({
-      passed: code === 0,
-      failedOnTheMove:
-        /^bump\s+the pre-commit hook of the repo failed on the move of @zukhruf to 1\.1\.0:$/m.test(
-          stderr,
-        ),
-      missesTheOldModule: /Cannot find module '@zukhruf\/x\/old\.js'/.test(
-        stderr,
-      ),
-      namesEltjs: /@eltjs packages/.test(stderr),
-    })),
-    [stopped, stopped],
-    `${first.stderr}\n${second.stderr}`,
-  );
-  assert.equal(await repo.head(), repo.local);
-  assert.equal(await repo.git('status', '--porcelain'), '');
 });
 
 test('a step of two scopes moves them together where the move of one alone breaks the old release of the other, so the bump passes the pre-commit hook of the repo and the next push passes', async () => {

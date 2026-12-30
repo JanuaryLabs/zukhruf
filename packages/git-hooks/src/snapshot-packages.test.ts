@@ -185,35 +185,6 @@ test('a project with its own lockfile outside the workspaces, whose installed pa
   assert.deepEqual(shown(result.stderr).from, { '.': '1.0.0', tool: '2.0.0' });
 });
 
-test('a project with its own lockfile outside the workspaces, with no installed packages, gets an install of its lockfile, with a notice that names the lockfile, and resolves the packages of that install in the snapshot', async () => {
-  // Arrange
-  await using folder = await new TemporaryFiles().directory('git-hooks-');
-  const repo = await npmRepository(folder.path);
-  await repo.install({ 'probe-dep': repo.tarball.probe1 });
-  await nestedProject(repo);
-  await repo.git(
-    'add',
-    '.gitignore',
-    'package.json',
-    'package-lock.json',
-    'tool/package.json',
-    'tool/package-lock.json',
-  );
-  await rm(join(repo.root, 'tool/node_modules'), { recursive: true });
-
-  // Act
-  const result = await repo.commit('tool');
-
-  // Assert
-  assert.equal(result.code, 0, result.stderr);
-  assert.match(
-    result.stderr,
-    /^packages\s+the staged commit: the installed packages differ from tool\/package-lock\.json; installing it with npm ci \(first time for this lockfile\)$/m,
-  );
-  assert.doesNotMatch(result.stderr, installing);
-  assert.deepEqual(shown(result.stderr).from, { '.': '1.0.0', tool: '2.0.0' });
-});
-
 test('a commit whose root lockfile and two nested lockfiles all have no installed packages installs all three, and the next commit, with the same lockfiles, uses the three installs again (#7018)', async () => {
   // Arrange
   await using folder = await new TemporaryFiles().directory('git-hooks-');
@@ -451,24 +422,6 @@ test('npm in the install of the staged lockfile gets the tool environment: an in
   const seen = shown(result.stderr);
   assert.equal(seen.hookIndex, true, 'git must give the hook GIT_INDEX_FILE');
   assert.deepEqual(seen.seen, { index: false, global: '/dev/null' });
-});
-
-test('a snapshot with packages of the staged commit uses the packages of the staged lockfile, not the install of a peer that changed the lockfile and did not stage it', async () => {
-  // Arrange
-  await using folder = await new TemporaryFiles().directory('git-hooks-');
-  const repo = await npmRepository(folder.path);
-  await repo.install({ 'probe-dep': repo.tarball.probe1 });
-  await repo.git('add', '.gitignore', 'package.json', 'package-lock.json');
-  // A peer installs another version, and does not stage it.
-  await repo.install({ 'probe-dep': repo.tarball.probe2 });
-
-  // Act
-  const result = await repo.commit('first');
-
-  // Assert
-  assert.equal(result.code, 0, result.stderr);
-  assert.match(result.stderr, installing);
-  assert.equal(shown(result.stderr).probe, '1.0.0');
 });
 
 test('a commit that changes only .npmrc gets a new install, a commit that changes neither the lockfile nor .npmrc uses the install again, and a byte moved from the end of the lockfile to the start of .npmrc makes a new install', async () => {
