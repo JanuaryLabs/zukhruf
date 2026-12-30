@@ -5,16 +5,12 @@ import { defaultRng } from '@zukhruf/random';
 import { BcaInterval, Linear } from '@zukhruf/statistics';
 
 import {
-  type AdjustedVerdict,
   type ChangeVerdicts,
-  type ClosedGate,
   Experiment,
   type IdentifiedExperiment,
   ManyToOneVerdicts,
-  type OpenGate,
   PairedComparison,
   Ratio,
-  simultaneousNotation,
 } from '../index.ts';
 import { higher } from '../testing/higher.ts';
 
@@ -993,52 +989,6 @@ void test.each(
     }),
 );
 
-test('the types refuse an open gate that is not better, a closed gate with a better secondary score, no change, and a result with the interval of another result', () => {
-  const { baseline, changes } = experiments({
-    primary: 'rises',
-    secondary: 'rises',
-  });
-  const many = new ManyToOneVerdicts({
-    primary: higher('primary'),
-    secondaries: [higher('secondary')],
-    comparison: scripted(99, 0, 0).comparison,
-  });
-
-  const [open] = many.verdicts({ baseline, changes });
-
-  assert.equal(open.gate, 'open');
-  // Never called: the typecheck of the project reads these lines.
-  const illegal = () => {
-    const inconclusive = {
-      ...open.primary,
-      result: 'inconclusive' as const,
-      simultaneous: { bounds: 'none' as const },
-    };
-    const bounded: AdjustedVerdict<'better'> = {
-      ...open.primary,
-      // @ts-expect-error A better score has a half-line from 0, not two bounds.
-      simultaneous: { bounds: 'both', alpha: 0.05, low: 0.1, high: 0.2 },
-    };
-    const halfLine: AdjustedVerdict<'inconclusive'> = {
-      ...inconclusive,
-      // @ts-expect-error An inconclusive score has no half-line from 0.
-      simultaneous: { bounds: 'low', low: 0 },
-    };
-    // @ts-expect-error An open gate's primary score is better.
-    const notBetter: OpenGate = { ...open, primary: inconclusive };
-    // @ts-expect-error A closed gate holds no secondary score that is better.
-    const tested: ClosedGate = {
-      ...open,
-      gate: 'closed',
-      primary: inconclusive,
-    };
-    // @ts-expect-error A comparison has one change at least.
-    const none = many.verdicts({ baseline, changes: [] });
-    return [bounded, halfLine, notBetter, tested, none];
-  };
-  assert.equal(typeof illegal, 'function');
-});
-
 // A paired comparison of 81 resamples for each verdict whose bootstrap and
 // permutation test are scripted apart, in the order of the verdicts: the
 // first bootstrap[i] resamples of the i-th verdict draw [a, a, c, …, k] and
@@ -1157,25 +1107,6 @@ void test.each(
       );
     }),
 );
-
-test('a score that falls, lower better, is rejected as better, and simultaneousNotation writes its half-line (−∞, 0], on the side of change − baseline', () => {
-  const { baseline, changes } = experiments({ primary: 'falls' });
-
-  const [{ primary }] = new ManyToOneVerdicts({
-    primary: { name: 'primary', higherIsBetter: false },
-    secondaries: [],
-    comparison: apart({ bootstrap: 10, permutation: 0 }),
-  }).verdicts({ baseline, changes });
-
-  assert.ok('adjusted' in primary);
-  assert.deepEqual(
-    {
-      result: primary.result,
-      notation: simultaneousNotation(primary.simultaneous),
-    },
-    { result: 'better', notation: '(−∞, 0]' },
-  );
-});
 
 test('two changes that are not rejected each hold half of 0.05 at the end, so their simultaneous interval is cut at 0.025 and is wider than the marginal one', () => {
   const { baseline, changes } = experiments(

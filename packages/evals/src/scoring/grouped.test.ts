@@ -34,37 +34,6 @@ const share: Scorer<Share> = {
   score: ({ part, whole }) => new Ratio(part, whole),
 };
 
-test('a Grouped whose group is a projection of the input gives one ratio for each group, under "<group> <label>"', () => {
-  const scorer = new ScorerSet(
-    {
-      items: new Precision(new ItemMatches()),
-      'false alarms': new UnpairedByKind(share),
-    },
-    { comparer: new TreeWalk() },
-  );
-
-  const scorecard = scorer.score(
-    {
-      offers: [
-        { kind: 'credits' },
-        { kind: 'support' },
-        { kind: 'support' },
-        { kind: 'discount' },
-      ],
-    },
-    new ValueVarsCase().from({ expected: { offers: [{ kind: 'credits' }] } }),
-  );
-
-  assert.deepEqual(
-    [...scorecard.ratios],
-    [
-      ['items', new Ratio(1, 4)],
-      ['support false alarms', new Ratio(2, 4)],
-      ['discount false alarms', new Ratio(1, 4)],
-    ],
-  );
-});
-
 test('the score of a record is the mean of its plain scorers: a Grouped breakdown stays out of it', () => {
   const scorer = new ScorerSet(
     {

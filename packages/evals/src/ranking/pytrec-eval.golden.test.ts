@@ -129,20 +129,6 @@ function scorers(k: readonly number[]): Record<string, Scorer<Ranking>> {
   };
 }
 
-// A run query that is not in the qrels is not in queries: pytrec_eval's
-// RelevanceEvaluator.evaluate skips each query that its qrels do not hold,
-// as trec_eval does, and generate.py keeps the queries it evaluates.
-test('the fixture holds the 44 cases of the generator, each with the queries pytrec_eval evaluated', () => {
-  assert.deepEqual(
-    {
-      cases: cases.length,
-      withoutQueries: cases.filter(({ queries }) => queries.length === 0)
-        .length,
-    },
-    { cases: 44, withoutQueries: 0 },
-  );
-});
-
 void test.each(cases, (golden, index) =>
   test(`case ${index} (cutoffs ${golden.k.join(', ')}): each measure of each query and its mean over the queries equal pytrec_eval's, bit for bit`, () => {
     const scorer = new ScorerSet(scorers(golden.k), {

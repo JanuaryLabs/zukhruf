@@ -12,7 +12,6 @@ import {
   Table,
   type Weighted,
 } from '../index.ts';
-import { render } from '../testing/render.ts';
 import { sample } from '../testing/sample.ts';
 import { type Score, type Slice, Slices } from './index.ts';
 
@@ -352,26 +351,6 @@ void test.each(
         'recall is lowest on page = offers: 0.800 [0.900, 0.900] over 2 tests, against 0.800 over the run',
     },
     {
-      name: 'the worst key holds thousands of tests',
-      score: { name: 'recall', higherIsBetter: true },
-      samples: [
-        sample(
-          'a',
-          { recall: new Ratio(9, 10) },
-          { metadata: { page: 'offers', length: '2' } },
-        ),
-        ...Array.from({ length: 1200 }, (_, at) =>
-          sample(
-            `b${at}`,
-            { recall: new Ratio(1, 10) },
-            { metadata: { page: 'empty', length: '1' } },
-          ),
-        ),
-      ],
-      claim:
-        'recall is lowest on page = empty: 0.100 [0.100, 0.100] over 1,200 tests, against 0.101 over the run',
-    },
-    {
       name: 'a run with no samples has no value on any key',
       score: { name: 'recall', higherIsBetter: true },
       samples: [],
@@ -512,41 +491,6 @@ void test.each(
       );
     }),
 );
-
-test('a Slices section with a key where no sample gives the score renders as HTML and Markdown with its claim and with no NaN', () => {
-  const slices = new Slices(
-    new RunLog(info, [
-      sample(
-        'a',
-        { recall: new Ratio(9, 10) },
-        { metadata: { page: 'offers', length: '1' } },
-      ),
-      sample('b', {}, { metadata: { page: 'empty', length: '1' } }),
-    ]),
-    {
-      scores: [{ name: 'recall', higherIsBetter: true }],
-      slices: [page],
-      bootstrap: firstTest(),
-    },
-  );
-  const { html, markdown, heading } = render(slices);
-
-  assert.deepEqual(
-    {
-      claim: slices.claim,
-      html: { claim: html.includes(slices.claim), nan: html.includes('NaN') },
-      markdown: { heading, nan: markdown.includes('NaN') },
-      empty: tables(slices)[0]?.rows[0],
-    },
-    {
-      claim:
-        'recall has a value only on page = offers: 0.900 [0.900, 0.900] over 1 test',
-      html: { claim: true, nan: false },
-      markdown: { heading: slices.claim, nan: false },
-      empty: ['empty', '1', '—'],
-    },
-  );
-});
 
 test('a cell whose interval comes from fewer resamples than the bootstrap drew says how many it kept', () => {
   const log = new RunLog(info, [

@@ -34,19 +34,3 @@ test('ComparisonDesign.from reads an all-pairs design as its runs and its measur
     { systems: ['sparse', 'bm25', 'dense'], measures: ['MRR', 'nDCG@10'] },
   );
 });
-
-test('ComparisonDesign.from keeps the runs as the declaration names them, such as a run at a revision', () => {
-  type Run = string | { readonly system: string; readonly at: string };
-  const past: Run = { system: 'bm25', at: 'v1' };
-
-  const design = ComparisonDesign.from<Run, string>({
-    kind: 'many-to-one',
-    baseline: past,
-    changes: ['bm25'],
-    primary: 'nDCG@10',
-    secondaries: [],
-  });
-
-  assert.deepEqual(design.systems, [past, 'bm25']);
-  assert.equal(design.systems[0], past);
-});

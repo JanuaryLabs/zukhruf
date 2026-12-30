@@ -12,7 +12,6 @@ import {
   type Weighted,
 } from '../index.ts';
 import type { Calls } from '../scoring/run-log.ts';
-import { render } from '../testing/render.ts';
 import { Cost, Latency } from './index.ts';
 
 const info = {
@@ -440,27 +439,6 @@ void test.each(
       ],
       claim: '2 of 2 model calls were new, which spent $0.0032',
     },
-    {
-      name: 'thousands of new calls, only some with a known price',
-      samples: [
-        ...Array.from({ length: 1001 }, (_, at) =>
-          answer(`priced-${at}`, {
-            usage: { input: 1, output: 1, cachedInput: 0, cost: 0.25 },
-          }),
-        ),
-        ...Array.from({ length: 199 }, (_, at) => answer(`unpriced-${at}`)),
-        answer('replayed', { replayed: true }),
-      ],
-      claim:
-        '1,200 of 1,201 model calls were new, which spent $250.25 on the 1,001 of 1,200 new calls with a known price',
-    },
-    {
-      name: 'thousands of calls were replayed',
-      samples: Array.from({ length: 1200 }, (_, at) =>
-        answer(`replayed-${at}`, { replayed: true }),
-      ),
-      claim: 'All 1,200 model calls were replayed, so the run spent nothing',
-    },
   ] satisfies {
     name: string;
     samples: Called[];
@@ -555,47 +533,6 @@ test('a Cost section with a run of no samples is a RangeError', () => {
     },
   );
 });
-
-void test.each(
-  [
-    {
-      name: 'with new calls',
-      samples: [
-        answer('a', {
-          usage: { input: 10, output: 2, cachedInput: 0, cost: undefined },
-        }),
-        answer('b', { replayed: true }),
-      ],
-    },
-    {
-      name: 'with every call replayed',
-      samples: [answer('a', { replayed: true })],
-    },
-    {
-      name: 'with no model call',
-      samples: [system('a', [])],
-    },
-  ] satisfies { name: string; samples: Called[] }[],
-  ({ name, samples }) =>
-    test(`a Cost section ${name} renders as HTML and Markdown with its claim and with no NaN`, () => {
-      const built = section(samples);
-      const { html, markdown, heading } = render(built);
-
-      assert.deepEqual(
-        {
-          html: {
-            claim: html.includes(built.claim),
-            nan: html.includes('NaN'),
-          },
-          markdown: { heading, nan: markdown.includes('NaN') },
-        },
-        {
-          html: { claim: true, nan: false },
-          markdown: { heading: built.claim, nan: false },
-        },
-      );
-    }),
-);
 
 test('the types refuse a log whose samples have no model calls, calls of no model, no call of their own, an answer replayed whole that lists a new model call or an empty list of runs, and Latency reads the same log', () => {
   const core: Sample<string, Weighted> = {

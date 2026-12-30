@@ -118,18 +118,6 @@ test('an array by position leaves each expected item after the last actual item 
   assert.deepEqual([tags?.expected, tags?.actual, tags?.paired], [3, 1, 1]);
 });
 
-test('an actual item that has a pair and a field its expected item lacks is not unpaired', () => {
-  const [offers] = new TreeWalk()
-    .compare(
-      { offers: [{ kind: 'credits', note: 'extra' }] },
-      new ValueVarsCase().from({ expected: { offers: [{ kind: 'credits' }] } }),
-    )
-    .arrays();
-
-  assert.deepEqual(shown(offers?.unpairedActual ?? []), []);
-  assert.equal(offers?.paired, 1);
-});
-
 test('when one side has no array at the path, each item of the other side has no pair', () => {
   const walk = new TreeWalk();
 

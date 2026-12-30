@@ -1,5 +1,7 @@
 # A decision ships a change only when its success measures win and its guardrails hold
 
+Tests changed on 2026-12-30 (#11984): `risk-aware-decision.test.ts` no longer holds the types that refuse a rule. It still shows the refusal at run time of a rule with no success measure and no guardrail, and `json-decision.test.ts` still refuses a margin with both scales.
+
 Status: Accepted 2026-12-15 (capricious #8014, plan step D2).
 
 Changed 2026-12-15, after the review of the first draft (`~/.claude/scratch/review/risk-aware-decision.md`; the coordinator's decisions on it): each deterioration test is at α / (|success| + |guardrails|), Prop 4.1, where it was at α; the non-inferiority bound stays one-sided at 0.95, where the plan's text read 97.5%; a margin is a finite number above 0, and a relative margin needs a baseline mean above 0; `JsonDecision.parse` also refuses counts, differences and bound orders that contradict each other; a decision of one run against itself is refused.

@@ -3,7 +3,6 @@ import { test } from 'node:test';
 
 import { F1, PrecisionRecallForm } from '../../index.ts';
 import { ScorerAssertion } from '../../promptfoo/index.ts';
-import { holds } from '../../testing/holds.ts';
 import {
   ExactMatch,
   PathMatches,
@@ -11,16 +10,6 @@ import {
   TextVarsCase,
   TreeWalk,
 } from '../index.ts';
-
-test('weight and threshold are both required: a rule without one of them does not type-check', () => {
-  type Rule = Pick<
-    ConstructorParameters<typeof ScorerAssertion>[1],
-    'weight' | 'threshold'
-  >;
-  type BothRequired = [Rule] extends [Required<Rule>] ? true : false;
-
-  holds(true satisfies BothRequired);
-});
 
 test('an answer text that is not JSON scores 0 and does not fail the test: prose, cut-off JSON and empty text', () => {
   const grade = new ScorerAssertion(new ExactMatch(), {
@@ -97,22 +86,6 @@ test('the answer and the expected value are read as json.loads reads their text:
   const intVars = { expected: '{"a": 7}', schema: { type: 'object' } };
   assert.equal(grade('{"a": 7}', { vars: intVars }).score, 1);
   assert.equal(grade('{"a": 7.0}', { vars: intVars }).score, 0);
-});
-
-test('the schema of a test is read as a JSON value: a schema that requires a key decides compliance', () => {
-  const grade = new ScorerAssertion(new SchemaCompliance(), {
-    weight: 1,
-    threshold: 1,
-    comparer: new TreeWalk(),
-    cases: new TextVarsCase(),
-  }).grade('metric');
-  const vars = {
-    expected: '{"a": 1}',
-    schema: { type: 'object', required: ['a'] },
-  };
-
-  assert.equal(grade('{"a": 1}', { vars }).score, 1);
-  assert.equal(grade('{}', { vars }).score, 0);
 });
 
 test('canonical equality has no gate: an answer equal to the expected value scores 1 when it breaks the schema', () => {

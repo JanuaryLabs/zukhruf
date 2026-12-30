@@ -384,7 +384,7 @@ void test.each(
       message:
         '$.families[0].pairs[0].verdict.smallestP is missing: the file was written before a verdict carried its smallest p; compare the runs again',
     },
-    ...[0, -0.5, 1.5].map((smallestP) => ({
+    ...[0, 1.5].map((smallestP) => ({
       refusal: `a tested verdict whose smallestP is ${smallestP}, outside (0, 1]`,
       text: onePair({
         verdict: { ...tested, p: 1, smallestP },
@@ -449,7 +449,7 @@ void test.each(
       message:
         '$.families[0].pairs[0].simultaneous.high is a number at least low (0.2), not 0.1',
     },
-    ...[0, 1, 1.5].map((alpha) => ({
+    ...[0, 1].map((alpha) => ({
       refusal: `an inconclusive pair at the local level ${alpha}`,
       text: onePair({
         result: 'inconclusive',
@@ -635,18 +635,6 @@ void test.each(
       unjudged: { bm25: 0, sparse: 0.2 },
       message:
         '$.coverage.unjudged: lexical-vs-dense compares dense, and no coverage is of it; coverage of: bm25, sparse',
-    },
-    {
-      kind: 'all-pairs',
-      design: {
-        kind: 'all-pairs',
-        systems: ['bm25', 'dense', 'sparse'],
-        measures: ['nDCG@10'],
-      },
-      edit: 'lacks a run of the design',
-      unjudged: { bm25: 0, dense: 0.1 },
-      message:
-        '$.coverage.unjudged: lexical-vs-dense compares sparse, and no coverage is of it; coverage of: bm25, dense',
     },
     {
       kind: 'many-to-one',

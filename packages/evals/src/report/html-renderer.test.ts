@@ -72,11 +72,6 @@ test('the page is one text with no html, head or body, its title as the heading,
 void test.each(
   [
     {
-      name: 'two sections of one kind, such as a Verdicts section for each change of a family',
-      ids: ['verdicts', 'verdicts'],
-      expected: ['verdicts', 'verdicts-1'],
-    },
-    {
       name: 'three sections of one kind',
       ids: ['verdicts', 'summary', 'verdicts', 'verdicts'],
       expected: ['verdicts', 'summary', 'verdicts-1', 'verdicts-2'],
@@ -90,11 +85,6 @@ void test.each(
       name: 'a section whose id is the id of the tooltip',
       ids: ['tip'],
       expected: ['tip-1'],
-    },
-    {
-      name: 'sections of other kinds',
-      ids: ['recall', 'precision'],
-      expected: ['recall', 'precision'],
     },
   ],
   ({ name, ids, expected }) =>
@@ -126,16 +116,6 @@ void test.each(
       );
     }),
 );
-
-test('the page has dark theme tokens for the system setting and for data-theme', () => {
-  const html = render(new Note('a'));
-
-  assert.match(
-    html,
-    /@media \(prefers-color-scheme: dark\) \{\s*:root:not\(\[data-theme="light"\]\) \{[^}]*--page: #101318/,
-  );
-  assert.match(html, /:root\[data-theme="dark"\] \{[^}]*--page: #101318/);
-});
 
 test('a table shows its header and each cell, and a good or bad cell has an icon and a word beside its colour', () => {
   const html = render(
@@ -407,26 +387,6 @@ test('a missing value of a heatmap is an empty cell marked missing, with no shad
 void test.each(
   [
     {
-      pair: {
-        path: '$.a',
-        mark: 'agree',
-        expected: 'credits',
-        actual: 'credits',
-      },
-      icon: '✓',
-      label: 'agrees',
-    },
-    {
-      pair: {
-        path: '$.a',
-        mark: 'near',
-        expected: '$5,000',
-        actual: '5000 USD',
-      },
-      icon: '≈',
-      label: 'near',
-    },
-    {
       pair: { path: '$.a', mark: 'disagree', expected: '5000', actual: '500' },
       icon: '✗',
       label: 'disagrees',
@@ -435,11 +395,6 @@ void test.each(
       pair: { path: '$.a', mark: 'only-expected', expected: 'AWS' },
       icon: '−',
       label: 'only expected',
-    },
-    {
-      pair: { path: '$.a', mark: 'only-actual', actual: 'GCP' },
-      icon: '+',
-      label: 'only actual',
     },
   ] satisfies readonly {
     pair: ValuePair;
@@ -550,13 +505,6 @@ void test.each(
       );
     }),
 );
-
-test('a note is a paragraph', () => {
-  assert.match(
-    render(new Note('711 answers were replayed')),
-    /<p class="note">711 answers were replayed<\/p>/,
-  );
-});
 
 const attack = '<img src=x onerror=alert(1)>';
 

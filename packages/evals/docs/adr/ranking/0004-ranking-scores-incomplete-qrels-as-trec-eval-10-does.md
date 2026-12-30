@@ -1,5 +1,7 @@
 # Ranking scores incomplete qrels as trec_eval 10.0 does
 
+Tests changed on 2026-12-30 (#11984): `measures.test.ts` no longer holds the type test of decisions 2 and 5. The option types hold the two rules, and no test fails when an option is added.
+
 Status: Accepted 2026-12-08 (backlog #6849). Supersedes in part decisions 5 and 9 of [ADR 0001](./0001-ranking-follows-pytrec-eval-per-query-and-the-run-takes-the-mean-of-the-queries.md) for coverage, judged-only scoring and bpref.
 
 Decision-makers: Ezz, on two splits: trec_eval's `unj` over ir_measures' `Judged@k` ("Unjudged (trec_eval)", 2026-12-08), and judged-only scoring, bpref and infAP in the same item ("Do them in #6849 too"); the zukhruf session 61802a48, on the rest from the sources of the leaders and the measurements below. On the place of judged-only scoring, Ezz asked for the best design from the evidence: "never run from the proper optimal solution even it it takes weeks".

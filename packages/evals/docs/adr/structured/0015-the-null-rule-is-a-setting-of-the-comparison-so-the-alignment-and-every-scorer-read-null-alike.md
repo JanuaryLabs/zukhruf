@@ -1,5 +1,7 @@
 # The null rule is a setting of the comparison, so the alignment and every scorer read null alike
 
+Tests changed on 2026-12-30 (#11984): `null-is-missing.test.ts` no longer holds the type test that no scorer or block takes `nullIsMissing`, and `field-errors.test.ts` and `field-diff.test.ts` no longer show the two blocks with it. The pairing of the discount and each scorer stay in `null-is-missing.test.ts`.
+
 Status: Accepted 2026-11-29 (backlog #4004). Amends [ADR 0011](0011-one-comparison-core-alignment-per-array-and-sob-is-a-configuration.md) and [ADR 0014](0014-field-errors-have-five-classes-and-the-field-diff-pairs-items-as-the-scorer-pairs-them.md).
 
 Decision-makers: Ezz, on the home of the rule ("Yes, into ComparisonSpec", chosen over "fix only the count") and on the null item ("No item, as Stickler", chosen over "unpaired, as before the merge" and "paired, as today"); the session that built it, on the rest from the precedents and the measurement.

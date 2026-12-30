@@ -1,5 +1,7 @@
 # The cost of runs is one row per run, and a sample lists its paid model calls beside its own call
 
+Tests changed on 2026-12-30 (#11984): `cost.test.ts` no longer holds the render with no NaN.
+
 Status: Accepted 2026-12-14 (backlog #8183).
 
 Decision-makers: Ezz, on the shape ("new Cost(logs) takes one run or more (a non-empty tuple, as Latency, ADR 0017), one row per run; a sample keeps call: Call (its own time) and gains calls: readonly ModelCall[] (its paid model calls); an LLM eval's sample has calls: [thatCall]; no alias", 2026-12-14, #8183), and after the first build on the replayed answer and the adapter ("the Calls part is a union, a replayed answer ({ call: { replayed: true } }) lists only replayed model calls, a live answer may mix new and cached ones, so 'replayed whole but a new paid call' is a type error; the promptfoo adapter gives calls: [call] itself", 2026-12-14, #8183); the implementer session of #8183, on the columns and the claims from the evidence below.

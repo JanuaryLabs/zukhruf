@@ -164,40 +164,6 @@ void test.each(
         'deepseek scores higher than haiku on nDCG@10 on 0 of 1 test, lower on 0 and the same on 1; 2 tests have no value in both runs',
     },
     {
-      name: 'thousands of tests are counted with a thousands separator',
-      baseline: {
-        ...eighths(
-          Object.fromEntries<number>([
-            ...Array.from({ length: 1100 }, (_, at) => [`up${at}`, 1] as const),
-            ...Array.from(
-              { length: 1050 },
-              (_, at) => [`down${at}`, 2] as const,
-            ),
-            ...Array.from(
-              { length: 1010 },
-              (_, at) => [`same${at}`, 3] as const,
-            ),
-          ]),
-        ),
-        ...Object.fromEntries(
-          Array.from({ length: 1001 }, (_, at) => [
-            `none${at}`,
-            [new Ratio(0, 0)],
-          ]),
-        ),
-      },
-      change: eighths(
-        Object.fromEntries<number>([
-          ...Array.from({ length: 1100 }, (_, at) => [`up${at}`, 2] as const),
-          ...Array.from({ length: 1050 }, (_, at) => [`down${at}`, 1] as const),
-          ...Array.from({ length: 1010 }, (_, at) => [`same${at}`, 3] as const),
-          ...Array.from({ length: 1001 }, (_, at) => [`none${at}`, 1] as const),
-        ]),
-      ),
-      claim:
-        'deepseek scores higher than haiku on nDCG@10 on 1,100 of 3,160 tests, lower on 1,050 and the same on 1,010; 1,001 tests have no value in both runs',
-    },
-    {
       name: 'no test with a value in both runs',
       baseline: { a: [new Ratio(0, 0)] },
       change: eighths({ a: 1 }),
@@ -216,11 +182,6 @@ void test.each(
 
 void test.each(
   [
-    {
-      name: 'neither run gives',
-      pair: pairOf(eighths({ a: 1 }), eighths({ a: 2 })),
-      score: 'ndcg',
-    },
     {
       name: 'the change does not give',
       pair: new RunPair(

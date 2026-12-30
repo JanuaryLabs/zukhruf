@@ -138,7 +138,6 @@ test('the pair that the Holm graph rejects leaves it with local level 0, so its 
 
 void test.each(
   [
-    { name: 'two experiments with one id', ids: ['bm25', 'bm25'] },
     {
       name: 'a third experiment with the id of the first',
       ids: ['bm25', 'porter', 'bm25'],

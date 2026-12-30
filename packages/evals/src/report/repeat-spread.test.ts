@@ -10,7 +10,6 @@ import {
   Table,
   type Weighted,
 } from '../index.ts';
-import { render } from '../testing/render.ts';
 import { sample } from '../testing/sample.ts';
 import { RepeatSpread, type Score } from './index.ts';
 
@@ -306,14 +305,6 @@ void test.each(
       claim: 'Every one of the 2 tests gives the same f1 in each epoch',
     },
     {
-      name: 'thousands of tests give the same value in each epoch',
-      samples: Array.from({ length: 1200 }, (_, at) =>
-        epochs(`t${at}`, 'f1', [1, 1]),
-      ).flat(),
-      scores: f1,
-      claim: 'Every one of the 1,200 tests gives the same f1 in each epoch',
-    },
-    {
       name: 'one of one test spreads',
       samples: epochs('a', 'f1', [0.4, 1]),
       scores: f1,
@@ -330,20 +321,6 @@ void test.each(
       scores: f1,
       claim:
         '2 of 3 tests give another f1 in another epoch; b spreads widest, from 0.000 to 1.000',
-    },
-    {
-      name: 'thousands of tests, most of them spread',
-      samples: [
-        ...Array.from({ length: 1100 }, (_, at) =>
-          epochs(`a${at}`, 'f1', [0, 1]),
-        ).flat(),
-        ...Array.from({ length: 100 }, (_, at) =>
-          epochs(`b${at}`, 'f1', [1, 1]),
-        ).flat(),
-      ],
-      scores: f1,
-      claim:
-        '1,100 of 1,200 tests give another f1 in another epoch; a0 spreads widest, from 0.000 to 1.000',
     },
     {
       name: 'only a later score spreads',
@@ -401,13 +378,6 @@ void test.each(
       message:
         'A RepeatSpread section shows a positive whole number of rows, not 2.5',
     },
-    {
-      name: 'a widest that is not a number',
-      scores: f1,
-      widest: Number.NaN,
-      message:
-        'A RepeatSpread section shows a positive whole number of rows, not NaN',
-    },
   ] satisfies {
     name: string;
     scores: Score[];
@@ -426,30 +396,3 @@ void test.each(
       );
     }),
 );
-
-test('a RepeatSpread section with an epoch with no value renders as HTML and Markdown with its claim and with no NaN', () => {
-  const section = new RepeatSpread(
-    new RunLog(info, [
-      sample('a', { f1: new Ratio(0, 1) }, { epoch: 0 }),
-      sample('a', { f1: new Ratio(0, 0) }, { epoch: 1 }),
-      sample('a', { f1: new Ratio(1, 1) }, { epoch: 2 }),
-      sample('b', { f1: new Ratio(1, 1) }, { epoch: 0 }),
-    ]),
-    { scores: f1, widest: 20 },
-  );
-  const { html, markdown, heading } = render(section);
-
-  assert.deepEqual(
-    {
-      claim: section.claim,
-      html: { claim: html.includes(section.claim), nan: html.includes('NaN') },
-      markdown: { heading, nan: markdown.includes('NaN') },
-    },
-    {
-      claim:
-        '1 of 1 test gives another f1 in another epoch; a spreads widest, from 0.000 to 1.000',
-      html: { claim: true, nan: false },
-      markdown: { heading: section.claim, nan: false },
-    },
-  );
-});

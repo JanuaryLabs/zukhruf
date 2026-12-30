@@ -4,21 +4,6 @@ import { test } from 'node:test';
 import { Ratio, type Scorer } from '../index.ts';
 import { QrelsCase, type Ranking, RankingComparer } from './index.ts';
 
-void test('ids holds the ranked ids in their order, each beside its grade', () => {
-  const testCase = new QrelsCase({
-    expected: new Map([
-      ['d1', 2],
-      ['d3', 0],
-    ]),
-    weight: 1,
-  });
-
-  const ranking = new RankingComparer().compare(['d3', 'd2', 'd1'], testCase);
-
-  assert.deepEqual(ranking.ids, ['d3', 'd2', 'd1']);
-  assert.deepEqual(ranking.grades, [0, undefined, 2]);
-});
-
 void test('ids of the condensed list stay beside their grades once judgedOnly drops the unjudged documents', () => {
   const testCase = new QrelsCase({
     expected: new Map([

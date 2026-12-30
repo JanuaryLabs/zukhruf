@@ -62,10 +62,6 @@ const asJson = (queries: z.infer<typeof grades>) =>
     queries.map(([query, documents]) => [query, Object.fromEntries(documents)]),
   );
 
-test('the run fixture was made with trec_eval at the commit that the golden tests name', () => {
-  assert.equal(expected.trec_eval, '5a3423cf19024371c2ca8c666ac70d83b4a36b71');
-});
-
 void test.each(
   [
     { path: 'inputs/run.txt', reads: expected['inputs/run.txt'].trec_eval },

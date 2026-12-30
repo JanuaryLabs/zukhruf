@@ -1,5 +1,7 @@
 # Evals holds judgments, runs and measures, and no test collection
 
+Tests changed on 2026-12-30 (#11984): "evaluate keeps each query's own document at its rank" is gone from `relevance-evaluator.test.ts`. "evaluate on qrels alone keeps each query's own document at its rank and scores a judged query that the run lacks 0, as pytrec_eval does" holds the same rule.
+
 Status: Accepted 2026-12-26 (backlog #11270).
 
 Decision-makers: Ezz, on 2026-12-26 (#11270), on the splits that the evidence did not decide. The zukhruf session of #11270 decided the rest from the facts below.

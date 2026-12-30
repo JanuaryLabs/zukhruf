@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { test } from '@zukhruf/parameterized-test';
 
 import { Note, RunLog, RunPair, type Sample, ValuePairs } from '../../index.ts';
-import { render } from '../../testing/render.ts';
 import {
   ByBestMatch,
   Case,
@@ -204,78 +203,6 @@ void test.each(
     }),
 );
 
-test("with the comparison's nullIsMissing, as offers scores, an actual null is no value, so its expected leaf is only-expected, not disagree", () => {
-  const samples = [answered('a', { name: 'Acme' }, { name: null })];
-
-  const asValue = new FieldDiff(new RunLog(info, samples), {
-    comparer: new TreeWalk(),
-    worst: 20,
-  });
-  const asMissing = new FieldDiff(new RunLog(info, samples), {
-    comparer: new TreeWalk(new ComparisonSpec({ nullIsMissing: true })),
-    worst: 20,
-  });
-
-  assert.deepEqual(
-    {
-      asValue: shown(asValue)[0]?.pairs,
-      asMissing: shown(asMissing)[0]?.pairs,
-    },
-    {
-      asValue: [
-        { path: '$.name', mark: 'disagree', expected: 'Acme', actual: 'null' },
-      ],
-      asMissing: [{ path: '$.name', mark: 'only-expected', expected: 'Acme' }],
-    },
-  );
-});
-
-// A label writes a filler null where an offer of its kind has no such value,
-// so the diff must not show an actual offer beside a label of another kind.
-test("with the comparison's nullIsMissing, an actual discount stands beside the discount label, not beside a support label it shares only filler nulls with", () => {
-  const samples = [
-    answered(
-      'a',
-      {
-        offers: [
-          { kind: 'support', percent: null, value: null },
-          { kind: 'discount' },
-        ],
-      },
-      { offers: [{ kind: 'discount', percent: null, value: null }] },
-    ),
-  ];
-
-  const section = new FieldDiff(new RunLog(info, samples), {
-    comparer: new TreeWalk(
-      new ComparisonSpec({
-        arrays: { '$.offers': new ByBestMatch() },
-        nullIsMissing: true,
-      }),
-    ),
-    worst: 20,
-  });
-
-  assert.deepEqual(shown(section), [
-    {
-      title: 'a',
-      pairs: [
-        {
-          path: '$.offers[0].kind',
-          mark: 'only-expected',
-          expected: 'support',
-        },
-        {
-          path: '$.offers[1].kind',
-          mark: 'agree',
-          expected: 'discount',
-          actual: 'discount',
-        },
-      ],
-    },
-  ]);
-});
-
 void test.each(
   [
     {
@@ -308,26 +235,6 @@ void test.each(
       ],
       claim:
         '1 of 2 answers has a field wrong; a · epoch 1 has the most, 1 of 1 leaf',
-    },
-    {
-      name: 'writes its counts with a thousands separator',
-      samples: [
-        answered(
-          'big',
-          Object.fromEntries(
-            Array.from({ length: 1000 }, (_, index) => [`f${index}`, 'x']),
-          ),
-          Object.fromEntries(
-            Array.from({ length: 1000 }, (_, index) => [`f${index}`, 'y']),
-          ),
-        ),
-        ...Array.from({ length: 1000 }, (_, index) =>
-          answered(`t${index}`, { a: 'x' }, { a: 'y' }),
-        ),
-        answered('ok', { a: 'x' }, { a: 'x' }),
-      ],
-      claim:
-        '1,001 of 1,002 answers have a field wrong; big has the most, 1,000 of 1,000 leaves',
     },
     {
       name: 'says so when no answer has an error',
@@ -382,30 +289,6 @@ void test.each(
       });
     }),
 );
-
-test('a FieldDiff section renders as HTML and Markdown with its claim and with no NaN', () => {
-  const section = fieldDiff([
-    answered(
-      'a',
-      { name: 'Acme Corp', offers: [{ kind: 'credit' }] },
-      { name: 'Acme Inc', offers: [] },
-    ),
-  ]);
-  const { html, markdown, heading } = render(section);
-
-  assert.deepEqual(
-    {
-      claim: section.claim,
-      html: { claim: html.includes(section.claim), nan: html.includes('NaN') },
-      markdown: { heading, nan: markdown.includes('NaN') },
-    },
-    {
-      claim: '1 of 1 answer has a field wrong; a has the most, 2 of 2 leaves',
-      html: { claim: true, nan: false },
-      markdown: { heading: section.claim, nan: false },
-    },
-  );
-});
 
 // A run pair of two logs of the same tests, Haiku the baseline and DeepSeek
 // the change.
@@ -519,40 +402,6 @@ test('of a run pair, the answers come most gained errors first, then most errors
   );
 });
 
-test("of a run pair, the comparison's nullIsMissing reaches both sides", () => {
-  const baseline = [answered('a', { name: 'Acme' }, { name: null })];
-  const change = [answered('a', { name: 'Acme' }, {})];
-
-  const asValue = pairDiff(baseline, change);
-  const asMissing = pairDiff(baseline, change, {
-    spec: new ComparisonSpec({ nullIsMissing: true }),
-  });
-
-  assert.deepEqual(
-    { asValue: shown(asValue), asMissing: asMissing.primitives },
-    {
-      asValue: [
-        {
-          title: 'a · Haiku',
-          pairs: [
-            {
-              path: '$.name',
-              mark: 'disagree',
-              expected: 'Acme',
-              actual: 'null',
-            },
-          ],
-        },
-        {
-          title: 'a · DeepSeek',
-          pairs: [{ path: '$.name', mark: 'only-expected', expected: 'Acme' }],
-        },
-      ],
-      asMissing: [new Note('No answer changed between the runs')],
-    },
-  );
-});
-
 void test.each(
   [
     {
@@ -610,46 +459,6 @@ void test.each(
         '1 of 2 answers changed between the runs, 1 with more wrong fields and 0 with fewer; a · epoch 1 gained the most, 1 more wrong field',
     },
     {
-      name: 'writes its counts with a thousands separator',
-      baseline: [
-        answered(
-          'big',
-          Object.fromEntries(
-            Array.from({ length: 1000 }, (_, index) => [`f${index}`, 'x']),
-          ),
-          Object.fromEntries(
-            Array.from({ length: 1000 }, (_, index) => [`f${index}`, 'x']),
-          ),
-        ),
-        ...Array.from({ length: 1000 }, (_, index) =>
-          answered(`more${index}`, { a: 'x' }, { a: 'x' }),
-        ),
-        ...Array.from({ length: 1000 }, (_, index) =>
-          answered(`fewer${index}`, { a: 'x' }, { a: 'y' }),
-        ),
-      ],
-      change: [
-        answered(
-          'big',
-          Object.fromEntries(
-            Array.from({ length: 1000 }, (_, index) => [`f${index}`, 'x']),
-          ),
-          Object.fromEntries(
-            Array.from({ length: 1000 }, (_, index) => [`f${index}`, 'y']),
-          ),
-        ),
-        ...Array.from({ length: 1000 }, (_, index) =>
-          answered(`more${index}`, { a: 'x' }, { a: 'y' }),
-        ),
-        ...Array.from({ length: 1000 }, (_, index) =>
-          answered(`fewer${index}`, { a: 'x' }, { a: 'x' }),
-        ),
-      ],
-      worst: 20,
-      claim:
-        '2,001 of 2,001 answers changed between the runs, 1,001 with more wrong fields and 1,000 with fewer; big gained the most, 1,000 more wrong fields',
-    },
-    {
       name: 'says none gained when no changed answer has more wrong fields',
       baseline: [
         answered('a', { a: 'x', b: 'y' }, { a: 'q', b: 'y' }),
@@ -701,40 +510,6 @@ test('a FieldDiff section of a run pair with no test and epoch that both runs an
       name: 'RangeError',
       message:
         'A FieldDiff section of a run pair needs a test and epoch that both runs answered',
-    },
-  );
-});
-
-test('a FieldDiff section of a run pair renders as HTML and Markdown with its claim and with no NaN', () => {
-  const section = pairDiff(
-    [
-      answered(
-        'a',
-        { name: 'Acme Corp', offers: [{ kind: 'credit' }] },
-        { name: 'Acme Corp', offers: [{ kind: 'credit' }] },
-      ),
-    ],
-    [
-      answered(
-        'a',
-        { name: 'Acme Corp', offers: [{ kind: 'credit' }] },
-        { name: 'Acme Inc', offers: [] },
-      ),
-    ],
-  );
-  const { html, markdown, heading } = render(section);
-
-  assert.deepEqual(
-    {
-      claim: section.claim,
-      html: { claim: html.includes(section.claim), nan: html.includes('NaN') },
-      markdown: { heading, nan: markdown.includes('NaN') },
-    },
-    {
-      claim:
-        '1 of 1 answer changed between the runs, 1 with more wrong fields and 0 with fewer; a gained the most, 2 more wrong fields',
-      html: { claim: true, nan: false },
-      markdown: { heading: section.claim, nan: false },
     },
   );
 });

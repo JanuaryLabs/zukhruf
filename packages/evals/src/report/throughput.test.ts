@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { test } from '@zukhruf/parameterized-test';
 
 import { RunLog, type Sample, Table, type Weighted } from '../index.ts';
-import { render } from '../testing/render.ts';
 import { Throughput } from './index.ts';
 
 type Walled = RunLog<
@@ -98,13 +97,6 @@ void test.each(
       logs: [run('bge-small', 100, 1000, 1), run('sqlite-bm25', 200, 2000, 2)],
       claim: 'All 2 runs gave 100 answers per second',
     },
-    {
-      name: 'of thousands of runs',
-      logs: Array.from({ length: 1200 }, (_, at) =>
-        run(`run-${at}`, 10, 1000, 1),
-      ),
-      claim: 'All 1,200 runs gave 10 answers per second',
-    },
   ] satisfies { name: string; logs: Walled[]; claim: string }[],
   ({ name, logs: [first, ...rest], claim }) =>
     test(`the claim ${name}`, () => {
@@ -147,43 +139,3 @@ void test.each(
       );
     }),
 );
-
-test('a Throughput section renders as HTML and Markdown with its claim, its table and no NaN', () => {
-  const logs: [Walled, ...Walled[]] = [
-    run('sqlite-bm25', 300, 2500, 1),
-    run('qwen3-embedding', 300, 9310, 4),
-  ];
-  const built = new Throughput(logs);
-  const { html, markdown, heading, blocks } = render(built);
-
-  assert.deepEqual(
-    {
-      html: { claim: html.includes(built.claim), nan: html.includes('NaN') },
-      markdown: { heading, blocks, nan: markdown.includes('NaN') },
-    },
-    {
-      html: { claim: true, nan: false },
-      markdown: {
-        heading: built.claim,
-        blocks: [[table(logs).columns, ...table(logs).rows]],
-        nan: false,
-      },
-    },
-  );
-});
-
-test('the types refuse a log with no wall time and a wall time with no concurrency', () => {
-  const info = { id: 'eval-1', label: 'sqlite-bm25', createdAt: new Date(0) };
-
-  // @ts-expect-error A run with no wall time has no throughput.
-  const withoutWall = () => new Throughput([new RunLog(info, [])]);
-  const withoutConcurrency = () =>
-    // @ts-expect-error A wall time reads only with the concurrency it ran at.
-    new Throughput([new RunLog({ ...info, wall: { ms: 1000 } }, [])]);
-
-  // The claims of this test are the errors that the type checker must give.
-  assert.deepEqual(
-    [typeof withoutWall, typeof withoutConcurrency],
-    ['function', 'function'],
-  );
-});

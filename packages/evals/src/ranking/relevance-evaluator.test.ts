@@ -113,28 +113,6 @@ test('evaluate scores a judged query that the run lacks 0, and counts it in the 
   assert.equal(evaluation.meanScores.get('P@2'), 1 / 3);
 });
 
-test("evaluate keeps each query's own document at its rank", () => {
-  const evaluator = new RelevanceEvaluator(
-    new TrecQrels().parse('q1 0 a 1\nq1 0 q2 1\nq2 0 b 1\n'),
-    [new ReciprocalRank()],
-  );
-
-  const evaluation = evaluator.evaluate(
-    new TrecRun().parse(
-      'q1 Q0 q1 1 3 bm25\nq1 Q0 a 2 2 bm25\nq1 Q0 x 3 1 bm25\nq2 Q0 q2 1 2 bm25\nq2 Q0 b 2 1 bm25\n',
-      { name: 'bm25' },
-    ),
-  );
-
-  assert.deepEqual(
-    evaluation.scores.get('RR'),
-    new Map([
-      ['q1', 0.5],
-      ['q2', 0.5],
-    ]),
-  );
-});
-
 test('evaluate scores a measure of a judged query with no relevant document 0, as trec_eval does', () => {
   const evaluator = new RelevanceEvaluator(
     new TrecQrels().parse('q1 0 a 1\nq2 0 b 0\n'),

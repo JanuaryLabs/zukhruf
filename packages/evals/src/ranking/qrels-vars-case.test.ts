@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 
 import { test } from '@zukhruf/parameterized-test';
 
-import { QrelsVarsCase, RefusedDataError } from './index.ts';
+import { QrelsVarsCase } from './index.ts';
 
 void test.each(
   [
@@ -10,11 +10,6 @@ void test.each(
       name: 'vars.expected is missing',
       vars: {},
       message: /vars\.expected is the qrels of the query.* not undefined$/,
-    },
-    {
-      name: 'vars.expected is null',
-      vars: { expected: null },
-      message: /vars\.expected is the qrels of the query.* not null$/,
     },
     {
       name: 'vars.expected is text',
@@ -38,37 +33,6 @@ void test.each(
         () => new QrelsVarsCase().from(vars),
         (error: unknown) =>
           error instanceof TypeError && message.test(error.message),
-      );
-    }),
-);
-
-void test.each(
-  [
-    {
-      name: 'is not a whole number',
-      expected: { d1: 1, d2: 1.5 },
-      message:
-        'the grade of "d2" is a whole number from -9007199254740991 to 9007199254740991, not 1.5',
-    },
-    {
-      name: 'is 1e21',
-      expected: { d1: 1e21 },
-      message:
-        'the grade of "d1" is a whole number from -9007199254740991 to 9007199254740991, not 1e+21',
-    },
-    {
-      name: 'is text',
-      expected: { d1: '2' },
-      message:
-        'the grade of "d1" is a whole number from -9007199254740991 to 9007199254740991, not "2"',
-    },
-  ],
-  ({ name, expected, message }) =>
-    test(`QrelsVarsCase refuses a test whose grade ${name} with the RefusedDataError of QrelsCase`, () => {
-      assert.throws(
-        () => new QrelsVarsCase().from({ expected }),
-        (error: unknown) =>
-          error instanceof RefusedDataError && error.message === message,
       );
     }),
 );

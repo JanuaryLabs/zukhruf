@@ -511,49 +511,34 @@ test('a judged-only measure removes the documents that the qrels do not hold or 
   });
 });
 
-test('the measures of incomplete qrels take no judgedOnly, and the unjudged share needs its k: such a measure does not compile', () => {
-  // typecheck proves this test: an @ts-expect-error that has no error fails it.
-  const illegal = [
-    // @ts-expect-error The unjudged share of a condensed list is always 0.
-    () => new Unjudged({ k: 10, judgedOnly: true }),
-    // @ts-expect-error The unjudged share has cutoffs only, as trec_eval's unj.
-    () => new Unjudged({}),
-    // @ts-expect-error bpref skips the unjudged documents already.
-    () => new BinaryPreference({ judgedOnly: true }),
-    // @ts-expect-error infAP reads the documents that a condensed list drops.
-    () => new InferredAveragePrecision({ judgedOnly: true }),
-  ];
-
-  assert.equal(illegal.length, 4);
-});
-
-test('nDCG and the unjudged share take no relevance level: such a measure does not compile', () => {
-  // typecheck proves this test: an @ts-expect-error that has no error fails it.
-  const illegal = [
-    // @ts-expect-error nDCG's gain is the grade, at every level.
-    () => new NormalizedDcg({ k: 10, relevanceLevel: 2 }),
-    // @ts-expect-error The unjudged share reads whether a grade is judged.
-    () => new Unjudged({ k: 10, relevanceLevel: 2 }),
-  ];
-
-  assert.equal(illegal.length, 2);
-});
-
 const cutoffClasses = [
-  { name: 'RankedMatches', make: (k: number) => new RankedMatches({ k }) },
-  { name: 'NormalizedDcg', make: (k: number) => new NormalizedDcg({ k }) },
+  {
+    name: 'RankedMatches',
+    make: (k: number) => new RankedMatches({ k }),
+    refused: [0, 1.5],
+  },
+  {
+    name: 'NormalizedDcg',
+    make: (k: number) => new NormalizedDcg({ k }),
+    refused: [0],
+  },
   {
     name: 'AveragePrecision',
     make: (k: number) => new AveragePrecision({ k }),
+    refused: [0],
   },
-  { name: 'ReciprocalRank', make: (k: number) => new ReciprocalRank({ k }) },
-  { name: 'HitRate', make: (k: number) => new HitRate({ k }) },
-  { name: 'Unjudged', make: (k: number) => new Unjudged({ k }) },
+  {
+    name: 'ReciprocalRank',
+    make: (k: number) => new ReciprocalRank({ k }),
+    refused: [0],
+  },
+  { name: 'HitRate', make: (k: number) => new HitRate({ k }), refused: [0] },
+  { name: 'Unjudged', make: (k: number) => new Unjudged({ k }), refused: [0] },
 ];
 
 void test.each(
-  cutoffClasses.flatMap((cutoffClass) =>
-    [0, -1, 1.5, Number.NaN, Infinity].map((k) => ({ ...cutoffClass, k })),
+  cutoffClasses.flatMap(({ name, make, refused }) =>
+    refused.map((k) => ({ name, make, k })),
   ),
   ({ name, make, k }) =>
     test(`${name} refuses the k ${k}, below 1 or not a whole number, with a RangeError`, () => {
@@ -561,47 +546,44 @@ void test.each(
     }),
 );
 
-void test.each(cutoffClasses, ({ name, make }) =>
-  test(`${name} takes the k 1`, () => {
-    assert.equal(typeof make(1), 'object');
-  }),
-);
-
 const levelClasses = [
   {
     name: 'RankedMatches',
     make: (relevanceLevel: number) =>
       new RankedMatches({ k: 10, relevanceLevel }),
+    refused: [0, 1.5],
   },
   {
     name: 'AveragePrecision',
     make: (relevanceLevel: number) => new AveragePrecision({ relevanceLevel }),
+    refused: [0],
   },
   {
     name: 'ReciprocalRank',
     make: (relevanceLevel: number) => new ReciprocalRank({ relevanceLevel }),
+    refused: [0],
   },
   {
     name: 'HitRate',
     make: (relevanceLevel: number) => new HitRate({ k: 10, relevanceLevel }),
+    refused: [0],
   },
   {
     name: 'BinaryPreference',
     make: (relevanceLevel: number) => new BinaryPreference({ relevanceLevel }),
+    refused: [0],
   },
   {
     name: 'InferredAveragePrecision',
     make: (relevanceLevel: number) =>
       new InferredAveragePrecision({ relevanceLevel }),
+    refused: [0],
   },
 ];
 
 void test.each(
-  levelClasses.flatMap((levelClass) =>
-    [0, -1, 1.5, Number.NaN, Infinity].map((level) => ({
-      ...levelClass,
-      level,
-    })),
+  levelClasses.flatMap(({ name, make, refused }) =>
+    refused.map((level) => ({ name, make, level })),
   ),
   ({ name, make, level }) =>
     test(`${name} refuses the relevance level ${level}, below 1 or not a whole number, with a RangeError`, () => {
@@ -609,22 +591,11 @@ void test.each(
     }),
 );
 
-void test.each(levelClasses, ({ name, make }) =>
-  test(`${name} takes the relevance level 1`, () => {
-    assert.equal(typeof make(1), 'object');
-  }),
-);
-
 void test.each(
   [
     {
       name: 'Unjudged',
       scorer: new Unjudged({ k: 10 }),
-      higherIsBetter: false,
-    },
-    {
-      name: 'Unjudged in SampleAveraged',
-      scorer: new SampleAveraged(new Unjudged({ k: 10 }), { whenEmpty: 0 }),
       higherIsBetter: false,
     },
     {

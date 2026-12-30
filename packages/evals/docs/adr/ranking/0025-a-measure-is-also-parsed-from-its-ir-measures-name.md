@@ -1,5 +1,7 @@
 # A measure is also parsed from its ir_measures name
 
+Tests changed on 2026-12-30 (#11984): `parse-measure.golden.test.ts` no longer holds the test of the set of eight names and the test of `Unjudged@10`. It still reads or refuses each name of the fixture, the eight names included.
+
 Status: Accepted 2026-12-17 (backlog #8963). It takes up the option "A parser" of [ranking ADR 0020](./0020-a-ranking-measure-owns-its-ir-measures-name.md), which waited for its first consumer, "such as a `--measure nDCG@10` flag".
 
 Decision-makers: the zukhruf session that closed the gaps of agent-plugin #8963, from ir_measures 0.4.3 and the measurements below.

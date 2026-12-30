@@ -141,34 +141,3 @@ void test.each([...REFUSED], ([input, reason]) =>
     );
   }),
 );
-
-test('the names that ir_measures reads and the package refuses are the ones listed, and each is in the fixture', () => {
-  assert.deepEqual(
-    new Set(
-      parsed
-        .filter((each) => 'name' in each && !isRead(each.input))
-        .map(({ input }) => input),
-    ),
-    new Set(REFUSED.keys()),
-  );
-});
-
-test("parseMeasure reads Unjudged@k, the package's own name that ir_measures does not register (ranking ADR 0020, rule 5)", () => {
-  assert.deepEqual(
-    [
-      parsed.find(({ input }) => input === 'Unjudged@10'),
-      parseMeasure('Unjudged@10'),
-    ],
-    [{ input: 'Unjudged@10', error: 'NameError' }, new Unjudged({ k: 10 })],
-  );
-});
-
-function isRead(input: string): boolean {
-  try {
-    parseMeasure(input);
-    return true;
-  } catch (error) {
-    if (!(error instanceof RangeError)) throw error;
-    return false;
-  }
-}

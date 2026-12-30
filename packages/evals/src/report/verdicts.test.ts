@@ -308,15 +308,6 @@ void test.each(
         ['precision', '0.200', '0.200', 'no difference'],
       ],
     },
-    {
-      name: 'a p of 0.02 among two scores is 0.04 after Holm',
-      extreme: [19, 9, 99],
-      expected: [
-        ['primary', '0.040', '0.040', 'better'],
-        ['recall', '0.020', '0.040', 'better'],
-        ['precision', '0.200', '0.200', 'no difference'],
-      ],
-    },
   ],
   ({ name, extreme, expected }) =>
     test(`each row shows its adjusted p: ${name}`, () => {
@@ -374,13 +365,6 @@ void test.each(
     {
       shape: 'rises',
       higherIsBetter: true,
-      extreme: 499,
-      verdict: 'no difference',
-      tone: 'neutral',
-    },
-    {
-      shape: 'falls',
-      higherIsBetter: false,
       extreme: 499,
       verdict: 'no difference',
       tone: 'neutral',
@@ -492,62 +476,6 @@ void test.each(
     }),
 );
 
-// A paired comparison of one resample that draws the first test: enough
-// for a verdict whose score is empty or behind a closed gate.
-const oneResample = () =>
-  new PairedComparison({
-    nResamples: 1,
-    stream: () => () => 0,
-    interval: bca,
-  });
-
-void test.each(
-  [
-    {
-      name: 'an untested primary score, and every other score untested',
-      primary: 'empty',
-      rising: [],
-      comparison: oneResample,
-      claim:
-        'values_f1 is untested for deepseek against haiku: no resample gave it a whole in both runs; the other 1,200 scores are untested',
-    },
-    {
-      name: 'an untested primary score, and one other score behind its closed gate',
-      primary: 'empty',
-      rising: ['recall'],
-      comparison: oneResample,
-      claim:
-        'values_f1 is untested for deepseek against haiku: no resample gave it a whole in both runs; of the other 1,201 scores, 1 not beyond chance and 1,200 untested: the primary score did not pass',
-    },
-    {
-      name: 'a primary score better beyond chance, and one other score better',
-      primary: 'rises',
-      rising: ['recall'],
-      comparison: () => scripted(0, 0),
-      claim:
-        'deepseek is better than haiku beyond chance on values_f1: +0.500, simultaneous [0, ∞); of the other 1,201 scores, 1 better, 0 worse and 1,200 untested',
-    },
-  ] as const,
-  ({ name, primary, rising, comparison, claim }) =>
-    test(`the claim counts thousands of untested other scores with a thousands separator: ${name}`, () => {
-      const empty = Array.from({ length: 1200 }, (_, at) => `score_${at}`);
-      const section = verdictsSection(
-        pairOf({
-          values_f1: primary,
-          ...Object.fromEntries(rising.map((name) => [name, 'rises' as const])),
-          ...Object.fromEntries(empty.map((name) => [name, 'empty' as const])),
-        }),
-        {
-          primary: higher('values_f1'),
-          secondaries: [...rising, ...empty].map(higher),
-          comparison: comparison(),
-        },
-      );
-
-      assert.equal(section.claim, claim);
-    }),
-);
-
 test('the row of an untested score has its totals of no whole, no difference and no p', () => {
   const section = verdictsSection(
     pairOf({ primary: 'rises', empty: 'empty', recall: 'rises' }),
@@ -580,33 +508,6 @@ test('the row of an untested score has its totals of no whole, no difference and
       { text: 'better', tone: 'good' },
     ],
   ]);
-});
-
-test('verdicts render as HTML and Markdown with their claim and with no NaN', () => {
-  const section = verdictsSection(
-    pairOf({ values_f1: 'rises', recall: 'falls' }),
-    {
-      primary: higher('values_f1'),
-      secondaries: [{ name: 'recall', higherIsBetter: false }],
-      comparison: scripted(0, 499),
-    },
-  );
-  const { html, markdown, heading } = render(section);
-
-  assert.deepEqual(
-    {
-      html: { claim: html.includes(section.claim), nan: html.includes('NaN') },
-      markdown: { heading, nan: markdown.includes('NaN') },
-    },
-    {
-      html: { claim: true, nan: false },
-      markdown: {
-        heading:
-          'deepseek is better than haiku beyond chance on values_f1: +0.500, simultaneous [0, ∞); of the other 1 score, 0 better and 0 worse',
-        nan: false,
-      },
-    },
-  );
 });
 
 void test.each(

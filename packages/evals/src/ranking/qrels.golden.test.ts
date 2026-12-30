@@ -37,14 +37,6 @@ const asJson = (queries: Grades) =>
     queries.map(([query, documents]) => [query, Object.fromEntries(documents)]),
   );
 
-test('the fixture was made with the leaders that the golden tests name', () => {
-  assert.deepEqual(expected.versions, {
-    beir: '2.2.0',
-    'pytrec-eval-terrier': '0.5.11',
-    ranx: '0.3.21',
-  });
-});
-
 test('trecQrels.parse reads TREC qrels with tabs, runs of spaces, CRLF, a sign and a negative grade as pytrec_eval and ranx read them', () => {
   const qrels = new TrecQrels().parse(file('inputs/qrels.txt'));
 

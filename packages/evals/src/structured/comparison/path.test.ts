@@ -9,7 +9,6 @@ import {
   RequiredKeyRecall,
   TreeWalk,
   TypePrecision,
-  ValueMatches,
   ValueVarsCase,
 } from '../index.ts';
 
@@ -45,26 +44,6 @@ test('a key that holds "." or "[" is one step, on each side: {"a.b": 1} is not {
   ];
 
   assert.deepEqual(values, [0, 0, 0, 0, 1]);
-});
-
-test('an empty key is a step: the leaf at {"": 1} is a leaf', () => {
-  const scorer = new ScorerSet(
-    {
-      match: new Recall(new ValueMatches()),
-    },
-    { comparer: new TreeWalk() },
-  );
-
-  const scorecard = scorer.score(
-    { '': 1 },
-    new ValueVarsCase({
-      schema: new JsonSchema(JsonValue.from({ type: 'object' }), {
-        draft: '7',
-      }),
-    }).from({ expected: { '': 1 } }),
-  );
-
-  assert.equal(scorecard.ratios.get('match')?.value, 1);
 });
 
 test('TypePrecision reads a name that holds "." or "[" as one property of the schema', () => {

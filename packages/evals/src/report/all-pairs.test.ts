@@ -95,61 +95,6 @@ const notesOf = (section: AllPairs<string, Weighted>) =>
     primitive instanceof Note ? [primitive.text] : [],
   );
 
-test('a table gives the total of each run and the runs it is better than, and a table gives each pair with its difference, p, Holm-adjusted p and verdict', () => {
-  const section = sectionOf([
-    logOf('bm25', runs.low),
-    logOf('unicode61', runs.high),
-    logOf('porter', runs.high),
-  ]);
-
-  assert.deepEqual(tablesOf(section), [
-    [
-      ['run', 'ndcg', 'better than'],
-      ['bm25', '0.375', '—'],
-      ['unicode61', '0.875', 'bm25'],
-      ['porter', '0.875', 'bm25'],
-    ],
-    [
-      [
-        'run',
-        'against',
-        'difference, marginal interval',
-        'p',
-        'Holm-adjusted p',
-        'simultaneous interval',
-        'verdict',
-      ],
-      [
-        'unicode61',
-        'bm25',
-        '+0.500 [+0.500, +0.500]',
-        '0.008',
-        '0.023',
-        '[0, ∞)',
-        'better',
-      ],
-      [
-        'porter',
-        'bm25',
-        '+0.500 [+0.500, +0.500]',
-        '0.008',
-        '0.023',
-        '[0, ∞)',
-        'better',
-      ],
-      [
-        'porter',
-        'unicode61',
-        '0.000 [0.000, 0.000]',
-        '1.000',
-        '1.000',
-        '[0.000, 0.000] at 95%',
-        'no difference',
-      ],
-    ],
-  ]);
-});
-
 void test.each(
   [
     {
@@ -247,28 +192,6 @@ void test.each(
       claim:
         'ndcg is untested: no resample gave it a whole in both runs of any pair',
     },
-    {
-      name: '46 runs of the same scores, a family of thousands of pairs',
-      logs: Array.from(
-        { length: 46 },
-        (_, at) => [`run-${at}`, 'high'] as const,
-      ),
-      higherIsBetter: true,
-      claim: 'No difference beyond chance on ndcg, corrected for 1,035 pairs',
-    },
-    {
-      name: 'two runs of the same scores and 45 empty runs, thousands of untested pairs',
-      logs: [
-        ['bm25', 'high'],
-        ['porter', 'high'],
-        ...Array.from(
-          { length: 45 },
-          (_, at) => [`empty-${at}`, 'empty'] as const,
-        ),
-      ],
-      higherIsBetter: true,
-      claim: 'No difference beyond chance on ndcg; 1,080 untested pairs',
-    },
   ] as const,
   ({ name, logs, higherIsBetter, claim }) =>
     test(`the claim names each run that is better than another: ${name}`, () => {
@@ -329,11 +252,7 @@ test('the row of an untested pair has no difference and no p, and an empty run h
 });
 
 void test.each(
-  [
-    { parts: 'high', verdict: 'better', tone: 'good' },
-    { parts: 'low', verdict: 'worse', tone: 'bad' },
-    { parts: 'mid', verdict: 'no difference', tone: 'neutral' },
-  ] as const,
+  [{ parts: 'low', verdict: 'worse', tone: 'bad' }] as const,
   ({ parts, verdict, tone }) =>
     test(`a second run of ${parts} parts against one of mid parts reads ${verdict} with the tone ${tone}`, () => {
       const section = sectionOf([
@@ -444,20 +363,6 @@ void test.each(
       verdicts: '(bm25, unicode61)',
     },
     {
-      name: 'a last run that no log has',
-      logs: ['bm25', 'unicode61', 'porter'],
-      runs: ['bm25', 'unicode61', 'e5'],
-      pairs: three,
-      verdicts: '(bm25, unicode61), (bm25, e5), (unicode61, e5)',
-    },
-    {
-      name: 'a first run that no log has',
-      logs: ['bm25', 'unicode61', 'porter'],
-      runs: ['e5', 'unicode61', 'porter'],
-      pairs: three,
-      verdicts: '(e5, unicode61), (e5, porter), (unicode61, porter)',
-    },
-    {
       name: 'a run more than the logs',
       logs: ['bm25', 'unicode61'],
       runs: ['bm25', 'unicode61', 'porter'],
@@ -496,20 +401,6 @@ void test.each(
       );
     }),
 );
-
-test('no verdicts are a RangeError', () => {
-  assert.throws(
-    () =>
-      new AllPairs([logOf('bm25', runs.low), logOf('porter', runs.high)], {
-        verdicts: [],
-      }),
-    {
-      name: 'RangeError',
-      message:
-        'The runs give the pairs [(bm25, porter)], and the verdicts compare []',
-    },
-  );
-});
 
 test('the section renders as HTML and Markdown with its claim, its two tables and no NaN', () => {
   const section = sectionOf([

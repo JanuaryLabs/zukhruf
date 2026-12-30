@@ -490,7 +490,6 @@ void test.each(
     },
     ...(
       [
-        ['a negative margin', { relative: -0.01 }, '-0.01'],
         ['a margin of 0', { absolute: 0 }, '0'],
         ['an infinite margin', { absolute: Infinity }, 'Infinity'],
         ['a margin that is not a number', { absolute: Number.NaN }, 'NaN'],

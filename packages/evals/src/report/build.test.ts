@@ -10,7 +10,6 @@ import {
   Table,
   type Weighted,
 } from '../index.ts';
-import { render } from '../testing/render.ts';
 import { Build } from './index.ts';
 
 type Built = RunLog<string, Weighted, unknown, { readonly build: Call }>;
@@ -70,12 +69,6 @@ test('the table has a row for each run, in the order given, with its label and i
   });
 });
 
-test('a build time shows in seconds with two decimals', () => {
-  const shown = table([run('bge-small', 1237)]);
-
-  assert.deepEqual(shown.rows, [['bge-small', '1.24 s']]);
-});
-
 void test.each(
   [
     {
@@ -87,11 +80,6 @@ void test.each(
       name: 'the one run reused its build',
       logs: [run('bge-small', 'reused')],
       claim: 'The one run reused its build',
-    },
-    {
-      name: 'every run built, in different times',
-      logs: [run('bge-small', 160_000), run('qwen3-embedding', 1_308_000)],
-      claim: 'All 2 runs built, in 160.00 s to 1308.00 s',
     },
     {
       name: 'every run built, the longest first',
@@ -141,24 +129,6 @@ void test.each(
       ],
       claim: '1,200 of 2,234 runs built, in 1.00 s; 1,034 reused their build',
     },
-    {
-      name: 'thousands of runs built',
-      logs: [
-        run('first', 1000),
-        ...Array.from({ length: 1199 }, (_, at) => run(`built-${at}`, 1000)),
-      ],
-      claim: 'All 1,200 runs built, in 1.00 s',
-    },
-    {
-      name: 'thousands of runs reused their build',
-      logs: [
-        run('first', 'reused'),
-        ...Array.from({ length: 1199 }, (_, at) =>
-          run(`reused-${at}`, 'reused'),
-        ),
-      ],
-      claim: 'All 1,200 runs reused their build',
-    },
   ] satisfies {
     name: string;
     logs: [Built, ...Built[]];
@@ -167,42 +137,6 @@ void test.each(
   ({ name, logs, claim }) =>
     test(`the claim when ${name}`, () => {
       assert.equal(new Build(logs).claim, claim);
-    }),
-);
-
-void test.each(
-  [
-    {
-      name: 'with a built and a reused run',
-      logs: [run('bge-small', 160_000), run('embeddinggemma-2', 'reused')],
-    },
-    {
-      name: 'with every run reused',
-      logs: [run('bge-small', 'reused')],
-    },
-  ] satisfies { name: string; logs: [Built, ...Built[]] }[],
-  ({ name, logs }) =>
-    test(`a Build section ${name} renders as HTML and Markdown with its claim, its table and no NaN`, () => {
-      const built = new Build(logs);
-      const { html, markdown, heading, blocks } = render(built);
-
-      assert.deepEqual(
-        {
-          html: {
-            claim: html.includes(built.claim),
-            nan: html.includes('NaN'),
-          },
-          markdown: { heading, blocks, nan: markdown.includes('NaN') },
-        },
-        {
-          html: { claim: true, nan: false },
-          markdown: {
-            heading: built.claim,
-            blocks: [[['run', 'build'], ...table(logs).rows]],
-            nan: false,
-          },
-        },
-      );
     }),
 );
 

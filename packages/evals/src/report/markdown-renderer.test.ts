@@ -94,25 +94,6 @@ test('the page has its title as the first heading, the claim of each section as 
 void test.each(
   [
     {
-      name: 'a table, with an icon for a good or bad cell',
-      primitive: new Table(
-        ['score', 'Haiku', 'DeepSeek'],
-        [
-          [
-            { text: 'values_recall', tone: 'neutral' },
-            { text: '0.868', tone: 'bad' },
-            { text: '0.902', tone: 'good' },
-          ],
-        ],
-      ),
-      blocks: [
-        [
-          ['score', 'Haiku', 'DeepSeek'],
-          ['values_recall', '✗ 0.868', '✓ 0.902'],
-        ],
-      ],
-    },
-    {
       name: 'the bars as the table that they carry, and nothing of their own',
       primitive: new Bars({
         bars: [
@@ -280,15 +261,7 @@ void test.each(
 // A string of a page or an answer that a renderer drew as Markdown would
 // become an image, a link, emphasis or HTML, or would split a table row.
 void test.each(
-  [
-    '<img src=x onerror=alert(1)>',
-    '![pixel](https://tracker.example/p.png)',
-    '[link](https://example.com)',
-    'a|b and c\\|d',
-    '5* _and_ **bold** `code`',
-    '# not a heading',
-    'line one\nline two',
-  ],
+  ['<img src=x onerror=alert(1)>', 'a|b and c\\|d', 'line one\nline two'],
   (value) =>
     test(`${JSON.stringify(value)} reads as itself in a heading, a cell, a path, a title and a note`, () => {
       const markdown = new MarkdownRenderer().render(

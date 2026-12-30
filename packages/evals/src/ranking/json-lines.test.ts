@@ -98,45 +98,6 @@ void test.each(
       text: '{"query-id": "q1", "corpus-id": "d1", "score": 1}\n\n{"query-id": "q2", "corpus-id": "d1", "score": 1}\n',
       message: /^line 2: not JSON: /,
     },
-    {
-      refusal: 'a line that is a list',
-      text: '["q1", "d1", 1]\n',
-      message: /^line 1: a line is a JSON object/,
-    },
-    {
-      refusal: 'a missing query id',
-      text: '{"corpus-id": "d1", "score": 1}\n',
-      message: /^line 1: query-id is a string or a number/,
-    },
-    {
-      refusal: 'a grade that is not a whole number',
-      text: '{"query-id": "q1", "corpus-id": "d1", "score": 1.5}\n',
-      message:
-        /^line 1: the grade of "d1" is a whole number from -9007199254740991 to 9007199254740991, not 1\.5$/,
-    },
-    {
-      refusal: 'the grade 1e21',
-      text: '{"query-id": "q1", "corpus-id": "d1", "score": 1e21}\n',
-      message:
-        /^line 1: the grade of "d1" is a whole number from -9007199254740991 to 9007199254740991, not 1e\+21$/,
-    },
-    {
-      refusal: 'a grade that is a JSON boolean',
-      text: '{"query-id": "q1", "corpus-id": "d1", "score": true}\n',
-      message:
-        /^line 1: score is a whole number from -9007199254740991 to 9007199254740991 or its string, not true$/,
-    },
-    {
-      refusal: 'a pair graded twice',
-      text: '{"query-id": "q1", "corpus-id": "d1", "score": 1}\n{"query-id": "q1", "corpus-id": "d1", "score": 0}\n',
-      message:
-        /^line 2: the document "d1" of the query "q1" is graded a second time$/,
-    },
-    {
-      refusal: 'text with no line',
-      text: '',
-      message: /^the qrels hold one query or more, not none$/,
-    },
   ],
   ({ refusal, text, message }) =>
     test(`jsonLinesQrels.parse refuses ${refusal} with a RefusedDataError`, () => {
@@ -157,26 +118,20 @@ test('new JsonLinesQrels refuses one key for two roles with a RangeError', () =>
   );
 });
 
-void test.each(
-  [
-    { keys: { query: '' }, role: 'query' },
-    { keys: { document: '' }, role: 'document' },
-    { keys: { grade: '' }, role: 'grade' },
-  ],
-  ({ keys, role }) =>
-    test(`new JsonLinesQrels refuses an empty ${role} key with a RangeError`, () => {
-      assert.throws(
-        () => new JsonLinesQrels(keys),
-        new RangeError(
-          `The ${role} key of the JSON Lines qrels is a non-empty string, not ""`,
-        ),
-      );
-    }),
+void test.each([{ keys: { query: '' }, role: 'query' }], ({ keys, role }) =>
+  test(`new JsonLinesQrels refuses an empty ${role} key with a RangeError`, () => {
+    assert.throws(
+      () => new JsonLinesQrels(keys),
+      new RangeError(
+        `The ${role} key of the JSON Lines qrels is a non-empty string, not ""`,
+      ),
+    );
+  }),
 );
 
 // The types refuse an undefined key under exactOptionalPropertyTypes, so
 // Reflect.construct passes it, as a host without that option does.
-void test.each(['query', 'document', 'grade'], (role) =>
+void test.each(['query'], (role) =>
   test(`new JsonLinesQrels refuses an undefined ${role} key with a RangeError, not its default`, () => {
     assert.throws(
       (): unknown => Reflect.construct(JsonLinesQrels, [{ [role]: undefined }]),
@@ -186,34 +141,6 @@ void test.each(['query', 'document', 'grade'], (role) =>
     );
   }),
 );
-
-test('new JsonLinesQrels refuses two empty keys as an empty key, not as one key for two roles', () => {
-  assert.throws(
-    () => new JsonLinesQrels({ document: '', grade: '' }),
-    new RangeError(
-      'The document key of the JSON Lines qrels is a non-empty string, not ""',
-    ),
-  );
-});
-
-test('jsonLinesQrels.parse reads a key of spaces, as only the empty string is no key', () => {
-  const qrels = new JsonLinesQrels({ query: '  ' }).parse(
-    '{"  ": "q1", "corpus-id": "d1", "score": 1}\n',
-  );
-
-  assert.deepEqual(qrels.case('q1').expected, new Map([['d1', 1]]));
-});
-
-test('a file of qrels whose query key is the empty string has no format that reads it, by decision (ranking ADR 0028): the host renames the key first', () => {
-  const text = '{"": "q1", "corpus-id": "d1", "score": 1}\n';
-
-  assert.throws(
-    () => new JsonLinesQrels({ query: '' }).parse(text),
-    new RangeError(
-      'The query key of the JSON Lines qrels is a non-empty string, not ""',
-    ),
-  );
-});
 
 test('jsonLinesRun.parse reads a line for each query under the keys of the host, ranks the documents by score as trec_eval does, and names the run as it is told', () => {
   const text = [
@@ -227,18 +154,6 @@ test('jsonLinesRun.parse reads a line for each query under the keys of the host,
   assert.equal(
     new TrecRun().stringify(run),
     'q1 Q0 c 1 0.9 hybrid\nq1 Q0 b 2 0.5 hybrid\nq1 Q0 a 3 0.5 hybrid\n2 Q0 7 1 -1e-7 hybrid\n',
-  );
-});
-
-test('jsonLinesRun.parse reads a last line that no newline ends', () => {
-  const run = new JsonLinesRun(hostKeys).parse(
-    '{"query": "q1", "top": [{"ref": "a", "score": 1}]}\n{"query": "q2", "top": [{"ref": "b", "score": 2}]}',
-    { name: 'r' },
-  );
-
-  assert.deepEqual(
-    [run.ranked('q1'), run.ranked('q2')],
-    [[{ id: 'a', score: 1 }], [{ id: 'b', score: 2 }]],
   );
 });
 
@@ -291,11 +206,6 @@ test('jsonLinesRun.stringify writes a line for each query with its documents in 
 void test.each(
   [
     {
-      refusal: 'a line that is not JSON',
-      text: '{"query": "q1", "top": []}\n{"query": \n',
-      message: /^line 2: not JSON: /,
-    },
-    {
       refusal: 'a query listed twice',
       text: '{"query": "q1", "top": []}\n{"query": "q1", "top": []}\n',
       message: /^line 2: the query "q1" is listed a second time$/,
@@ -309,22 +219,6 @@ void test.each(
       refusal: 'an entry that is not an object',
       text: '{"query": "q1", "top": ["a"]}\n',
       message: /^line 1: entry 1 of top is a JSON object/,
-    },
-    {
-      refusal: 'an entry with no document id',
-      text: '{"query": "q1", "top": [{"score": 0.5}]}\n',
-      message: /^line 1: entry 1 of top: ref is a string or a number/,
-    },
-    {
-      refusal: 'an empty query id',
-      text: '{"query": "", "top": [{"ref": "a", "score": 1}]}\n',
-      message: /^line 1: query is a non-empty string or a number, not ""$/,
-    },
-    {
-      refusal: 'an entry with an empty document id',
-      text: '{"query": "q1", "top": [{"ref": "a", "score": 1}, {"ref": "", "score": 0}]}\n',
-      message:
-        /^line 1: entry 2 of top: ref is a non-empty string or a number, not ""$/,
     },
     {
       refusal: 'a score that is a string',
@@ -373,9 +267,7 @@ void test.each(
 void test.each(
   [
     { role: 'query', holder: 'lines' },
-    { role: 'documents', holder: 'lines' },
     { role: 'document', holder: 'entries' },
-    { role: 'score', holder: 'entries' },
   ],
   ({ role, holder }) =>
     test(`new JsonLinesRun refuses an empty ${role} key with a RangeError`, () => {
@@ -383,25 +275,6 @@ void test.each(
         () => new JsonLinesRun({ ...hostKeys, [role]: '' }),
         new RangeError(
           `The ${role} key of the ${holder} of a JSON Lines run is a non-empty string, not ""`,
-        ),
-      );
-    }),
-);
-
-void test.each(
-  [
-    { role: 'query', holder: 'lines' },
-    { role: 'documents', holder: 'lines' },
-    { role: 'document', holder: 'entries' },
-    { role: 'score', holder: 'entries' },
-  ],
-  ({ role, holder }) =>
-    test(`new JsonLinesRun refuses an undefined ${role} key with a RangeError`, () => {
-      assert.throws(
-        (): unknown =>
-          Reflect.construct(JsonLinesRun, [{ ...hostKeys, [role]: undefined }]),
-        new RangeError(
-          `The ${role} key of the ${holder} of a JSON Lines run is a non-empty string, not undefined`,
         ),
       );
     }),

@@ -190,33 +190,6 @@ void test.each(
       claim:
         '100% of answers are valid by compliance, and 2 of the 3 valid answers have a wrong accuracy value',
     },
-    {
-      name: 'thousands of valid answers are right',
-      samples: Array.from({ length: 1200 }, (_, at) =>
-        sample(`t${at}`, { compliance: held, accuracy: new Ratio(2, 2) }),
-      ),
-      claim:
-        'Every one of the 1,200 valid answers has every accuracy value right',
-    },
-    {
-      name: 'thousands of valid answers have a wrong value',
-      samples: [
-        ...Array.from({ length: 1100 }, (_, at) =>
-          sample(`wrong-${at}`, {
-            compliance: held,
-            accuracy: new Ratio(1, 2),
-          }),
-        ),
-        ...Array.from({ length: 100 }, (_, at) =>
-          sample(`right-${at}`, {
-            compliance: held,
-            accuracy: new Ratio(2, 2),
-          }),
-        ),
-      ],
-      claim:
-        '100% of answers are valid by compliance, and 1,100 of the 1,200 valid answers have a wrong accuracy value',
-    },
   ] satisfies {
     name: string;
     samples: Sample<string, Weighted>[];

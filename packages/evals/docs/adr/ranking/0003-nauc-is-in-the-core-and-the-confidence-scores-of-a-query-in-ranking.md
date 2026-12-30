@@ -1,5 +1,7 @@
 # nAUC is in the core, and the confidence scores of a query in ./ranking
 
+Tests changed on 2026-12-30 (#11984): the test of the fixture is gone from `mteb.golden.test.ts`. The 9 retrieval cases, the collision and the 80 nAUC cases stay.
+
 Status: Accepted 2026-12-01 (backlog #6830). Supersedes decision 9 of [ADR 0001](./0001-ranking-follows-pytrec-eval-per-query-and-the-run-takes-the-mean-of-the-queries.md) for nAUC.
 
 Decision-makers: Ezz chose "Into evals core" on 2026-12-01; the session that ported it, on the homes of the helpers from what `@zukhruf/python` and `@zukhruf/statistics` hold.

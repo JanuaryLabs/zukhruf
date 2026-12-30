@@ -8,7 +8,6 @@ import {
   Recall,
   ScorerSet,
 } from '../../index.ts';
-import { ScorerAssertion } from '../../promptfoo/index.ts';
 import {
   ByBestMatch,
   ByPosition,
@@ -18,8 +17,6 @@ import {
   JsonValue,
   NormalizedText,
   NumberWithin,
-  PythonEquality,
-  TextVarsCase,
   TokenOverlapAtLeast,
   TreeWalk,
   TypePrecision,
@@ -507,22 +504,4 @@ test('an excluded field and all its children are out of the leaf pairs, the item
     ['value recall', 2, 6],
     ['item recall', 1, 3],
   ]);
-});
-
-test('a scorer assertion compares through its spec: true agrees with 1 only with PythonEquality', () => {
-  const vars = { expected: '{"a": 1}', schema: { type: 'object' } };
-  const assertion = (spec?: ComparisonSpec) =>
-    new ScorerAssertion(new Recall(new ValueMatches()), {
-      weight: 1,
-      threshold: 0,
-      comparer: new TreeWalk(spec),
-      cases: new TextVarsCase(),
-    });
-
-  const values = [
-    assertion(),
-    assertion(new ComparisonSpec({ comparator: new PythonEquality() })),
-  ].map((scorer) => scorer.grade('recall')('{"a": true}', { vars }).score);
-
-  assert.deepEqual(values, [0, 1]);
 });

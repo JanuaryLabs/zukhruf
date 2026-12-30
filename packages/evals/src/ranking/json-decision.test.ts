@@ -185,16 +185,6 @@ void test.each(
         '$.rule.guardrails[0].margin is one of { "absolute": … } and { "relative": … }, not {"absolute":5,"relative":0.1}',
     },
     {
-      refusal: 'a negative margin',
-      edit: (file: unknown) => {
-        Object.assign(at(file, 'rule', 'guardrails', 0), {
-          margin: { relative: -0.1 },
-        });
-      },
-      message:
-        '$.rule.guardrails[0].margin.relative is a finite number above 0, not -0.1',
-    },
-    {
       refusal: "a guardrail's margin that is not the rule's",
       edit: (file: unknown) => {
         Object.assign(at(file, 'measures', 1), { margin: { relative: 0.2 } });

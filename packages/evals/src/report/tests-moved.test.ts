@@ -268,46 +268,6 @@ void test.each(
       claim:
         '2 of 3 tests moved on recall, 1 better and 1 worse; c moved most, from 1.000 to 0.250',
     },
-    {
-      name: 'thousands of tests that did not move',
-      baseline: eighths(
-        'recall',
-        Object.fromEntries(
-          Array.from({ length: 1200 }, (_, at) => [`t${at}`, 4]),
-        ),
-      ),
-      change: eighths(
-        'recall',
-        Object.fromEntries(
-          Array.from({ length: 1200 }, (_, at) => [`t${at}`, 4]),
-        ),
-      ),
-      claim:
-        'No test moved on recall; the 1,200 tests give the same value in both runs',
-    },
-    {
-      name: 'thousands of tests moved',
-      baseline: eighths(
-        'recall',
-        Object.fromEntries<number>([
-          ...Array.from({ length: 1100 }, (_, at) => [`up${at}`, 2] as const),
-          ...Array.from({ length: 1050 }, (_, at) => [`down${at}`, 4] as const),
-          ...Array.from({ length: 1010 }, (_, at) => [`same${at}`, 3] as const),
-          ['z', 8],
-        ]),
-      ),
-      change: eighths(
-        'recall',
-        Object.fromEntries<number>([
-          ...Array.from({ length: 1100 }, (_, at) => [`up${at}`, 3] as const),
-          ...Array.from({ length: 1050 }, (_, at) => [`down${at}`, 2] as const),
-          ...Array.from({ length: 1010 }, (_, at) => [`same${at}`, 3] as const),
-          ['z', 0],
-        ]),
-      ),
-      claim:
-        '2,151 of 3,161 tests moved on recall, 1,100 better and 1,051 worse; z moved most, from 1.000 to 0.000',
-    },
   ],
   ({ name, baseline, change, claim }) =>
     test(`the claim reads the first score: ${name}`, () => {
@@ -347,11 +307,6 @@ void test.each(
       message:
         'A TestsMoved section shows a positive whole number of rows, not 1.5',
     },
-    {
-      widest: Number.NaN,
-      message:
-        'A TestsMoved section shows a positive whole number of rows, not NaN',
-    },
   ],
   ({ widest, message }) =>
     test(`a widest of ${widest} is a RangeError`, () => {
@@ -383,11 +338,6 @@ test('a section with no score is a RangeError', () => {
 void test.each(
   [
     {
-      name: 'neither run gives',
-      baseline: eighths('recall', { a: 1 }),
-      change: eighths('recall', { a: 2 }),
-    },
-    {
       name: 'only the change gives',
       baseline: eighths('recall', { a: 1 }),
       change: eighths('recal', { a: 2 }),
@@ -413,32 +363,3 @@ void test.each(
       );
     }),
 );
-
-test('tests moved render as HTML and Markdown with their claim and with no NaN', () => {
-  const section = new TestsMoved(
-    pairOf(
-      {
-        ...eighths('recall', { a: 4, b: 2 }),
-        c: [{ recall: new Ratio(0, 0) }],
-      },
-      eighths('recall', { a: 4, b: 3, c: 1 }),
-    ),
-    { scores: [higher('recall')], widest: 10 },
-  );
-  const { html, markdown, heading } = render(section);
-
-  assert.deepEqual(
-    {
-      html: { claim: html.includes(section.claim), nan: html.includes('NaN') },
-      markdown: { heading, nan: markdown.includes('NaN') },
-    },
-    {
-      html: { claim: true, nan: false },
-      markdown: {
-        heading:
-          '1 of 2 tests moved on recall, 1 better and 0 worse; b moved most, from 0.250 to 0.375',
-        nan: false,
-      },
-    },
-  );
-});

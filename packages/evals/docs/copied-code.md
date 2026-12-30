@@ -79,13 +79,6 @@ The test collection, its files and its pool left this package for `packages/coll
 - Same: the `answered` sample of a real `Case` with an answer, and the run info.
 - A third place moves it into a test fixture of `./structured`.
 
-**The render check of a section over a log of calls (test code).**
-
-- Places: `src/report/latency.test.ts` and `src/report/cost.test.ts` (split from one test of `CostAndLatency`, core ADR 0012, #7630).
-- Same: a `test.each` that renders the section with `render` of `src/testing/render.ts` and checks the claim in the HTML, the Markdown heading and no NaN, with a case of new calls and a case of a fully replayed run.
-- Changed: the name of the section in the test's title; each file's own `sample` builder; Cost builds through `section(samples)` and has the cases "with new calls", "with every call replayed" and "with no model call" (ADR 0018, #8183); Latency builds `new Latency(logs)` and has "with new calls", "with every answer replayed" and "of many runs, one replayed in full".
-- A fix to one copy is made in both. A third place moves it into `src/testing/`.
-
 **The texts of a section's table (test code).**
 
 - Places: `src/report/verdicts.test.ts` and `src/report/validity-gap.test.ts`.
@@ -118,7 +111,7 @@ The test collection, its files and its pool left this package for `packages/coll
 
 - Places: `Parts`, `idsIn`, `LATER`, `KEPT` and the ids of `src/ranking/empty-id.test.ts` (source), and their copy in `packages/collections/src/empty-id.test.ts` of the capricious repo, since the tests of that file are split between the two packages (#11270).
 - Same: `ids`, `judged` and `qrels` of `Parts`, and `idsIn`, `LATER` and `KEPT`.
-- Changed: `case`, `run` and `scores` of `Parts` are here only, and the corpus, the topics and the collection of `Parts` are there only.
+- Changed: the row "a document id of the second query" of `LATER`, the row of the id `0` of `KEPT`, and the ids `EMPTY_QUERY`, `EMPTY_DOCUMENT` and `ZEROS` are no longer here (#11984); `case`, `run` and `scores` of `Parts` are here only, and the corpus, the topics and the collection of `Parts` are there only.
 - A test helper stays copied across packages. A fix to one copy is made in both, and the commit names both files.
 
 **The files that BEIR, ranx and trec_eval read, and the script that records what they read (test data).**

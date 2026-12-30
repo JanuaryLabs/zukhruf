@@ -1,5 +1,7 @@
 # Qrels and a run are also JSON Lines, under the keys a host names
 
+Tests changed on 2026-12-30 (#11984): `json-lines.test.ts` no longer holds these refusals of qrels: a list, a missing id, a grade of 1.5, `1e21` or `true`, a pair graded twice and text with no line. `row.test.ts`, `qrels-builder.test.ts` and `qrels.test.ts` hold the refusals of a row and of its grades. Of a run, a line that is not JSON, an entry with no id and an empty id are gone.
+
 Amended on 2026-12-27 (#11601) for decision 4: a key given as `undefined` is a `RangeError` too, in the qrels and in a run ([ranking ADR 0028](./0028-qrels-are-also-built-row-by-row-and-a-layout-names-the-file-of-qrels-that-it-refuses.md)).
 
 Amended on 2026-12-27 (#11536) for decision 4: an empty key is a `RangeError` too, in the qrels and in a run ([ranking ADR 0028](./0028-qrels-are-also-built-row-by-row-and-a-layout-names-the-file-of-qrels-that-it-refuses.md)).

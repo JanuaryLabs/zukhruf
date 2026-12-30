@@ -1,5 +1,7 @@
 # Each scorer declares whether a higher value is better
 
+Tests changed on 2026-12-30 (#11984): "Unjudged in SampleAveraged declares higherIsBetter false" is gone from `measures.test.ts`. `higher-is-better.test.ts` still shows that a decorator declares the direction of its scorer.
+
 Status: Accepted 2026-12-10 (backlog #7870).
 
 Decision-makers: Ezz, on declaring the direction on the scorer, its name `higherIsBetter`, a required field, and `Unjudged` as `false` ("Declare it (Recommended)", AskUserQuestion, 2026-12-10); the zukhruf session of #7870, on `BrierScore` as `false`, on the direction of the decorators and on `MeanOf` refusing scorers of both directions, from the evidence below.

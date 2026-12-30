@@ -1,5 +1,7 @@
 # A chart carries the table that a reader reads in its place
 
+Tests changed on 2026-12-30 (#11984): `primitives.test.ts` no longer holds the type test of a chart with no table: the constructor type of each chart requires the table. `summary.test.ts` and `trend.test.ts` no longer hold the test that their Markdown has one table. `markdown-renderer.test.ts` still draws each chart as only the table that it carries.
+
 Status: Accepted 2026-11-28 (backlog #6244).
 
 Decision-makers: Ezz, on the split between three forms of a chart in Markdown that the survey below did not decide ("Yes: a chart carries its table", chosen over "Markdown skips charts" and "a text chart in a code block"); the session that built it, on the rest from the survey and the measurement.

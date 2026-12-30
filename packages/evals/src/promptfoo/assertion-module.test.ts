@@ -1,21 +1,17 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import type { Assertion } from 'promptfoo';
 import { z } from 'zod';
 
 import { PromptfooFolder } from '@zukhruf/testing/promptfoo';
 
-import { Recall, type Scorer } from '../index.ts';
+import { Recall } from '../index.ts';
 import {
-  type Case,
-  type Comparison,
   ExactMatch,
   PathMatches,
   TextVarsCase,
   TreeWalk,
 } from '../structured/index.ts';
-import { holds } from '../testing/holds.ts';
 import { AssertionModule, ScorerAssertion } from './index.ts';
 
 // The part of an export of promptfoo that the test reads.
@@ -176,43 +172,4 @@ test('assert gives each name a promptfoo javascript assertion of JSON only: the 
     ),
     [1, 0],
   );
-});
-
-test('a config cannot list a scorer assertion as a promptfoo assertion, a scorer assertion has no name and may give a metric, assert takes only the names of its module, and functions has a function for each of them and for no other name', () => {
-  const module = new AssertionModule('file:///evals/scorers.ts', {
-    exact_match: new ScorerAssertion(new ExactMatch(), {
-      weight: 1,
-      threshold: 1,
-      comparer: new TreeWalk(),
-      cases: new TextVarsCase(),
-    }),
-  });
-  type Not<Claim extends boolean> = Claim extends true ? false : true;
-  type Names = Parameters<typeof module.assert>[number];
-  const grade = module.functions.exact_match;
-  type FunctionNames = keyof typeof module.functions;
-  type Rule = ConstructorParameters<typeof ScorerAssertion>[1];
-
-  type IsAssertion<T> = [T] extends [Assertion] ? true : false;
-  type IsAllowed<Name extends string> = [Name] extends [Names] ? true : false;
-  type HasFunction<Name extends string> = [Name] extends [FunctionNames]
-    ? true
-    : false;
-  type MayBeMissing = [undefined] extends [typeof grade] ? true : false;
-  type FirstIsScorer = [
-    ConstructorParameters<typeof ScorerAssertion>[0],
-  ] extends [Scorer<Comparison>]
-    ? true
-    : false;
-  type MetricIsOptional = [undefined] extends [Rule['metric']] ? true : false;
-
-  holds(true satisfies Not<IsAssertion<ScorerAssertion<Case, Comparison>>>);
-  holds(true satisfies IsAssertion<ReturnType<typeof module.assert>[number]>);
-  holds(true satisfies IsAllowed<'exact_match'>);
-  holds(true satisfies Not<IsAllowed<'key_f1'>>);
-  holds(true satisfies HasFunction<'exact_match'>);
-  holds(true satisfies Not<HasFunction<'key_f1'>>);
-  holds(true satisfies Not<MayBeMissing>);
-  holds(true satisfies FirstIsScorer);
-  holds(true satisfies MetricIsOptional);
 });

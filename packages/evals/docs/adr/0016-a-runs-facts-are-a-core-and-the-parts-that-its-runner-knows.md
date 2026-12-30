@@ -1,5 +1,7 @@
 # A run's facts are a core and the parts that its runner knows
 
+Tests changed on 2026-12-30 (#11984): `run-log.test.ts` no longer holds the tests of a build in the info of a log, of the build of each log of a pair, and of the refusal of a reused build that holds a time. `build.test.ts` still shows a built and a reused run, and refuses a reused build that holds a time.
+
 Status: Accepted 2026-12-11 (backlog #7167).
 
 Decision-makers: Ezz, on run-level parts by intersection, the part `{ build: Call }`, the `Build` section and what is left out ("Yes, as mapped", 2026-12-11); the zukhruf session 8b119a24, on the types from the evidence below.

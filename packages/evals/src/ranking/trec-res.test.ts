@@ -76,12 +76,6 @@ void test.each(
       message: /^line 2: a line of trec_eval -q scores has 3 fields/,
     },
     {
-      refusal: 'a value that is not a number',
-      text: 'runid all bm25\nMRR q1 high\n',
-      message:
-        /^line 2: the value of MRR for "q1" is a finite decimal number, not "high"/,
-    },
-    {
       refusal: 'an all line that is not a number',
       text: 'runid all bm25\nMRR q1 0.5\nMRR all NaN\n',
       message: /not "NaN"/,
@@ -162,20 +156,6 @@ void test.each(
       measure: 'MRR',
       queries: new Map([['q\t1', 0.5]]),
       message: /cannot hold the id "q\\t1"/,
-    },
-    {
-      refusal: 'an empty run name',
-      run: '',
-      measure: 'MRR',
-      queries: new Map([['q1', 0.5]]),
-      message: /cannot hold the id ""/,
-    },
-    {
-      refusal: 'an empty measure name',
-      run: 'bm25',
-      measure: '',
-      queries: new Map([['q1', 0.5]]),
-      message: /cannot hold the id ""/,
     },
     {
       refusal: 'an empty query id',

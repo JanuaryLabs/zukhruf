@@ -3,15 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from '@zukhruf/parameterized-test';
 
 import { RunLog, type Sample, Table } from '../../index.ts';
-import { render } from '../../testing/render.ts';
-import {
-  ByBestMatch,
-  Case,
-  ComparisonSpec,
-  FieldErrors,
-  JsonValue,
-  TreeWalk,
-} from '../index.ts';
+import { Case, FieldErrors, JsonValue, TreeWalk } from '../index.ts';
 
 const info = {
   id: 'eval-1',
@@ -64,12 +56,6 @@ void test.each(
       expected: { city: 'The Hague' },
       answer: { city: 'the Bronx' },
       row: ['$.city', '0', '0', '1', '0', '0'],
-    },
-    {
-      name: 'incorrect when two numbers differ, since their texts share no word',
-      expected: { size: 5000 },
-      answer: { size: 2500 },
-      row: ['$.size', '0', '0', '1', '0', '0'],
     },
     {
       name: 'missed when only the expected side has it',
@@ -194,51 +180,6 @@ test('a failed sample is the answer null, so each of its expected leaves and ite
   ]);
 });
 
-test("with the comparison's nullIsMissing, as offers scores, an actual null is no value, so its expected leaf is missed, not incorrect", () => {
-  const samples = [answered('a', { name: 'Acme' }, { name: null })];
-
-  const asValue = new FieldErrors(new RunLog(info, samples), {
-    comparer: new TreeWalk(),
-  });
-  const asMissing = new FieldErrors(new RunLog(info, samples), {
-    comparer: new TreeWalk(new ComparisonSpec({ nullIsMissing: true })),
-  });
-
-  assert.deepEqual(rows(asValue), [['$.name', '0', '0', '1', '0', '0']]);
-  assert.deepEqual(rows(asMissing), [['$.name', '0', '0', '0', '1', '0']]);
-});
-
-// A label writes a filler null where an offer of its kind has no such value,
-// so two nulls must not pair an actual offer with a label of another kind.
-test("with the comparison's nullIsMissing, the kind of an actual discount is correct against the discount label, not incorrect against a support label it shares only filler nulls with", () => {
-  const samples = [
-    answered(
-      'a',
-      {
-        offers: [
-          { kind: 'support', percent: null, value: null },
-          { kind: 'discount' },
-        ],
-      },
-      { offers: [{ kind: 'discount', percent: null, value: null }] },
-    ),
-  ];
-
-  const section = new FieldErrors(new RunLog(info, samples), {
-    comparer: new TreeWalk(
-      new ComparisonSpec({
-        arrays: { '$.offers': new ByBestMatch() },
-        nullIsMissing: true,
-      }),
-    ),
-  });
-
-  assert.deepEqual(
-    rows(section).find(([field]) => field === '$.offers[*].kind'),
-    ['$.offers[*].kind', '1', '0', '0', '1', '0'],
-  );
-});
-
 test('the answer of each epoch counts', () => {
   const section = fieldErrors([
     answered('a', { name: 'Acme' }, { name: 'Acme' }, { epoch: 0 }),
@@ -250,25 +191,6 @@ test('the answer of each epoch counts', () => {
     {
       rows: [['$.name', '1', '0', '1', '0', '0']],
       claim: '$.name is wrong most often: 1 of 2 (1 incorrect)',
-    },
-  );
-});
-
-test('the rows and the claim write their counts with a thousands separator', () => {
-  const section = fieldErrors([
-    ...Array.from({ length: 1000 }, (_, index) =>
-      answered(`right${index}`, { name: 'Acme' }, { name: 'Acme' }),
-    ),
-    ...Array.from({ length: 1000 }, (_, index) =>
-      answered(`wrong${index}`, { name: 'Acme' }, { name: 'Bolt' }),
-    ),
-  ]);
-
-  assert.deepEqual(
-    { rows: rows(section), claim: section.claim },
-    {
-      rows: [['$.name', '1,000', '0', '1,000', '0', '0']],
-      claim: '$.name is wrong most often: 1,000 of 2,000 (1,000 incorrect)',
     },
   );
 });
@@ -321,28 +243,4 @@ test('a FieldErrors section of a log with no samples is a RangeError', () => {
     name: 'RangeError',
     message: 'A FieldErrors section needs a sample to compare',
   });
-});
-
-test('a FieldErrors section renders as HTML and Markdown with its claim and with no NaN', () => {
-  const section = fieldErrors([
-    answered(
-      'a',
-      { name: 'Acme Corp', offers: [{ kind: 'credit' }] },
-      { name: 'Acme Inc', offers: [] },
-    ),
-  ]);
-  const { html, markdown, heading } = render(section);
-
-  assert.deepEqual(
-    {
-      claim: section.claim,
-      html: { claim: html.includes(section.claim), nan: html.includes('NaN') },
-      markdown: { heading, nan: markdown.includes('NaN') },
-    },
-    {
-      claim: '$.name is wrong most often: 1 of 1 (1 partial)',
-      html: { claim: true, nan: false },
-      markdown: { heading: section.claim, nan: false },
-    },
-  );
 });

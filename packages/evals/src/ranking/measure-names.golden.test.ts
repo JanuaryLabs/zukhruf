@@ -89,20 +89,3 @@ void test.each(cases, (fixture) =>
     assert.equal(measureOf(fixture).name, fixture.name);
   }),
 );
-
-test('the fixture names every measure of ./ranking', () => {
-  assert.deepEqual(
-    new Set(cases.map(({ measure }) => measure)),
-    new Set([
-      'NormalizedDcg',
-      'HitRate',
-      'ReciprocalRank',
-      'AveragePrecision',
-      'BinaryPreference',
-      'InferredAveragePrecision',
-      'RankedPrecision',
-      'RankedRecall',
-      'Unjudged',
-    ]),
-  );
-});

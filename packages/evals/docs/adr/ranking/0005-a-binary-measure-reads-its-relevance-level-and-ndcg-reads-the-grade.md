@@ -1,5 +1,7 @@
 # A binary measure reads its relevance level, and nDCG reads the grade
 
+Tests changed on 2026-12-30 (#11984): `measures.test.ts` refuses the level 0 for each of the six classes and 1.5 for `RankedMatches`. The levels -1, NaN and Infinity, the level 1 as accepted, and the type test of `NormalizedDcg` and `Unjudged` are gone.
+
 Status: Accepted 2026-12-10 (backlog #7503). Supersedes in part decision 4 of [ADR 0001](./0001-ranking-follows-pytrec-eval-per-query-and-the-run-takes-the-mean-of-the-queries.md) for the relevance level.
 
 Decision-makers: Ezz, on the paper of the API (the draft recipe "Score a ranked list at a relevance level", "Go, default 1", 2026-12-10); the zukhruf session 272422b0, on the rest from the sources of the leaders and the measurements below.

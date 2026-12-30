@@ -1,5 +1,7 @@
 # Many changes are compared with one baseline as one family, whose secondary scores wait for their primary
 
+Tests changed on 2026-12-30 (#11984): `many-to-one-verdicts.test.ts` no longer holds the types under `@ts-expect-error`. The types themselves stay.
+
 Changed 2026-12-25 (#10138): `Decided` is `TestedResult` and `Ids` is `FamilyChange`, both exported. The text below keeps the names of its date.
 
 Changed 2026-12-15 (#8363): each tested score of both families also carries a simultaneous interval, compatible with the graph that decides it, and `AllPairsVerdicts` runs its Holm family as the Holm graph of `GraphicalBonferroni`, with Holm's decisions ([ADR 0019](./0019-a-verdict-carries-a-simultaneous-interval-compatible-with-its-graph.md)). The procedures of this ADR do not change.

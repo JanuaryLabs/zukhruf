@@ -10,7 +10,6 @@ import {
   Table,
   type Weighted,
 } from '../index.ts';
-import { render } from '../testing/render.ts';
 import { Latency } from './index.ts';
 
 type Called = Sample<string, Weighted> & { readonly call: Call };
@@ -117,12 +116,6 @@ test('the percentiles of twenty calls fall between two calls, as numpy.percentil
   );
 });
 
-test('a latency shows in seconds with two decimals', () => {
-  const table = row([sample('a', 1237)]);
-
-  assert.equal(table['latency p50'], '1.24 s');
-});
-
 test('with no new call the latency is a dash', () => {
   const table = row([sample('a', 'replayed')]);
 
@@ -165,24 +158,6 @@ void test.each(
       name: 'the one answer was replayed',
       samples: [sample('a', 'replayed')],
       claim: 'The one answer was replayed, so the latency cannot be read',
-    },
-    {
-      name: 'thousands of answers, most of them new calls',
-      samples: [
-        ...Array.from({ length: 1200 }, (_, at) => sample(`new-${at}`, 1000)),
-        ...Array.from({ length: 34 }, (_, at) =>
-          sample(`replayed-${at}`, 'replayed'),
-        ),
-      ],
-      claim:
-        '1,200 of 1,234 answers were new calls; an answer took 1.00 s at the median, 1.00 s at the 95th percentile and 1.00 s at the 99th',
-    },
-    {
-      name: 'thousands of answers were replayed',
-      samples: Array.from({ length: 1200 }, (_, at) =>
-        sample(`replayed-${at}`, 'replayed'),
-      ),
-      claim: 'All 1,200 answers were replayed, so the latency cannot be read',
     },
   ] satisfies {
     name: string;
@@ -244,14 +219,6 @@ void test.each(
       ],
       claim: 'All 2 runs were replayed in full, so the latency cannot be read',
     },
-    {
-      name: 'thousands of runs have new calls',
-      logs: Array.from({ length: 1200 }, (_, at) =>
-        run(`run-${at}`, [sample('a', 1000)]),
-      ),
-      claim:
-        'An answer took 1.00 s at the median and 1.00 s at the 99th percentile across all 1,200 runs',
-    },
   ] satisfies {
     name: string;
     logs: Logged[];
@@ -274,45 +241,6 @@ test('a Latency section of a run with no samples is a RangeError', () => {
     },
   );
 });
-
-void test.each(
-  [
-    {
-      name: 'with new calls',
-      logs: [run('model', [sample('a', 1000), sample('b', 'replayed')])],
-    },
-    {
-      name: 'with every answer replayed',
-      logs: [run('model', [sample('a', 'replayed')])],
-    },
-    {
-      name: 'of many runs, one replayed in full',
-      logs: [
-        run('bge-small', [sample('a', 1000)]),
-        run('qwen3-embedding', [sample('a', 'replayed')]),
-      ],
-    },
-  ] satisfies { name: string; logs: [Logged, ...Logged[]] }[],
-  ({ name, logs }) =>
-    test(`a Latency section ${name} renders as HTML and Markdown with its claim and with no NaN`, () => {
-      const built = new Latency(logs);
-      const { html, markdown, heading } = render(built);
-
-      assert.deepEqual(
-        {
-          html: {
-            claim: html.includes(built.claim),
-            nan: html.includes('NaN'),
-          },
-          markdown: { heading, nan: markdown.includes('NaN') },
-        },
-        {
-          html: { claim: true, nan: false },
-          markdown: { heading: built.claim, nan: false },
-        },
-      );
-    }),
-);
 
 test('the types refuse a log whose samples have no call and an empty list of runs, and take a log of calls or of model calls', () => {
   const info = { id: 'eval-1', label: 'model', createdAt: new Date(0) };

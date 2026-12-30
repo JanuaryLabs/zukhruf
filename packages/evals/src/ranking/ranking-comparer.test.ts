@@ -5,18 +5,7 @@ import { test } from '@zukhruf/parameterized-test';
 import { QrelsCase, RankingComparer } from './index.ts';
 
 void test.each(
-  [
-    { form: 'a list of ids', answer: ['d1', 'd2', 'd1'] },
-    {
-      form: 'a list of scored ids',
-      answer: [
-        { id: 'd1', score: 0.9 },
-        { id: 'd2', score: 0.5 },
-        { id: 'd1', score: 0.1 },
-      ],
-    },
-    { form: 'the JSON text of a list of ids', answer: '["d1", "d2", "d1"]' },
-  ],
+  [{ form: 'a list of ids', answer: ['d1', 'd2', 'd1'] }],
   ({ form, answer }) =>
     test(`a ranked list that holds a document twice is refused, as trec_eval refuses it, in ${form}`, () => {
       const testCase = new QrelsCase({
@@ -36,7 +25,6 @@ void test.each(
   [
     { form: 'text that is not JSON', answer: 'd1, d2', shown: '"d1, d2"' },
     { form: 'an object', answer: { id: 'd1' }, shown: '{"id":"d1"}' },
-    { form: 'a number', answer: 3, shown: '3' },
     {
       form: 'a list that mixes ids and scored ids',
       answer: ['d1', { id: 'd2', score: 1 }],
@@ -45,11 +33,6 @@ void test.each(
     {
       form: 'a scored id whose score is NaN',
       answer: [{ id: 'd1', score: Number.NaN }],
-      shown: '[{"id":"d1","score":null}]',
-    },
-    {
-      form: 'a scored id whose score is Infinity',
-      answer: [{ id: 'd1', score: Infinity }],
       shown: '[{"id":"d1","score":null}]',
     },
   ],

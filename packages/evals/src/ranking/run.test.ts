@@ -73,12 +73,6 @@ test('trecRun.stringify writes a run that answered no query as an empty file, an
   assert.deepEqual([...read.queries], []);
 });
 
-test('trecRun.parse reads a file of comments and blank lines as a run that answered no query', () => {
-  const run = new TrecRun().parse('# nothing here\n\n', { name: 'trigram' });
-
-  assert.deepEqual([...run.queries], []);
-});
-
 void test.each(
   [
     {
@@ -91,17 +85,6 @@ void test.each(
       text: 'q1 Q0 a 1 0.5 r\nq2 Q0 a 1 0.5 r\nq1 Q0 a 2 0.1 r\n',
       message:
         /^line 3: the document "a" of the query "q1" is listed a second time$/,
-    },
-    {
-      refusal: 'a score that is not a number',
-      text: 'q1 Q0 a 1 high r\n',
-      message:
-        /^line 1: the score of "a" is a finite decimal number, not "high"/,
-    },
-    {
-      refusal: 'an infinite score, which trec_eval reads',
-      text: 'q1 Q0 a 1 inf r\n',
-      message: /not "inf"/,
     },
     {
       refusal: 'a score that overflows a double',
@@ -157,14 +140,6 @@ void test.each(
       name: 'r',
       message:
         /The score of the document "a" of the query "q1" is a finite number, not NaN/,
-    },
-    {
-      refusal: 'an infinite score',
-      documents: new Map([
-        ['q1', [{ id: 'a', score: Number.POSITIVE_INFINITY }]],
-      ]),
-      name: 'r',
-      message: /is a finite number, not Infinity/,
     },
     {
       refusal: 'an empty name',

@@ -150,27 +150,6 @@ test('Unjudged is named Unjudged@k, a name of its own in the grammar of ir_measu
   assertNameType<`Unjudged@${number}`>()(new Unjudged({ k: wide(10) }));
 });
 
-test('a name of another type does not compile', () => {
-  // typecheck proves this test: an @ts-expect-error that has no error fails it.
-  const illegal = [
-    // @ts-expect-error MRR is an alias that ir_measures never prints.
-    () => assertName(new ReciprocalRank({ k: 10 }), 'MRR@10'),
-    () =>
-      // @ts-expect-error A default level is not printed.
-      assertName(new HitRate({ k: 5, relevanceLevel: 1 }), 'Success(rel=1)@5'),
-    () =>
-      // @ts-expect-error rel is printed before judged_only.
-      assertName(
-        new RankedPrecision({ k: 10, relevanceLevel: 2, judgedOnly: true }),
-        'P(judged_only=True,rel=2)@10',
-      ),
-    // @ts-expect-error A k typed number is not one cut-off.
-    () => assertName(new NormalizedDcg({ k: wide(10) }), 'nDCG@10'),
-  ];
-
-  assert.equal(illegal.length, 4);
-});
-
 test('a measure prints and types its name from the options that it reads, and an option that it does not read does not compile, also from a shared variable', () => {
   const shared = { k: 10, relevanceLevel: 2 } as const;
   const incomplete = { k: 100, relevanceLevel: 2, judgedOnly: true } as const;

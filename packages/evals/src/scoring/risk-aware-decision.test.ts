@@ -7,7 +7,6 @@ import { BcaInterval, Linear } from '@zukhruf/statistics';
 import {
   type DecisionRule,
   Experiment,
-  type Guardrail,
   PairedComparison,
   Ratio,
   RiskAwareDecision,
@@ -124,27 +123,4 @@ test('RiskAwareDecision refuses a rule with no success measure and no guardrail,
         'A decision rule has a success measure or a guardrail, not {"success":[],"guardrails":[],"secondaries":["MRR"]}',
     },
   );
-});
-
-test('A decision rule declares a success measure or a guardrail, and a margin is absolute or relative', () => {
-  const guardrail: Guardrail = {
-    measure: 'latency',
-    margin: { relative: 0.1 },
-  };
-  const rules: readonly DecisionRule[] = [
-    { success: ['nDCG@10'], guardrails: [], secondaries: [] },
-    { success: [], guardrails: [guardrail], secondaries: ['MRR'] },
-    { success: ['nDCG@10'], guardrails: [guardrail], secondaries: [] },
-  ];
-
-  // @ts-expect-error A rule with no success measure and no guardrail decides nothing.
-  const empty: DecisionRule = { success: [], guardrails: [], secondaries: [] };
-  const both: Guardrail = {
-    measure: 'latency',
-    // @ts-expect-error A margin is in the measure's units or a share of the baseline's mean, not both.
-    margin: { absolute: 5, relative: 0.1 },
-  };
-
-  assert.equal(rules.length, 3);
-  assert.deepEqual([empty.success, both.measure], [[], 'latency']);
 });

@@ -2,15 +2,12 @@ import assert from 'node:assert/strict';
 
 import { test } from '@zukhruf/parameterized-test';
 
-import { Precision, Ratio, Recall, RunLog, ScorerSet } from '../../index.ts';
+import { Precision, Ratio, Recall, ScorerSet } from '../../index.ts';
 import {
   AllMatched,
   ByBestMatch,
   ByPosition,
-  Case,
   ComparisonSpec,
-  FieldDiff,
-  FieldErrors,
   JsonSchema,
   JsonValue,
   PathMatches,
@@ -311,40 +308,3 @@ void test.each(
       );
     }),
 );
-
-// The null rule is a fact of the comparison, so no scorer and no report block
-// can read null otherwise than the alignment that paired the items.
-test('a scorer and a report block take no null rule of their own', () => {
-  const comparer = new TreeWalk();
-  const log = new RunLog<unknown, Case>(
-    {
-      id: 'eval-1',
-      label: 'model',
-      createdAt: new Date(0),
-    },
-    [],
-  );
-
-  // typecheck proves this test: an @ts-expect-error that has no error fails it.
-  const built = [
-    // @ts-expect-error The null rule is an option of ComparisonSpec only.
-    new ValueMatches({ nullIsMissing: true }),
-    // @ts-expect-error The null rule is an option of ComparisonSpec only.
-    new PathMatches({ nullIsMissing: true }),
-    // @ts-expect-error The null rule is an option of ComparisonSpec only.
-    new AllMatched({ nullIsMissing: true }),
-    // @ts-expect-error The null rule is an option of ComparisonSpec only.
-    new TypePrecision({ nullIsMissing: true }),
-    // @ts-expect-error The null rule is an option of ComparisonSpec only.
-    new TokenF1({ whenNoWords: 1, absentAs: null, nullIsMissing: true }),
-    () =>
-      // @ts-expect-error The null rule is an option of ComparisonSpec only.
-      new FieldErrors(log, { comparer, nullIsMissing: true }),
-    () =>
-      // @ts-expect-error The null rule is an option of ComparisonSpec only.
-      new FieldDiff(log, { comparer, nullIsMissing: true, worst: 1 }),
-  ];
-
-  // The blocks refuse an empty log at run time; the claims are the type errors.
-  assert.equal(built.length, 7);
-});

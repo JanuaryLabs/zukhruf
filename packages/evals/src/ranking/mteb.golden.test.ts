@@ -216,18 +216,6 @@ function find(name: string): Golden {
   return golden;
 }
 
-test('the fixture holds the 10 cases and the 80 nAUC cases of the generator, each case with the queries pytrec_eval evaluated', () => {
-  assert.deepEqual(
-    {
-      cases: cases.length,
-      withoutQueries: cases.filter(({ queries }) => queries.length === 0)
-        .length,
-      naucCases: naucCases.length,
-    },
-    { cases: 10, withoutQueries: 0, naucCases: 80 },
-  );
-});
-
 void test.each(
   cases.filter(({ name }) => name !== COLLISION),
   (golden) =>

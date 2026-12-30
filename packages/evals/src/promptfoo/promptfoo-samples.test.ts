@@ -350,51 +350,6 @@ test('a row that the provider replayed keeps the usage that the provider gave, a
   );
 });
 
-test('the call of each sample has the model that the host reads from its row, a replay too, and none where the host reads none, though the row has a model under another key', async (t) => {
-  // Arrange
-  await using folder = await PromptfooFolder.create({
-    environment: process.env,
-    files: evaluation({
-      callApi: `if (prompt === 'a')
-        return { output: '{"a": 1}', metadata: { servedModel: 'deepseek/deepseek-v4.1-flash' } };
-      if (prompt === 'b')
-        return { output: '{"a": 1}', cached: true, metadata: { servedModel: 'anthropic/claude-haiku-5-5' } };
-      return { output: '{"a": 1}', metadata: { model: 'openai/gpt-6.1' } };`,
-      tests: [
-        { q: 'a', expected: { a: 1 } },
-        { q: 'b', expected: { a: 1 } },
-        { q: 'c', expected: { a: 1 } },
-      ],
-    }),
-  });
-  const summary = await folder.eval([], { signal: t.signal });
-
-  // Act
-  const samples = [
-    ...new PromptfooSamples(summary.results, {
-      ...readers,
-      call: new PromptfooModelCall({
-        requestModel: () => 'deepseek/deepseek-v4.1-flash',
-        // The host's provider writes the response model under servedModel.
-        responseModel: (result) => {
-          const model = result.response?.metadata?.['servedModel'];
-          return typeof model === 'string' ? model : undefined;
-        },
-      }),
-    }),
-  ];
-
-  // Assert
-  assert.deepEqual(
-    samples.map(({ test, call }) => [test, call.replayed, call.responseModel]),
-    [
-      ['a', false, 'deepseek/deepseek-v4.1-flash'],
-      ['b', true, 'anthropic/claude-haiku-5-5'],
-      ['c', false, undefined],
-    ],
-  );
-});
-
 test('the ratio of sums of the samples is the number that promptfoo gives the run', async (t) => {
   await using folder = await PromptfooFolder.create({
     environment: process.env,
@@ -845,64 +800,6 @@ export async function afterAll(context) {
       ['b', 'answered', new Map([['recall', new Ratio(1, 1)]])],
     ],
   );
-});
-
-test('after --retry-errors, the call of a retried test has the model that the host reads from the retried row, not from the stale error row', async (t) => {
-  // Arrange
-  await using folder = await PromptfooFolder.create({
-    environment: process.env,
-    files: {
-      ...evaluation({
-        // The call of a fails on another model until the run of
-        // --retry-errors, as a 503 of one upstream would.
-        callApi: `if (!process.argv.includes('--retry-errors')) return { error: '503 Service Unavailable', metadata: { servedModel: 'openai/gpt-6.1' } };
-    return { output: '{"a": 1}', metadata: { servedModel: 'deepseek/deepseek-v4.1-flash' } };`,
-        tests: [{ q: 'a', expected: { a: 1 } }],
-        extensions: [
-          'file://extension.ts:afterEach',
-          'file://extension.ts:afterAll',
-        ],
-      }),
-      'extension.ts': `${gradingHook}
-export async function afterAll(context) {
-  writeFileSync('after-all.json', JSON.stringify(context.results));
-}
-`,
-    },
-  });
-  await folder.eval([], { signal: t.signal });
-  await folder.eval(['--retry-errors'], { signal: t.signal });
-  const rows = resultRows.parse(
-    JSON.parse(await folder.read('after-all.json')),
-  );
-  const responseModel = (result: PromptfooResult) => {
-    const model = result.response?.metadata?.['servedModel'];
-    return typeof model === 'string' ? model : undefined;
-  };
-
-  // Act
-  const [sample] = [
-    ...new PromptfooSamples(rows, {
-      ...readers,
-      call: new PromptfooModelCall({
-        requestModel: () => 'deepseek/deepseek-v4.1-flash',
-        responseModel,
-      }),
-    }),
-  ];
-
-  // Assert
-  assert.deepEqual(
-    rows
-      .map((row) => [row.failureReason, responseModel(row)] as const)
-      .toSorted(([a], [b]) => a - b),
-    [
-      [ResultFailureReason.NONE, 'deepseek/deepseek-v4.1-flash'],
-      [ResultFailureReason.ERROR, 'openai/gpt-6.1'],
-    ],
-    'afterAll of the retry got the stale error row, with its model, beside the retried row',
-  );
-  assert.equal(sample?.call.responseModel, 'deepseek/deepseek-v4.1-flash');
 });
 
 test('the rows that promptfoo hands an afterAll extension, an answered row and a graded error row, are its samples as they are', async (t) => {

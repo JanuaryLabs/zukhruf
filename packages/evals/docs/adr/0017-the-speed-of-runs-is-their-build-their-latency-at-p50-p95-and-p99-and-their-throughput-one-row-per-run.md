@@ -1,5 +1,7 @@
 # The speed of runs is their build, their latency at p50, p95 and p99, and their throughput, one row per run
 
+Tests changed on 2026-12-30 (#11984): `latency.test.ts` and `throughput.test.ts` no longer hold the render of their sections, and `throughput.test.ts` no longer holds the types that refuse a log. The types themselves stay.
+
 Status: Accepted 2026-12-13 (backlog #8093).
 
 Decision-makers: Ezz, on the percentiles of `Latency`: p50, p95 and p99 in place of p50 and p90 (2026-12-13, #8093, "@zukhruf/evals' Latency moves from p50/p90 to p50/p95/p99"); the implementer session of #8093, on the sections and the types from the evidence below.

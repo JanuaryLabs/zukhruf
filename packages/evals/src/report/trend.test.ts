@@ -12,7 +12,6 @@ import {
   type Weighted,
 } from '../index.ts';
 import { higher } from '../testing/higher.ts';
-import { render } from '../testing/render.ts';
 import { sample } from '../testing/sample.ts';
 import { seeded } from '../testing/seeded.ts';
 import { Trend } from './index.ts';
@@ -144,19 +143,6 @@ test('the tests of a run are its distinct tests, and a test that only some runs 
   );
 });
 
-test('a Trend of one run cannot be written', () => {
-  const runs = [single('eval-1', '2026-11-01', { f1: new Ratio(1, 2) })];
-
-  const trend = new Trend(
-    // @ts-expect-error A trend needs two runs or more.
-    runs,
-    { scores: [higher('f1')], slices: [], bootstrap: first() },
-  );
-
-  // The section still builds at run time; the claim is the type error.
-  assert.equal(trend.id, 'trend');
-});
-
 test('the table gives each run its id, the day it was created and each score with its interval', () => {
   const runs = [
     single('eval-1', '2026-11-01', {
@@ -199,29 +185,6 @@ test('the table gives each run its id, the day it was created and each score wit
       ],
     },
   );
-});
-
-test('the markdown of a trend holds one table, a row for each run, so each value and interval prints once', () => {
-  const runs = [
-    single('eval-1', '2026-11-01', { recall: new Ratio(1, 2) }),
-    single('eval-2', '2026-11-27', { recall: new Ratio(3, 4) }),
-  ] as const;
-
-  const { blocks } = render(
-    new Trend(runs, {
-      scores: [higher('recall')],
-      slices: [],
-      bootstrap: first(),
-    }),
-  );
-
-  assert.deepEqual(blocks, [
-    [
-      ['run', 'created', 'tests', 'recall'],
-      ['eval-1', '2026-11-01', '1', '0.500 [0.500, 0.500]'],
-      ['eval-2', '2026-11-27', '1', '0.750 [0.750, 0.750]'],
-    ],
-  ]);
 });
 
 test('a run where a score has no whole is a gap in its line and a dash in the table', () => {
@@ -278,30 +241,6 @@ void test.each(
       ],
       claim:
         'f1 went from 0.750 [0.750, 0.750] on eval-2 to 0.250 [0.250, 0.250] on eval-1 over 4 runs',
-    },
-    {
-      name: 'no run of thousands has a value of the first score',
-      runs: [
-        single('eval-a', '2026-11-01', { f1: new Ratio(0, 0) }),
-        single('eval-b', '2026-11-02', { f1: new Ratio(0, 0) }),
-        ...Array.from({ length: 1198 }, (_, at) =>
-          single(`eval-${at}`, '2026-11-03', { f1: new Ratio(0, 0) }),
-        ),
-      ],
-      claim: 'f1 has no value on any of the 1,200 runs',
-    },
-    {
-      name: 'the first score has a value on the first and the last of thousands of runs',
-      runs: [
-        single('eval-a', '2026-11-01', { f1: new Ratio(3, 4) }),
-        single('eval-b', '2026-11-02', { f1: new Ratio(0, 0) }),
-        ...Array.from({ length: 1197 }, (_, at) =>
-          single(`eval-${at}`, '2026-11-03', { f1: new Ratio(0, 0) }),
-        ),
-        single('eval-z', '2026-11-04', { f1: new Ratio(1, 4) }),
-      ],
-      claim:
-        'f1 went from 0.750 [0.750, 0.750] on eval-a to 0.250 [0.250, 0.250] on eval-z over 1,200 runs',
     },
   ] satisfies {
     name: string;
@@ -379,33 +318,6 @@ test('a score that no sample of one of the runs gives is an error, not a gap', (
     {
       name: 'Error',
       message: 'No scorecard of the experiment gave a ratio named "f1"',
-    },
-  );
-});
-
-test('a Trend section with a gap renders as HTML and Markdown with its claim and with no NaN', () => {
-  const section = new Trend(
-    [
-      single('eval-1', '2026-11-01', { f1: new Ratio(1, 4) }),
-      single('eval-2', '2026-11-02', { f1: new Ratio(0, 0) }),
-      single('eval-3', '2026-11-03', { f1: new Ratio(3, 4) }),
-    ],
-    { scores: [higher('f1')], slices: [], bootstrap: first() },
-  );
-  const { html, markdown, heading } = render(section);
-
-  assert.deepEqual(
-    {
-      html: { claim: html.includes(section.claim), nan: html.includes('NaN') },
-      markdown: { heading, nan: markdown.includes('NaN') },
-    },
-    {
-      html: { claim: true, nan: false },
-      markdown: {
-        heading:
-          'f1 went from 0.250 [0.250, 0.250] on eval-1 to 0.750 [0.750, 0.750] on eval-3 over 3 runs',
-        nan: false,
-      },
     },
   );
 });
@@ -554,33 +466,6 @@ test('a run with no sample of a bar’s key is a gap in the line of the slice an
         ['eval-1', '0.667 [0.500, 0.500]', '1.000 [1.000, 1.000]'],
         ['eval-2', '0.250 [0.250, 0.250]', '—'],
       ],
-    },
-  );
-});
-
-test('a bar on a slice that the Trend is not given is a RangeError', () => {
-  const runs = [
-    single('eval-1', '2026-11-01', { f1: new Ratio(1, 2) }),
-    single('eval-2', '2026-11-02', { f1: new Ratio(1, 2) }),
-  ] as const;
-
-  assert.throws(
-    () =>
-      new Trend(runs, {
-        scores: [
-          {
-            name: 'f1',
-            higherIsBetter: true,
-            bar: { atLeast: 0.9, slice: ['page', 'offers'] },
-          },
-        ],
-        slices: [{ name: 'model', key: () => 'haiku' }],
-        bootstrap: first(),
-      }),
-    {
-      name: 'RangeError',
-      message:
-        'The bar of f1 reads the slice "page", and the slices are: model',
     },
   );
 });

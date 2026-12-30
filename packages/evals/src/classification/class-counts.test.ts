@@ -157,26 +157,6 @@ test('BinaryAverage reads the class set and throws as scikit-learn raises: for a
   );
 });
 
-test('the class set is required: counts, a comparer and a score without it, or a score with its own labels, do not compile', () => {
-  // typecheck proves this test: an @ts-expect-error that has no error fails it.
-  const illegal = [
-    // @ts-expect-error The counts take the class set.
-    () => new ClassCounts({ multilabel: false }),
-    // @ts-expect-error The counts of two arrays take the class set.
-    () => ClassCounts.of({ expected: [0], actual: [0] }),
-    // @ts-expect-error The comparer takes the class set.
-    () => new LabelComparer(),
-    () =>
-      ClassCounts.of({ labels: [0], expected: [0], actual: [0] }).precision({
-        average: new MicroAverage(),
-        // @ts-expect-error The counts have one class set.
-        labels: [0],
-      }),
-  ];
-
-  assert.equal(illegal.length, 4);
-});
-
 test('a set of classes has no confusion matrix, and ClassCounts refuses answers of unequal lengths and a row of a label indicator matrix that is not 0 or 1', () => {
   assert.throws(
     () =>

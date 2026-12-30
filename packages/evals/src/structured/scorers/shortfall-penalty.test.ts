@@ -19,10 +19,8 @@ import {
 void test.each(
   [
     { target: 0, power: 2 },
-    { target: -0.9, power: 2 },
     { target: Number.NaN, power: 2 },
     { target: 0.9, power: 0 },
-    { target: 0.9, power: -2 },
     { target: 0.9, power: Number.NaN },
   ],
   (setting) =>

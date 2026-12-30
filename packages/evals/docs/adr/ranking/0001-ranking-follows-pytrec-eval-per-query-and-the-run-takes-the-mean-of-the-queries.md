@@ -1,5 +1,7 @@
 # Ranking follows pytrec_eval per query, and the run takes the mean of the queries
 
+Tests changed on 2026-12-30 (#11984): `ranking-comparer.test.ts` refuses a document listed twice in a list of ids only, no longer in each form. `measures.test.ts` refuses the k 0 for each class and 1.5 for `RankedMatches`. `qrels-vars-case.test.ts` no longer refuses an expected value of null or a bad grade.
+
 Status: Accepted 2026-11-30 (backlog #5420).
 
 Superseded in part on 2026-12-10 (#7503) for the relevance level. `RankedMatches`, `ReciprocalRank`, `HitRate`, `AveragePrecision`, `BinaryPreference` and `InferredAveragePrecision` take `relevanceLevel`, trec_eval's `-l` as ir_measures' `rel` of each measure, default 1, a whole number of 1 or more; `NormalizedDcg` and `Unjudged` take none, and nDCG still reads the grade ([ADR 0005](./0005-a-binary-measure-reads-its-relevance-level-and-ndcg-reads-the-grade.md)). "No option sets another until a consumer needs one" of decision 4 and the option "A relevance-level option" no longer hold: the level is a concept of the domain.

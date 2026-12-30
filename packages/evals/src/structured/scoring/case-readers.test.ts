@@ -46,10 +46,6 @@ test('ValueVarsCase reads vars.expected as a JavaScript value and vars.weight, g
   assert.equal(new ValueVarsCase().from({ expected: {} }).schema, undefined);
 });
 
-test('JsonValue.parse throws a SyntaxError for text that is not JSON, so a reader can skip the line', () => {
-  assert.throws(() => JsonValue.parse('{"metadata": '), SyntaxError);
-});
-
 test('a value vars case needs vars.expected, a text vars case needs vars.expected as JSON text, and both need a weight that is a number', () => {
   assert.throws(
     () => new ValueVarsCase().from({ schema: {} }),

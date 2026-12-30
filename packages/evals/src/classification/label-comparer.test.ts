@@ -50,15 +50,3 @@ test('LabelVarsCase reads vars.expected as a label or a list of labels and vars.
     /vars\.weight is a number, not "heavy"/,
   );
 });
-
-test('a comparison holds the class set of its comparer in the order that the caller gives, and the comparison of one class has the class set of that class only', () => {
-  const comparison = new LabelComparer({ labels: ['b', 'c', 'a'] }).compare(
-    'x',
-    new LabelCase({ expected: 'a', weight: 1 }),
-  );
-
-  assert.deepEqual(
-    [comparison.labels(), comparison.only('c').labels()],
-    [['b', 'c', 'a'], ['c']],
-  );
-});

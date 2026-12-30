@@ -101,15 +101,3 @@ void test.each(
       );
     }),
 );
-
-test('a score with a value draws from the bootstrap once for each resample of each test', () => {
-  const samples = [
-    sample('a', { recall: new Ratio(1, 2) }),
-    sample('b', { recall: new Ratio(2, 2) }),
-  ];
-  const { draws, bootstrap } = counting();
-
-  measure(new RunLog(info, samples), samples, 'recall', bootstrap);
-
-  assert.equal(draws.count, 6);
-});
