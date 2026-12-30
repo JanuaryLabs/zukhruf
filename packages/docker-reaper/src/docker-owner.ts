@@ -26,6 +26,7 @@ import { NamespacedContainer } from './namespaced-container.ts';
 import { ReaperWatch } from './reaper-watch.ts';
 import { reuseContainer } from './reuse-container.ts';
 import type { SharedContainer } from './shared-container.ts';
+import { startGuard } from './start-guard.ts';
 import {
   type ReaperOptions,
   likelySources,
@@ -300,10 +301,12 @@ export class DockerOwner implements Lease, AsyncDisposable {
   /** The lease of the owner, with a reaper that waits for its end, and the socket of that reaper. */
   async #hold(): Promise<{ lease: DockerLease; source: string }> {
     const ended = this.#ended.signal;
+    using guard = await startGuard(this.docker);
+    const labels = { ...this.#labels, ...guard.labels };
     const lease = await new DockerLeases({
       docker: this.docker,
       image: this.#images.lease,
-      labels: { ...this.#labels, [OWNER_LEASE_LABEL]: 'true' },
+      labels: { ...labels, [OWNER_LEASE_LABEL]: 'true' },
     }).hold({ signal: ended });
     addAbortListener(lease.signal, () => this.#lose(lease.signal.reason));
     const abandoning = addAbortListener(ended, () => lease.abandon());
@@ -311,7 +314,7 @@ export class DockerOwner implements Lease, AsyncDisposable {
       const reaper: ReaperOptions = {
         docker: this.docker,
         image: this.#images.reaper,
-        labels: this.#labels,
+        labels,
         owner: lease.id,
       };
       const first = await startReaper(
@@ -319,6 +322,7 @@ export class DockerOwner implements Lease, AsyncDisposable {
         likelySources(this.docker),
         ended,
       );
+      guard.release();
       new ReaperWatch(reaper, ended, this.#clock)
         .run(first)
         .catch((cause: unknown) =>

@@ -11,6 +11,9 @@ export const OWNER_LABEL = 'dev.zukhruf.docker-reaper.owner.v1';
  */
 export const OWNER_LEASE_LABEL = 'dev.zukhruf.docker-reaper.owner-lease.v1';
 
+/** On the lease and the reaper of an owner. Its value names the start that made them, for its guard (ADR 0005). */
+export const START_LABEL = 'dev.zukhruf.docker-reaper.start.v1';
+
 /** On a reaper. Its value is the id of the lease of its owner. It is not OWNER_LABEL, by which the reaper removes. */
 export const REAPER_LABEL = 'dev.zukhruf.docker-reaper.reaper.v1';
 

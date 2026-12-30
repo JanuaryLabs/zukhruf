@@ -6,11 +6,13 @@ import { test } from '@testrig/parameterized';
 import { ImageNotFoundError } from '@zukhruf/docker';
 
 import { DockerOwner, LeaseLostError } from './index.ts';
+import { engineOfItsOwn, skipOwnEngine } from './testing/engine-of-its-own.ts';
 import { engine } from './testing/engine.ts';
 import { IMAGES, SLEEP } from './testing/images.ts';
 import { OWNER_LABEL } from './testing/labels.ts';
 import { removeOutside } from './testing/objects.ts';
 import { owner } from './testing/owner-process.ts';
+import { relayTo } from './testing/relay.ts';
 import { aborted, left, nextLine } from './testing/waits.ts';
 
 describe('the end of a process', () => {
@@ -35,6 +37,36 @@ describe('the end of a process', () => {
     // Assert
     await left(scene, 0, t.signal);
   });
+
+  test(
+    'by SIGKILL while its first container is created, and not started, leaves nothing',
+    { skip: skipOwnEngine },
+    async (t) => {
+      // Arrange: on a shared engine, the reaper of another owner would remove it later.
+      await using scene = await engine(t.signal);
+      await using own = await engineOfItsOwn(scene, {}, t.signal);
+      await using relay = await relayTo(own.docker.host);
+      relay.keepBack('/containers/create');
+      await using child = await owner(
+        'await owner.labels();',
+        scene,
+        t.signal,
+        {
+          DOCKER_HOST: relay.host,
+        },
+      );
+      await relay.seen;
+      const states = (await own.containers()).map(({ State }) => State);
+
+      // Act
+      child.signal('SIGKILL');
+      await child.ended;
+
+      // Assert
+      assert.deepEqual(states, ['created']);
+      await left(own, 0, t.signal);
+    },
+  );
 
   test('comes by itself when its only work was a container, and leaves nothing', async (t) => {
     // Arrange

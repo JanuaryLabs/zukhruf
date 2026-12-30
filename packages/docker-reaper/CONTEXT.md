@@ -12,6 +12,10 @@ _Avoid_: run, session
 A container that removes what an ended owner left and the kernel does not end.
 _Avoid_: garbage collector, sweeper
 
+**Guard**:
+A process on the host that removes the containers of a start that ended before the reaper worked. It ends when the reaper answers.
+_Avoid_: watchdog, monitor
+
 **Orphan**:
 An object whose owner has no living lease any more. After a restart of the engine the lease of a dead owner can still run.
 _Avoid_: leak

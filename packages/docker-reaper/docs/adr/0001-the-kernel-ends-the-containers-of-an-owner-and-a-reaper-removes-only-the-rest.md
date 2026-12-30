@@ -1,5 +1,7 @@
 # The kernel ends the containers of an owner, and a reaper removes only the rest
 
+Superseded in part on 2026-12-30 (#12024) for a container that never started (Consequences): the reaper removes it once the reaper runs, and before that the guard of [ADR 0005](./0005-a-guard-on-the-host-removes-what-a-killed-start-created-and-never-started.md) does.
+
 Status: Accepted 2026-12-22 (backlog #5785). `DockerOwner.container()` is built: items 1 and 5, `firstProcess` of item 2, and `signal` with `LeaseLostError` of item 4. So is the reaper of items 2 to 4, which starts with the owner and removes what it left. A new reaper for a living owner (item 3) is built too.
 
 Decision-makers: the session of 2026-12-22, from the probes below. Ezz decided on 2026-12-22 that containers of one process do not see each other ("keep it strict"), that a live process may lose its objects when its connection is cut ("Yes, fail with the reason"), and that `container()` returns the created container. The owner ruled on 2026-11-18 that a lifetime ends when a connection closes, never by a timer.
