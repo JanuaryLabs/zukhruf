@@ -21,12 +21,12 @@ const leaseState = (id: string, environment: NodeJS.ProcessEnv = process.env) =>
     },
   ).run();
 
-/** A container of the shape of a lease that no exec holds. */
-function container(docker: Docker, run: string) {
+/** A container of the shape of a lease, whose `holder` label says what holds it. */
+function container(docker: Docker, run: string, holder: string) {
   return docker.containers.create({
     Image: IMAGE,
     Cmd: ['sleep', 'infinity'],
-    Labels: { [`${LEASE_LABEL}.test`]: run, [LEASE_LABEL]: 'exec' },
+    Labels: { [`${LEASE_LABEL}.test`]: run, [LEASE_LABEL]: holder },
   });
 }
 
@@ -58,7 +58,16 @@ void test.each(
         'that runs with no exec, as a restart of the engine leaves the one of a dead owner',
       state: 'dead',
       arrange: async (docker: Docker, run: string) => {
-        const created = await container(docker, run);
+        const created = await container(docker, run, 'exec');
+        await created.start();
+        return created;
+      },
+    },
+    {
+      lease: 'that something else than an exec holds',
+      state: 'living',
+      arrange: async (docker: Docker, run: string) => {
+        const created = await container(docker, run, '');
         await created.start();
         return created;
       },
