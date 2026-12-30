@@ -17,8 +17,9 @@ export const skipOwnEngine =
     : skip;
 
 /**
- * A dockerd in a container of its own. Its socket is in `directory`, by default
- * a new one that goes with the engine.
+ * A dockerd with live-restore in a container of its own. `kill()` ends only the
+ * daemon, and the containers on it run on. Its socket is in `directory`, by
+ * default a new one that goes with the engine.
  */
 export async function engineOfItsOwn(
   { docker, labels, withProcess }: Scene,
@@ -49,23 +50,22 @@ export async function engineOfItsOwn(
     },
   });
   await container.start();
+  const run = async (script: string) => {
+    const { exitCode, output } = await container.exec(
+      { Cmd: ['sh', '-c', script] },
+      { signal },
+    );
+    assert.equal(exitCode, 0, output);
+  };
   const socket = `unix://${mount}/docker.sock`;
-  const { exitCode, output } = await container.exec(
-    {
-      Cmd: [
-        'sh',
-        '-c',
-        `
-      dockerd --group ${process.getgid?.() ?? 0} --host ${socket} > /tmp/engine.log 2>&1 &
+  const boot = () =>
+    run(`
+      dockerd --live-restore --group ${process.getgid?.() ?? 0} --pidfile /run/engine.pid --host ${socket} > /tmp/engine.log 2>&1 &
       until docker --host ${socket} info > /dev/null 2>&1; do
         kill -0 $! || { cat /tmp/engine.log; exit 1; }
         sleep 0.1
-      done`,
-      ],
-    },
-    { signal },
-  );
-  assert.equal(exitCode, 0, output);
+      done`);
+  await boot();
   const inner = stack.use(
     await Docker.connect({
       clock: globalThis,
@@ -80,6 +80,13 @@ export async function engineOfItsOwn(
     host: container,
     containers: (): Promise<ContainerSummary[]> =>
       inner.containers.list({ all: true }),
+    boot,
+    kill: () =>
+      run(`
+        pid=$(cat /run/engine.pid)
+        kill -9 $pid
+        while kill -0 $pid 2> /dev/null; do sleep 0.05; done
+        rm -f /run/engine.pid`),
     [Symbol.asyncDispose]: () => disposal.disposeAsync(),
   };
 }

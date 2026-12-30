@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { describe, test } from 'node:test';
+import { describe } from 'node:test';
+
+import { test } from '@zukhruf/parameterized-test';
 
 import { DockerOwner } from './index.ts';
 import { engineOfItsOwn, skipOwnEngine } from './testing/engine-of-its-own.ts';
@@ -34,6 +36,21 @@ async function throwawayEngine(signal: AbortSignal) {
     [Symbol.asyncDispose]: () => disposal.disposeAsync(),
   };
 }
+
+const WAYS = [
+  [
+    'the reaper',
+    async (_step: AsyncDisposable, mine: DockerOwner) =>
+      mine[Symbol.asyncDispose](),
+  ],
+  [
+    'the disposal',
+    async (step: AsyncDisposable, mine: DockerOwner) => {
+      await step[Symbol.asyncDispose]();
+      await mine[Symbol.asyncDispose]();
+    },
+  ],
+] as const;
 
 describe('a folder of the host', { skip: skipOwnEngine }, () => {
   test('goes after a SIGKILL of its process, and what its links name and its sibling stay', async (t) => {
@@ -159,35 +176,37 @@ describe('a folder of the host', { skip: skipOwnEngine }, () => {
     assert.deepEqual(await at.steps(), []);
   });
 
-  test('goes through the reaper with no content of what is mounted in it or of what it links to', async (t) => {
-    // Arrange
-    await using at = await throwawayEngine(t.signal);
-    const mine = new DockerOwner({
-      ...at,
-      images: IMAGES,
-      clock: globalThis,
-    });
-    await mine.folder('/srv/test/mounted');
-    const linked = await mine.folder('/srv/test/linked');
-    await at.host(`
+  void test.each(WAYS, ([way, undo]) =>
+    test(`goes through ${way} with no content of what is mounted in it or of what it links to`, async (t) => {
+      // Arrange
+      await using at = await throwawayEngine(t.signal);
+      const mine = new DockerOwner({
+        ...at,
+        images: IMAGES,
+        clock: globalThis,
+      });
+      const mounted = await mine.folder('/srv/test/mounted');
+      const linked = await mine.folder('/srv/test/linked');
+      await at.host(`
         mkdir -p /srv/kept /srv/test/mounted/disk
         touch /srv/kept/file
         chmod 000 /srv/kept
         mount --bind /srv/kept /srv/test/mounted/disk
         ln -s ../kept /srv/test/linked`);
 
-    // Act
-    await linked[Symbol.asyncDispose]();
-    await mine[Symbol.asyncDispose]();
+      // Act
+      await linked[Symbol.asyncDispose]();
+      await undo(mounted, mine);
 
-    // Assert
-    await left(at, 0, t.signal);
-    assert.equal(
-      await at.host('ls -A /srv/test; stat -c %a /srv/kept; ls -A /srv/kept'),
-      '0\nfile\n',
-    );
-    assert.deepEqual(await at.steps(), []);
-  });
+      // Assert
+      await left(at, 0, t.signal);
+      assert.equal(
+        await at.host('ls -A /srv/test; stat -c %a /srv/kept; ls -A /srv/kept'),
+        '0\nfile\n',
+      );
+      assert.deepEqual(await at.steps(), []);
+    }),
+  );
 
   test('that is missing, or whose parent is, is done for the reaper, which makes nothing', async (t) => {
     // Arrange

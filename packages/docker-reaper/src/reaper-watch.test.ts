@@ -5,12 +5,13 @@ import { ImageNotFoundError } from '@zukhruf/docker';
 import { test } from '@zukhruf/parameterized-test';
 
 import { DockerOwner, LeaseLostError } from './index.ts';
-import { engine } from './testing/engine.ts';
-import { SLEEP } from './testing/images.ts';
+import { engine, skip } from './testing/engine.ts';
+import { IMAGES, SLEEP } from './testing/images.ts';
 import { OWNER_LABEL } from './testing/labels.ts';
 import { removeOutside } from './testing/objects.ts';
 import { CREATE_EACH_KIND, STAY, owner } from './testing/owner-process.ts';
 import { findReaper, nextReaper, reaperImage } from './testing/reapers.ts';
+import { relayTo } from './testing/relay.ts';
 import { aborted, left, nextLine, objectsLeft } from './testing/waits.ts';
 
 describe('a reaper that ends while its owner lives', () => {
@@ -36,6 +37,84 @@ describe('a reaper that ends while its owner lives', () => {
     await objectsLeft(scene, [], t.signal);
     await left(scene, 0, t.signal);
   });
+
+  test('because its events broke is started again by the engine, and has no successor', async (t) => {
+    // Arrange
+    await using scene = await engine(t.signal);
+    await using mine = new DockerOwner({
+      ...scene,
+      images: IMAGES,
+      clock: globalThis,
+    });
+    const reaper = await findReaper(scene.docker, await mine.labels());
+
+    // Act
+    await reaper.exec({ Cmd: ['killall', 'docker'] });
+    while (((await reaper.inspect()).RestartCount ?? 0) === 0)
+      t.signal.throwIfAborted();
+    while ((await reaper.inspect()).State?.Status !== 'running')
+      t.signal.throwIfAborted();
+
+    // Assert
+    const again = await findReaper(scene.docker, await mine.labels());
+    assert.equal(again.id, reaper.id);
+    await left(scene, 2, t.signal);
+  });
+
+  test(
+    'after it ran for 10 s begins the count of the failures again',
+    { skip },
+    async (t) => {
+      // Arrange
+      const pauses: number[] = [];
+      let now = 0;
+      const clock = {
+        setTimeout: (callback: () => void, ms: number) => {
+          pauses.push(ms);
+          return setTimeout(callback);
+        },
+        clearTimeout: (timer: NodeJS.Timeout) => {
+          clearTimeout(timer);
+        },
+        performance: { now: () => now },
+      };
+      await using scene = await engine(t.signal);
+      await using relay = await relayTo(scene.docker.host);
+      await using docker = await relay.connect();
+      await using mine = new DockerOwner({
+        docker,
+        images: IMAGES,
+        labels: scene.labels,
+        clock,
+      });
+      const Labels = await mine.labels();
+      const reapers = [(await findReaper(scene.docker, Labels)).id];
+      const limit = AbortSignal.any([t.signal, mine.signal]);
+      /** Removes the last reaper after it ran for `ran` ms, and waits for the next one. */
+      const replace = async (ran: number) => {
+        const last = reapers.at(-1) ?? '';
+        // The owner counts from here: it waits for the end of this reaper.
+        await relay.sent(
+          `/containers/${last}/wait?condition=not-running`,
+          limit,
+        );
+        now += ran;
+        await removeOutside(scene.docker, last);
+        reapers.push(
+          (await nextReaper(scene.docker, Labels, reapers, limit)).id,
+        );
+      };
+
+      // Act
+      for (const ran of [9_999, 9_999, 10_000, 9_999, 9_999])
+        await replace(ran);
+
+      // Assert: three early ends in a row would end the owner.
+      assert.deepEqual(pauses, [1_000, 2_000, 1_000, 2_000]);
+      assert.equal(mine.signal.aborted, false);
+      assert.deepEqual(await mine.labels(), Labels);
+    },
+  );
 
   test('and whose successor fails three times in a row ends the owner with the reason', async (t) => {
     // Arrange

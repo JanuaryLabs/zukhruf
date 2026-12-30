@@ -1,4 +1,4 @@
-import { once } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import { type Socket, connect as connectSocket, createServer } from 'node:net';
 import { join } from 'node:path';
 
@@ -6,15 +6,16 @@ import { Latch } from '@zukhruf/async';
 import { Docker } from '@zukhruf/docker';
 import { TemporaryFiles } from '@zukhruf/fs';
 
-type Hold = 'request' | 'answer';
+type Hold = 'request' | 'answer' | 'output';
 
 /**
  * A relay to the engine's Unix socket. From `keepBack(marker)` on, it keeps
  * back what the engine sends on each connection whose client sent `marker`,
  * before or after the call, and also the end of that connection, until
- * `pass()`. With `hold: 'request'`, the engine gets the request only at
- * `pass()`, also when its client is gone by then. `seen` resolves when the
- * engine has sent such an answer, or the client such a request.
+ * `pass()`. With `hold: 'output'`, the first chunk still passes: it is the
+ * answer that opens an attach. With `hold: 'request'`, the engine gets the
+ * request only at `pass()`, also when its client is gone by then. `seen`
+ * resolves when the engine has sent such an answer, or the client such a request.
  * Its socket is in `directory`, by default a new one that goes with the relay.
  */
 export async function relayTo(engineHost: string, directory?: string) {
@@ -26,6 +27,8 @@ export async function relayTo(engineHost: string, directory?: string) {
   const seen = new Latch();
   const passed = new Latch();
   const sockets = new Set<Socket>();
+  const requests = new Set<() => string>();
+  const arrivals = new EventEmitter();
   // An attach with no input ends its side at once, and the output still comes.
   const server = createServer({ allowHalfOpen: true }, (client) => {
     const target = connectSocket(new URL(engineHost).pathname);
@@ -37,13 +40,17 @@ export async function relayTo(engineHost: string, directory?: string) {
       });
     }
     let sent = '';
+    let opened = false;
+    requests.add(() => sent);
     const isKept = () => markers.keys().some((marker) => sent.includes(marker));
     const holds = (kind: Hold) =>
       markers
         .entries()
         .some(([marker, hold]) => hold === kind && sent.includes(marker));
+    const opens = () => !opened && holds('output');
     client.on('data', (chunk: Buffer) => {
       sent += chunk.toString('latin1');
+      arrivals.emit('request');
       if (!holds('request')) {
         target.write(chunk);
         return;
@@ -52,7 +59,8 @@ export async function relayTo(engineHost: string, directory?: string) {
       void passed.wait().then(() => target.write(chunk));
     });
     target.on('data', (chunk: Buffer) => {
-      if (!isKept()) {
+      if (!isKept() || opens()) {
+        opened = isKept();
         client.write(chunk);
         return;
       }
@@ -84,7 +92,15 @@ export async function relayTo(engineHost: string, directory?: string) {
     keepBack: (marker: string, hold: Hold = 'answer') =>
       void markers.set(marker, hold),
     seen: seen.wait(),
+    /** Resolves when a client has sent `marker`, before or after the call. */
+    async sent(marker: string, signal: AbortSignal) {
+      while (![...requests].some((request) => request().includes(marker)))
+        await once(arrivals, 'request', { signal });
+    },
     pass: () => passed.open(),
     [Symbol.asyncDispose]: () => disposal.disposeAsync(),
   };
 }
+
+/** Only the attach to a reaper has no input. */
+export const REAPER_ATTACH = 'stdin=0';
