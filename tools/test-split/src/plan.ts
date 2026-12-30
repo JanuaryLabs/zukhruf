@@ -71,7 +71,7 @@ export type Machine =
 export interface Time {
   /** The wall time of its process less its wait for a permit. */
   readonly wall: number;
-  /** The CPU time of its process and of the processes that it waited for. */
+  /** The CPU time of its process, of the processes that it waited for and of the containers that it had for itself. */
   readonly cpu: number;
 }
 
