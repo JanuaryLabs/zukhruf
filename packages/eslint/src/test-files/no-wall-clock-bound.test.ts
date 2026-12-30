@@ -82,7 +82,7 @@ test('no-wall-clock-bound reports a loop that stops at a time, and an assertion 
         errors: [{ messageId: 'assertion' }],
       },
       {
-        // packages/testing teardown: another unit, and a read from a variable.
+        // A teardown: another unit, and a read from a variable.
         code: `const endedAt = Date.now(); const seconds = (endedAt - mtimeMs) / 1000; assert.ok(seconds >= 250 && seconds <= 250 + 60);`,
         errors: [{ messageId: 'assertion' }],
       },

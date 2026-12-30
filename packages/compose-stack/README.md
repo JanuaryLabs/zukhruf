@@ -4,7 +4,7 @@ Run an app's own Docker Compose files as a throwaway stack, and reach only what 
 
 Each start is a Compose project of its own: its own network, its own volumes and a random name, so many stacks run at the same time on one engine. The stack goes with its disposal, and also when the process is killed. What you get back has no way into a service: no shell, no files, no log lines and no port that the Compose files do not publish. So a test that holds a stack can only test the app as a black box.
 
-The package is a primitive beside [`@zukhruf/docker`](../docker/README.md). It does not depend on `@zukhruf/testing` and knows no database, no test runner and no app.
+The package is a primitive beside [`@zukhruf/docker`](../docker/README.md). It does not depend on a `@testrig` package and knows no database, no test runner and no app.
 
 The words in these documents have one meaning each. See the glossary in [CONTEXT.md](./CONTEXT.md).
 
@@ -83,7 +83,7 @@ A `depends_on` with `required: false` to a service whose profile is off does not
 A stack can use a server that many stacks share, such as one database server for a whole test run. Name the container, and the services reach it under that name:
 
 ```ts
-await using orders = await postgres.database(); // of @zukhruf/testing/postgres
+await using orders = await postgres.database(); // of @testrig/postgres
 
 await using stack = await stacks.start({
   logDirectory,
@@ -101,12 +101,12 @@ The caller makes the database and drops it. `await using` disposes in reverse or
 
 ## Run an emulator that no registry has
 
-Each service of a stack is in a Compose file. A package can ship the build folder of an image, and then the file builds it, as it builds the app. The test issuer of [`@zukhruf/testing`](../testing/README.md) is one:
+Each service of a stack is in a Compose file. A package can ship the build folder of an image, and then the file builds it, as it builds the app. The test issuer of [`@testrig/oidc`](https://github.com/ezzabuzaid/testrig/tree/main/packages/oidc) is one:
 
 ```yaml
 services:
   issuer.localhost:
-    build: ../node_modules/@zukhruf/testing/dist/oidc/issuer.image
+    build: ../node_modules/@testrig/oidc/dist/issuer.image
     environment:
       OIDC_ISSUER_CONFIG: >-
         {

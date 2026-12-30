@@ -165,7 +165,7 @@ async function generatedWorkspace(signal: AbortSignal) {
         '@nx/eslint-plugin',
         'eslint',
         '@zukhruf/eslint',
-        '@zukhruf/testing',
+        '@testrig/postgres',
         'vite',
         '@typescript/native',
         '@types/node',

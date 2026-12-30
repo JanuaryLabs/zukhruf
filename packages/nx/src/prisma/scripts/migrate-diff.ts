@@ -7,7 +7,7 @@
 // follows the `provider` of the schema's datasource block (ADR 0018):
 // - postgresql: Prisma never creates the shadow database, so this script sets
 //   SHADOW_CONNECTION_STRING, which the generated config reads, to a new,
-//   empty database of @zukhruf/testing/postgres, and drops it after the diff.
+//   empty database of @testrig/postgres, and drops it after the diff.
 // - sqlite: with no shadow URL, Prisma replays the migrations on an in-memory
 //   SQLite database, so this script sets nothing and starts no database.
 import { glob, readFile } from 'node:fs/promises';
@@ -72,9 +72,9 @@ class SqliteShadow implements Shadow {
 
 const shadows: Record<string, () => Promise<Shadow>> = {
   postgresql: async () => {
-    // Imported here: @zukhruf/testing is an optional peer, and a repo whose
+    // Imported here: @testrig/postgres is an optional peer, and a repo whose
     // db packages all use SQLite need not install it.
-    const { Postgres } = await import('@zukhruf/testing/postgres');
+    const { Postgres } = await import('@testrig/postgres');
     return new PostgresShadow(
       await new Postgres({ environment: process.env }).database(),
     );

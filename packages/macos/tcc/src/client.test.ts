@@ -10,12 +10,12 @@ import {
 import { join } from 'node:path';
 import { describe } from 'node:test';
 
+import { waitFor } from '@testrig/eventually';
 import { test } from '@testrig/parameterized';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 import { Launchd } from '@zukhruf/launchd';
 import { Command, ExitError } from '@zukhruf/process';
-import { waitFor } from '@zukhruf/testing/async';
 
 import { Client } from './index.ts';
 

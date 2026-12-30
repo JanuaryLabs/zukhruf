@@ -2,13 +2,13 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 
+import { waitFor } from '@testrig/eventually';
 import { TestClock } from 'pg-boss';
 
 import { Latch, untilAborted } from '@zukhruf/async';
 import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { Command } from '@zukhruf/process';
-import { waitFor } from '@zukhruf/testing/async';
 
 import { SqliteJobQueue } from './index.ts';
 import type { WorkOptions } from './job-queue.ts';

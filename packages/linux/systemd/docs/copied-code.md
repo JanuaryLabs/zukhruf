@@ -4,7 +4,7 @@ The Rule of Three counts places, not packages. A fix in one copy goes into each 
 
 ## The image of a test server under a tag that hashes its recipe (test helper)
 
-**`serverImage` in `packages/testing/src/databases/sqlserver.ts` → `OidcIssuer.image` in `packages/testing/src/oidc/oidc-issuer.ts` → `imageRecipe` and `machineImage` in `packages/linux/systemd/src/testing/machine.ts`.**
+**`serverImage` in `packages/sqlserver/src/sqlserver.ts` of the testrig repo → `OidcIssuer.image` in `packages/oidc/src/index.ts` of the testrig repo → `imageRecipe` and `machineImage` in `packages/linux/systemd/src/testing/machine.ts`.**
 Each one reads a Dockerfile, hashes it, pulls the base and builds through `testbed.image()` under `<name>:<hash>`, with the first 12 characters of a SHA-256. A new recipe thus gives a new tag, because `testbed.image()` never builds a tag that the engine has. In `machine.ts`, `imageRecipe` reads and hashes, and `machineImage` pulls and builds. `scripts/images.ts` takes the same recipe and builds the same tags with `docker buildx bake` before the tests, as `.github/actions/sqlserver-image` does for SQL Server. What differs:
 
 | Place            | What the hash covers                                    | The base images that it pulls                            | Platform                               |

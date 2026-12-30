@@ -20,7 +20,7 @@ When the first process of a process namespace ends, the kernel kills each proces
 
 ## Considered Options
 
-- **Keep the objects of a live process whose connection was cut, as today** ([testing ADR 0022](../../../testing/docs/adr/0022-a-reaper-starts-again-after-a-restart-of-its-engine-and-removes-itself-at-its-end.md)). The reaper must then end the containers with requests again, and wait for some time to tell a cut from a death.
+- **Keep the objects of a live process whose connection was cut, as today** ([testing ADR 0022](https://github.com/JanuaryLabs/zukhruf/blob/705926f4d0c1f793cd61012de3be677f74182dcb/packages/testing/docs/adr/0022-a-reaper-starts-again-after-a-restart-of-its-engine-and-removes-itself-at-its-end.md)). The reaper must then end the containers with requests again, and wait for some time to tell a cut from a death.
 - **A reaper for every container, as today and as Ryuk of Testcontainers does.** Each end is a set of requests to an engine that can be slow at that moment.
 - **One lease for all containers of the owner.** One lease container less for each container, and 10 Postgres started in 173 to 209 ms in place of 279 to 307 ms. But one container can then signal another and read its environment. Ezz refused it as the default.
 - **The namespace of a lease with no way out.** Images with s6 or systemd do not start in it.

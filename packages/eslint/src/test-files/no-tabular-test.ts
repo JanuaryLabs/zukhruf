@@ -77,12 +77,10 @@ const GLOBALS = new Set([
   'URLSearchParams',
 ]);
 /**
- * Where test support is declared: `src/testing` of a package, `@zukhruf/testing`
- * as installed and as its source in this workspace, and `TemporaryFiles` of
- * `@zukhruf/fs`. A value of such a type is a fixture, not the result of an act.
+ * Where test support is declared: `src/testing` of a package, each `@testrig`
+ * package, and `TemporaryFiles` of `@zukhruf/fs`. A value of such a type is a fixture, not the result of an act.
  */
-const TEST_SUPPORT =
-  /\/src\/testing\/|\/packages\/testing\/|@zukhruf\/testing|temporary-files/i;
+const TEST_SUPPORT = /\/src\/testing\/|@testrig\/|temporary-files/i;
 /** The declaration files of the standard library, which declare built-in classes such as `Map`. */
 const STANDARD_LIBRARY = /\/node_modules\/typescript\/lib\//;
 

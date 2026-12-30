@@ -5,11 +5,12 @@ import { createInterface } from 'node:readline';
 import { describe, test } from 'node:test';
 import type { TestContext } from 'node:test';
 
+import { waitFor } from '@testrig/eventually';
+
 import { SqliteElection } from '@zukhruf/election';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { Server } from '@zukhruf/net';
 import { NodeCommand, type NodeProcess } from '@zukhruf/process';
-import { waitFor } from '@zukhruf/testing/async';
 
 import { callerSource, journalOf } from './testing/caller.ts';
 import { directorySocket } from './testing/directory-socket.ts';

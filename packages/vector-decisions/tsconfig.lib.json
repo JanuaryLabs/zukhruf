@@ -21,9 +21,6 @@
       "path": "../database/tsconfig.lib.json"
     },
     {
-      "path": "../testing/tsconfig.lib.json"
-    },
-    {
       "path": "../sqlite/open/tsconfig.lib.json"
     }
   ]

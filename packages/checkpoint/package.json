@@ -51,13 +51,14 @@
   },
   "devDependencies": {
     "@testrig/parameterized": "^0.1.3",
+    "@testrig/postgres": "^0.1.4",
+    "@testrig/sqlserver": "^0.1.4",
     "@types/mssql": "^12.3.2",
     "@types/pg": "^8.23.1",
     "@zukhruf/fs": "^0.8.70",
     "@zukhruf/process": "^0.8.70",
     "@zukhruf/schema-drift": "^0.8.70",
     "@zukhruf/sqlite-open": "^0.8.70",
-    "@zukhruf/testing": "^0.8.70",
     "mssql": "^12.8.5",
     "pg": "^8.23.1"
   }

@@ -9,13 +9,13 @@ import { describe, test } from 'node:test';
 import { Worker } from 'node:worker_threads';
 
 import { createClock } from '@sinonjs/fake-timers';
+import { waitFor } from '@testrig/eventually';
 
 import { Latch, untilAborted } from '@zukhruf/async';
 import { SqliteElection } from '@zukhruf/election';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { Mutex } from '@zukhruf/mutex';
 import { SocketStore as MutexSocketStore } from '@zukhruf/mutex/socket';
-import { waitFor } from '@zukhruf/testing/async';
 
 import { SingleFlight } from './index.ts';
 import {

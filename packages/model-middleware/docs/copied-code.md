@@ -102,7 +102,7 @@ The seven shapes moved to `redactSecrets` of `@zukhruf/errors` (#11324), and [it
 **The Postgres and SQL Server databases that `src/store.test.ts` builds for a store.** Strike 2 (#9097). Backlog #9159 extracts them at a third place.
 
 - Places: the `engines` table and the `servers` table of `src/store.test.ts`.
-- Same: each starts the engine of `@zukhruf/testing` (`Postgres` or `SqlServer`), builds a `NodePostgresQueryable` over its pool or a `MssqlDataSource` over its config, and gives a `PostgresDatabase` or `SqlServerDatabase` with the schema `app`.
+- Same: each starts the engine of its `@testrig` package (`Postgres` or `SqlServer`), builds a `NodePostgresQueryable` over its pool or a `MssqlDataSource` over its config, and gives a `PostgresDatabase` or `SqlServerDatabase` with the schema `app`.
 - Different: `servers` keeps the queryable to lock the store's table from a second session and to count the statements that wait for a lock; `engines` gives the old table's shape and its rows.
 
 ## The guard of an object

@@ -2,10 +2,9 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 
+import { waitFor } from '@testrig/eventually';
+import { Mysql, type MysqlPool, mysqlPool } from '@testrig/mysql';
 import mysql from 'mysql2/promise';
-
-import { waitFor } from '@zukhruf/testing/async';
-import { Mysql, type MysqlPool, mysqlPool } from '@zukhruf/testing/mysql';
 
 import { Mutex } from '../../index.ts';
 import { uniqueKey } from '../../testing/contract/keys.ts';

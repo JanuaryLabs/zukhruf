@@ -537,9 +537,13 @@ jobs:
         continue-on-error: true
         uses: $/.github/actions/sqlserver-image
 
-      # As npm links a workspace's own package.
-      - name: Link the package
-        run: mkdir -p node_modules/@zukhruf && ln -s ../../packages/testing node_modules/@zukhruf/testing
+      # The version of the lockfile, alone: the job needs no other package.
+      - name: Unpack the package
+        run: |
+          version="$(node -p "require('./package-lock.json').packages['node_modules/@testrig/sqlserver'].version")"
+          mkdir -p node_modules/@testrig/sqlserver
+          npm pack "@testrig/sqlserver@$version" --pack-destination "$RUNNER_TEMP"
+          tar -xzf "$RUNNER_TEMP"/testrig-sqlserver-*.tgz --strip-components=1 -C node_modules/@testrig/sqlserver
 
       - name: Prepare the image
         uses: $/.github/actions/sqlserver-image

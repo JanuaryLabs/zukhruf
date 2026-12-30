@@ -12,9 +12,10 @@ import {
 import { join } from 'node:path';
 import { test } from 'node:test';
 
+import { waitFor } from '@testrig/eventually';
+
 import { TemporaryFiles } from '@zukhruf/fs';
 import { Command, ExitError } from '@zukhruf/process';
-import { waitFor } from '@zukhruf/testing/async';
 
 import { hookedGit, installHook } from './testing/hooked-repository.ts';
 import { repository } from './testing/pre-push-repository.ts';

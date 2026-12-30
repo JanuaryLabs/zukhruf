@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { setImmediate } from 'node:timers/promises';
 
+import { waitFor } from '@testrig/eventually';
 import { test } from '@testrig/parameterized';
+import { Postgres } from '@testrig/postgres';
+import { SqlServer } from '@testrig/sqlserver';
 import { embedMany, wrapEmbeddingModel } from 'ai';
 import { MockEmbeddingModelV4 } from 'ai/test';
 
@@ -14,9 +17,6 @@ import { SchemaDriftError } from '@zukhruf/schema-drift';
 import { MssqlDataSource } from '@zukhruf/sql/mssql';
 import { NodePostgresQueryable } from '@zukhruf/sql/pg';
 import { open } from '@zukhruf/sqlite-open';
-import { waitFor } from '@zukhruf/testing/async';
-import { Postgres } from '@zukhruf/testing/postgres';
-import { SqlServer } from '@zukhruf/testing/sqlserver';
 
 import { ModelCacheStore, embeddingCacheMiddleware } from './index.ts';
 

@@ -2,8 +2,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 
 import { test } from '@testrig/parameterized';
-
-import { TypeScriptConsumer } from '@zukhruf/testing/typescript';
+import { TypeScriptConsumer } from '@testrig/typescript';
 
 // The test target builds dist first, so the host reads the declarations that
 // npm ships.

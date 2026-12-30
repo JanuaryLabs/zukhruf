@@ -11,6 +11,8 @@ import { setImmediate } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 
 import { createClock } from '@sinonjs/fake-timers';
+import { TestClock } from '@testrig/clock';
+import { waitFor } from '@testrig/eventually';
 import { describe, test } from '@testrig/parameterized';
 
 import {
@@ -33,8 +35,6 @@ import {
   type SqliteJobQueueOptions,
 } from '@zukhruf/sqlite-queue';
 import { SqliteJobQueueThread } from '@zukhruf/sqlite-queue/thread';
-import { waitFor } from '@zukhruf/testing/async';
-import { TestClock } from '@zukhruf/testing/clock';
 
 import {
   DeprecatedRevisionError,

@@ -5,6 +5,7 @@ import {
   type ImageModelV4,
   type TranscriptionModelV4,
 } from '@ai-sdk/provider';
+import { TestClock } from '@testrig/clock';
 import { test } from '@testrig/parameterized';
 import {
   embed,
@@ -28,7 +29,6 @@ import {
 } from 'ai/test';
 
 import { Latch } from '@zukhruf/async';
-import { TestClock } from '@zukhruf/testing/clock';
 
 import {
   decisionTimeoutMiddleware,

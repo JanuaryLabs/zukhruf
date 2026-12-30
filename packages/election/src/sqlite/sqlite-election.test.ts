@@ -10,6 +10,7 @@ import { join, sep } from 'node:path';
 import { describe } from 'node:test';
 
 import { createClock } from '@sinonjs/fake-timers';
+import { waitFor } from '@testrig/eventually';
 import { test } from '@testrig/parameterized';
 
 import { untilAborted } from '@zukhruf/async';
@@ -18,7 +19,6 @@ import {
   TemporaryFiles,
 } from '@zukhruf/fs';
 import { NodeCommand } from '@zukhruf/process';
-import { waitFor } from '@zukhruf/testing/async';
 
 import { NetworkDirectoryError, SqliteElection, type Term } from '../index.ts';
 

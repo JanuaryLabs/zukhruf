@@ -1,6 +1,6 @@
 # The plugin gives the test target to each project root that owns node:test files
 
-Amended on 2026-12-23 (#5785) for the reason of the default `timeout` of 300 s. A test process holds no reaper of a run any more ([ADR 0060 of `@zukhruf/testing`](../../../testing/docs/adr/0060-what-a-test-process-creates-on-an-engine-belongs-to-its-docker-owner.md)), so that step of 60 s left the sum. The limit stays: 180 s for the start of the slowest server, and 120 s for the test and the steps that have no bound of their own.
+Amended on 2026-12-23 (#5785) for the reason of the default `timeout` of 300 s. A test process holds no reaper of a run any more ([ADR 0060 of `@zukhruf/testing`](https://github.com/ezzabuzaid/testrig/blob/main/packages/containers/docs/adr/0060-what-a-test-process-creates-on-an-engine-belongs-to-its-docker-owner.md)), so that step of 60 s left the sum. The limit stays: 180 s for the start of the slowest server, and 120 s for the test and the steps that have no bound of their own.
 
 Superseded in part on 2026-11-30 (#6677) for the cache. The test target is cached, keyed by the Node version, the platform, the CPU type and the Docker engine ([ADR 0023](./0023-the-test-target-is-cached-keyed-by-node-platform-cpu-and-docker-engine.md)).
 

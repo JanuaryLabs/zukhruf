@@ -96,7 +96,7 @@ describe('no-app-code-import', () => {
         `import type { Billing } from '../testing/billing.ts';`,
         `import { x } from '../../testing/x.ts';`,
         `import { deep } from '../testing/fakes/deep.ts';`,
-        `import { TestClock } from '@zukhruf/testing/clock';`,
+        `import { TestClock } from '@testrig/clock';`,
         `import assert from 'node:assert/strict';`,
         `export const lazy = await import('./testing/lazy.ts');`,
         `export { assert, deep, stack, TestClock, x };`,

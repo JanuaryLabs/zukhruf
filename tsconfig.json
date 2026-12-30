@@ -15,9 +15,6 @@
       "path": "./packages/eslint"
     },
     {
-      "path": "./packages/testing"
-    },
-    {
       "path": "./packages/single-flight"
     },
     {

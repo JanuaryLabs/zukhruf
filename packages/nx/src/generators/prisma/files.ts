@@ -51,7 +51,7 @@ import { PrismaClient } from './prisma/client.ts';
 /**
  * A client on the Postgres adapter. It reads no environment and opens no pool
  * at import, so each caller passes its own connection string: the backend its
- * CONNECTION_STRING, and a test the database of @zukhruf/testing/postgres.
+ * CONNECTION_STRING, and a test the database of @testrig/postgres.
  */
 export function createPrisma(options: {
   connectionString: string;
@@ -66,7 +66,7 @@ export const testingTs = `import { hash } from 'node:crypto';
 import { glob, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 
-import { Postgres } from '@zukhruf/testing/postgres';
+import { Postgres } from '@testrig/postgres';
 import pg from 'pg';
 
 // src/ (development) and dist/ (default) each sit one level below the package

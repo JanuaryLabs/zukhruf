@@ -1,4 +1,6 @@
 import { Proxy, Timeout } from '@testrig/chaos';
+import type { DatabaseOptions } from '@testrig/postgres';
+import { SqlServer } from '@testrig/sqlserver';
 
 import type { Clock } from '@zukhruf/async';
 import { SqlServerDatabase } from '@zukhruf/database/sqlserver';
@@ -9,8 +11,6 @@ import type {
   SqlServerQueryable,
   SqlServerRow,
 } from '@zukhruf/sql/sqlserver';
-import type { DatabaseOptions } from '@zukhruf/testing/postgres';
-import { SqlServer } from '@zukhruf/testing/sqlserver';
 
 import { SqlServerStore } from '../../lock-stores/sqlserver/sqlserver-store.ts';
 import {

@@ -3,9 +3,8 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
+import { PromptfooFolder } from '@testrig/promptfoo';
 import { z } from 'zod';
-
-import { PromptfooFolder } from '@zukhruf/testing/promptfoo';
 
 import { RunLog, Totals } from '../index.ts';
 import { PromptfooCall, PromptfooSamples } from '../promptfoo/index.ts';

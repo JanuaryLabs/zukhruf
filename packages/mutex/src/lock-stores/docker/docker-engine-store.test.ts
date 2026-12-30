@@ -6,6 +6,9 @@ import { connect } from 'node:net';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
+import { DockerTestbed, forLogMessage } from '@testrig/containers';
+import { waitFor } from '@testrig/eventually';
+
 import { untilAborted } from '@zukhruf/async';
 import {
   ClientDisposedError,
@@ -14,8 +17,6 @@ import {
 } from '@zukhruf/docker';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { Command, ExitError, NodeCommand } from '@zukhruf/process';
-import { waitFor } from '@zukhruf/testing/async';
-import { DockerTestbed, forLogMessage } from '@zukhruf/testing/docker';
 
 import { LeaseLostError, Mutex } from '../../index.ts';
 import { hold } from '../../testing/hold.ts';
@@ -89,7 +90,7 @@ async function engine() {
 const holderSource = (namespace: string, key: string) => `
 	import { Docker } from ${JSON.stringify(import.meta.resolve('@zukhruf/docker'))};
 	import { Mutex } from ${JSON.stringify(new URL('../../index.ts', import.meta.url).href)};
-	import { DockerTestbed } from ${JSON.stringify(import.meta.resolve('@zukhruf/testing/docker'))};
+	import { DockerTestbed } from ${JSON.stringify(import.meta.resolve('@testrig/containers'))};
 	import { DockerEngineStore } from ${JSON.stringify(new URL('./index.ts', import.meta.url).href)};
 	setInterval(() => {}, 1000);
 	const docker = await Docker.connect({ clock: globalThis, environment: process.env });

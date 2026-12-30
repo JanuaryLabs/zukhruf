@@ -89,14 +89,6 @@ describe('a rule is silent in what owns the remedy it sends code to', () => {
         owned: 'src/declaration.ts',
         reported: ['packages/other/src/declaration.ts'],
       },
-      {
-        label: 'island/no-runtime-ddl in each file of @zukhruf/testing',
-        rule: island.rules['no-runtime-ddl'],
-        owner: '@zukhruf/testing',
-        code: ddl,
-        owned: 'src/databases/template.ts',
-        reported: ['packages/other/src/databases/template.ts'],
-      },
     ],
     ({ label, rule, owner, code, owned, reported }) =>
       test(`${label}, and reports the same code elsewhere`, async () => {

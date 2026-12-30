@@ -21,7 +21,7 @@ This is strike 7 of the Rule of Three (6 with targets), so the copies move into 
 
 npm has no maintained Nx inference plugin for Prettier. `@nx/prettier`, `nx-prettier`, `@nx-tools/nx-prettier`, `@nxkit/prettier` and `nx-plugin-prettier` do not exist, and `npm search "nx prettier plugin"` finds none.
 
-The package is `@zukhruf/nx`, the Nx part of the monorepo standard. The plugin is its area `./format`, so a workspace lists `@zukhruf/nx/format`. Each area has its own import path and the package has no root entry point, as in `@zukhruf/testing` ([ADR 0002](../../../testing/docs/adr/0002-each-area-has-its-own-import-path.md)). The second area is already counted: one `node:test` target, copied in 5 repos (#3328). The generators of the private `@factory/foundation` come later, when their own count is due. Lint stays in `@zukhruf/eslint`, and the Git hooks stay in `@zukhruf/git-hooks`.
+The package is `@zukhruf/nx`, the Nx part of the monorepo standard. The plugin is its area `./format`, so a workspace lists `@zukhruf/nx/format`. Each area has its own import path and the package has no root entry point, as in `@zukhruf/testing` ([ADR 0002](https://github.com/JanuaryLabs/zukhruf/blob/705926f4d0c1f793cd61012de3be677f74182dcb/packages/testing/docs/adr/0002-each-area-has-its-own-import-path.md)). The second area is already counted: one `node:test` target, copied in 5 repos (#3328). The generators of the private `@factory/foundation` come later, when their own count is due. Lint stays in `@zukhruf/eslint`, and the Git hooks stay in `@zukhruf/git-hooks`.
 
 ## Considered Options
 

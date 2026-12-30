@@ -138,7 +138,7 @@ A failure that no caller waits for is a process warning, in the shape of [root A
 | Consumer                        | How                                                                                                                                                     | Record              |
 | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
 | `@zukhruf/mutex`                | The claim of `DockerEngineStore`; the store adds the token and the heartbeat                                                                            | #8564, #3147, #6210 |
-| `@zukhruf/testing`              | The build lease of `DockerTestbed.image()` (`acquire`). Its other leases are those of `@zukhruf/docker-reaper`                                          | #8564, #9656        |
+| `@testrig/containers`           | The build lease of `DockerTestbed.image()` (`acquire`). Its other leases are those of `@zukhruf/docker-reaper`                                          | #8564, #9656        |
 | `@zukhruf/docker-reaper`        | A lease for each process, one for each of its containers, which runs in the process namespace of that lease, and one for each use of a shared container | #5785               |
 | `@deepagents/sandbox` (planned) | One build of a sandbox template at a time                                                                                                               | deepagents #9620    |
 

@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import { getTestContext } from 'node:test';
 
 import { createClock } from '@sinonjs/fake-timers';
+import { TestClock } from '@testrig/clock';
+import { waitFor } from '@testrig/eventually';
 import { describe, test } from '@testrig/parameterized';
 
 import { Latch } from '@zukhruf/async';
-import { waitFor } from '@zukhruf/testing/async';
-import { TestClock } from '@zukhruf/testing/clock';
 
 import { MutexWarning } from '../index.ts';
 import { MemoryStore } from '../lock-stores/memory/memory-store.ts';

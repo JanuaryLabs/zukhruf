@@ -113,7 +113,7 @@ const bunRunnerFiles = [
  * cache: `-- --test-random-seed=<n>`, which Nx hashes with the other args.
  * Every project gets the same command: a Docker test needs no tag, no
  * global setup and no `--test-force-exit`, because a test process of
- * `@zukhruf/testing` owns what it creates and exits by itself (ADR 0005). Its
+ * `@testrig/containers` owns what it creates and exits by itself (ADR 0005). Its
  * runner owns how many files start at once (Node's default in each run, and at
  * most os.availableParallelism() test files at once on the machine, ADR 0030)
  * and runs the tests of a file at the same time, so `flags` takes no
@@ -126,7 +126,7 @@ export const createNodes: CreateNodes<TestOptions> = [
   `{package.json,**/package.json,project.json,**/project.json,**/*.test.{ts,mts,cts,js,mjs},**/{vite,vitest}.config.{js,ts,mjs,mts,cjs,cts},${modFiles}}`,
   async (files, options, context) => {
     // The defaults of ADR 0004: the timeout of test.json, 300 s, is the sum of
-    // the readiness bounds of @zukhruf/testing that one test can pay in a row
+    // the readiness bounds of the @testrig databases that one test can pay in a row
     // (the reaper hold, 60 s, and the slowest server, SQL Server, 180 s) plus
     // 60 s for the test itself, and no repo adds a flag for each project.
     const { timeout = test.timeout, flags = [], bun = false } = options ?? {};

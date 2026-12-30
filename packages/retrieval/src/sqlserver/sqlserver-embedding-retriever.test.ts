@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 
 import { test } from '@testrig/parameterized';
+import { SqlServer } from '@testrig/sqlserver';
 import { MockEmbeddingModelV4 } from 'ai/test';
 
 import { MssqlDataSource } from '@zukhruf/sql/mssql';
-import { SqlServer } from '@zukhruf/testing/sqlserver';
 import { DimensionMismatchError } from '@zukhruf/vectors';
 
 import {

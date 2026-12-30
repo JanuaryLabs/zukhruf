@@ -341,12 +341,8 @@ function isNode(value: unknown): value is TSESTree.Node {
 
 // Applying a declaration is the job of @zukhruf/schema-drift (its ADR 0007)
 // and of @zukhruf/database, which provisions each store's declaration (root
-// ADR 0016), and @zukhruf/testing makes the databases of tests.
+// ADR 0016).
 export default scopedRule(
   eslintRule(rule),
-  outsidePackages([
-    '@zukhruf/database',
-    '@zukhruf/schema-drift',
-    '@zukhruf/testing',
-  ]),
+  outsidePackages(['@zukhruf/database', '@zukhruf/schema-drift']),
 );

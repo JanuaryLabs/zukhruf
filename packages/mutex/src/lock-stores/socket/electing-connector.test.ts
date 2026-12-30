@@ -8,13 +8,13 @@ import { describe, getTestContext, test } from 'node:test';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 
 import { createClock } from '@sinonjs/fake-timers';
+import { waitFor } from '@testrig/eventually';
 
 import { untilAborted } from '@zukhruf/async';
 import type { CampaignOptions, Term } from '@zukhruf/election';
 import { FileLock, TemporaryFiles } from '@zukhruf/fs';
 import { Server } from '@zukhruf/net';
 import { PipeAddress, PipeEndpoint } from '@zukhruf/pipes';
-import { waitFor } from '@zukhruf/testing/async';
 
 import { isRecord } from '../../shared/is-record.ts';
 import { linesOf } from '../../testing/lines-of.ts';

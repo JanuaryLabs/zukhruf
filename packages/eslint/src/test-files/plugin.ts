@@ -3,7 +3,6 @@ import type { ESLint } from 'eslint';
 import manifest from '../../package.json' with { type: 'json' };
 import type { Namespace } from '../presets.ts';
 import noAppCodeImport from './no-app-code-import.ts';
-import noAssertInRetryUntilReady from './no-assert-in-retry-until-ready.ts';
 import noBackingServiceImport from './no-backing-service-import.ts';
 import noCatchAllMswHandler from './no-catch-all-msw-handler.ts';
 import noCurrentDate from './no-current-date.ts';
@@ -48,7 +47,6 @@ export default {
     'no-own-wait-limit': noOwnWaitLimit,
     'no-global-test-mock': noGlobalTestMock,
     'no-monkey-patch': noMonkeyPatch,
-    'no-assert-in-retry-until-ready': noAssertInRetryUntilReady,
     'no-own-module-mock': noOwnModuleMock,
     'one-test-runner': oneTestRunner,
     'prefer-each': preferEach,

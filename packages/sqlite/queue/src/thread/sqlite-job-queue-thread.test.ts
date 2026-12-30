@@ -11,7 +11,9 @@ import {
 } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 
+import { waitFor } from '@testrig/eventually';
 import { it } from '@testrig/parameterized';
+import { Sqlite } from '@testrig/sqlite';
 import { type Clock, TestClock, systemClock } from 'pg-boss';
 
 import { Latch, untilAborted } from '@zukhruf/async';
@@ -23,8 +25,6 @@ import { SchemaDriftError } from '@zukhruf/schema-drift';
 import { SqliteDeclaration } from '@zukhruf/schema-drift/sqlite';
 import { QueueFullError } from '@zukhruf/sqlite-notify';
 import { SQLITE_BUSY, open, sqliteResultCode } from '@zukhruf/sqlite-open';
-import { waitFor } from '@zukhruf/testing/async';
-import { Sqlite } from '@zukhruf/testing/sqlite';
 
 import {
   DatabaseError,

@@ -1,4 +1,4 @@
-import type { Database } from '@zukhruf/testing/sqlserver';
+import type { Database } from '@testrig/sqlserver';
 
 import { isRecord } from '../../shared/is-record.ts';
 import type { Fixture } from '../contract/subject.ts';

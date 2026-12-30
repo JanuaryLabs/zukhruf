@@ -54,15 +54,15 @@ describe('no-backing-service-import', () => {
       {
         kind: 'fixture of a database or a container',
         packages: [
-          '@zukhruf/testing/docker',
-          '@zukhruf/testing/postgres',
-          '@zukhruf/testing/mysql',
-          '@zukhruf/testing/mariadb',
-          '@zukhruf/testing/sqlserver',
-          '@zukhruf/testing/clickhouse',
-          '@zukhruf/testing/sqlite',
-          '@zukhruf/testing/duckdb',
-          '@zukhruf/testing/bigquery',
+          '@testrig/containers',
+          '@testrig/postgres',
+          '@testrig/mysql',
+          '@testrig/mysql/mariadb',
+          '@testrig/sqlserver',
+          '@testrig/clickhouse',
+          '@testrig/sqlite',
+          '@testrig/duckdb',
+          '@testrig/bigquery',
         ],
       },
     ],
@@ -83,12 +83,12 @@ describe('no-backing-service-import', () => {
       }),
   );
 
-  test('the fixtures of @zukhruf/testing that give no service, and a package whose name only starts with a banned one, are not reported', async () => {
+  test('the packages of @testrig that give no service, and a package whose name only starts with a banned one, are not reported', async () => {
     // Act
     const lines = await reportedLines(RULE, 'apps/server/src/orders.test.ts', [
-      `export * from '@zukhruf/testing/async';`,
-      `export * from '@zukhruf/testing/clock';`,
-      `export * from '@zukhruf/testing/oidc';`,
+      `export * from '@testrig/eventually';`,
+      `export * from '@testrig/clock';`,
+      `export * from '@testrig/oidc';`,
       `export * from 'pg-connection-string';`,
     ]);
 

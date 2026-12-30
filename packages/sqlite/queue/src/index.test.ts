@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 
+import { waitFor } from '@testrig/eventually';
 import { type Job, TestClock } from 'pg-boss';
 
 import { Latch, untilAborted } from '@zukhruf/async';
@@ -10,7 +11,6 @@ import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { type Notification, Notifications } from '@zukhruf/sqlite-notify';
 import { WriteAheadLog, open } from '@zukhruf/sqlite-open';
-import { waitFor } from '@zukhruf/testing/async';
 
 import {
   type JobQueue,

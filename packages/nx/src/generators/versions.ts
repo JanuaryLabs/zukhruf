@@ -120,12 +120,21 @@ export const zukhrufPackages = [
   '@zukhruf/nx',
 ];
 
-const ownPackageJson = parseJson<{ version: string }>(
-  readFileSync(new URL('../../package.json', import.meta.url), 'utf-8'),
-);
+const ownPackageJson = parseJson<{
+  version: string;
+  devDependencies: { '@testrig/postgres': string };
+}>(readFileSync(new URL('../../package.json', import.meta.url), 'utf-8'));
 
 /**
  * The version of this package. nx release gives each public package of zukhruf
  * the same version, so it is also the version of each zukhruf package.
  */
 export const zukhrufVersion = ownPackageJson.version;
+
+/**
+ * The version of the packages of the testrig repo, which releases all of them
+ * at one: the pin that the NewestRelease step of zukhruf's pre-push hook moves.
+ */
+export const testrigVersion = ownPackageJson.devDependencies[
+  '@testrig/postgres'
+].replace(/^[~^]/, '');

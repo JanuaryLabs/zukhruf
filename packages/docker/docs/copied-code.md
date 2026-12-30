@@ -17,11 +17,11 @@ The `X-Registry-Auth` header is in two places of one package. This project count
 
 ## Found when copy-check began to read shipped code (2026-12-16)
 
-| Copy                                                                                                                                                                  | Source                                            | What changed                                               |
-| --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- | ---------------------------------------------------------- |
-| `standIn` and the test "an exec that ended with exit code 128 and no process in a container that runs gives exit code 128 and its output" in `src/output-end.test.ts` | The same in `src/exec.test.ts`                    | Nothing in the copied lines; the code around them differs. |
-| `standIn` in `src/output-framing.test.ts`                                                                                                                             | The same in `src/output-end.test.ts`              | Nothing in the copied lines; the code around them differs. |
-| `text` in `src/ssh-engine.ts`                                                                                                                                         | The same in `packages/testing/src/docker/host.ts` | Nothing.                                                   |
+| Copy                                                                                                                                                                  | Source                                                            | What changed                                               |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- | ---------------------------------------------------------- |
+| `standIn` and the test "an exec that ended with exit code 128 and no process in a container that runs gives exit code 128 and its output" in `src/output-end.test.ts` | The same in `src/exec.test.ts`                                    | Nothing in the copied lines; the code around them differs. |
+| `standIn` in `src/output-framing.test.ts`                                                                                                                             | The same in `src/output-end.test.ts`                              | Nothing in the copied lines; the code around them differs. |
+| `text` in `src/ssh-engine.ts`                                                                                                                                         | The same in `packages/containers/src/host.ts` of the testrig repo | Nothing.                                                   |
 
 ## The guard of a JSON object
 

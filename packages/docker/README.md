@@ -189,7 +189,7 @@ const published = await postgres.port(5432);
 
 The engine keeps a `DeviceRequests` entry at the create. On a host with no GPU, the start fails with `DockerEngineError` and 500.
 
-`container.port()` reads the binding of the container's port from an inspect. It gives `undefined` when the port is not published. An address that binds each interface (`0.0.0.0`, `::` or empty) gives the loopback address of the same family. On an SSH engine, the port is on the remote machine. `@zukhruf/testing` binds it to that machine's address, so a test connects there directly (its ADR 0049).
+`container.port()` reads the binding of the container's port from an inspect. It gives `undefined` when the port is not published. An address that binds each interface (`0.0.0.0`, `::` or empty) gives the loopback address of the same family. On an SSH engine, the port is on the remote machine. `@testrig/containers` binds it to that machine's address, so a test connects there directly (its ADR 0049).
 
 ## Find a container
 
@@ -753,11 +753,11 @@ Host box
   ServerAliveCountMax 2
 ```
 
-With `ControlMaster` and `ControlPath`, the clients share one SSH connection ([Share one SSH connection between processes](#share-one-ssh-connection-between-processes), df254574). The tests of a run share one, through `@zukhruf/testing`.
+With `ControlMaster` and `ControlPath`, the clients share one SSH connection ([Share one SSH connection between processes](#share-one-ssh-connection-between-processes), df254574). The tests of a run share one, through `@testrig/containers`.
 
 ## Parse a host
 
-A program that opens its own SSH connection to an engine host needs the host in two parts. `ssh` takes the destination, and OpenSSH refuses a path in an `ssh://` destination. The engine socket is the path. `parseHost(host)` splits the host as the client and the connection helper of the Docker CLI split it (`src/host.ts`, 71eed15b). `@zukhruf/testing` uses it to give `ssh -G` the destination of an `ssh://` host (`src/docker/host.ts`).
+A program that opens its own SSH connection to an engine host needs the host in two parts. `ssh` takes the destination, and OpenSSH refuses a path in an `ssh://` destination. The engine socket is the path. `parseHost(host)` splits the host as the client and the connection helper of the Docker CLI split it (`src/host.ts`, 71eed15b). `@testrig/containers` uses it to give `ssh -G` the destination of an `ssh://` host (`src/host.ts`).
 
 The result is a `ParsedHost`. Its `kind` is `'unix'`, `'npipe'` or `'ssh'`. An `ssh://` host gives an `SshHost`, whose `socketPath` is `undefined` when the host has no path: then the Docker CLI on the server selects the engine socket. A host that is not `unix://`, `npipe://` or `ssh://`, such as `tcp://`, throws `UnsupportedHostError` (`src/errors.ts`):
 
@@ -1471,7 +1471,7 @@ The package leads. Each repository below changes to fit it, with no adapter. Eac
 
 | Repository                               | Change                                                                                                                                                                        | Backlog      |
 | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------ |
-| `@zukhruf/testing/docker`                | Done: rebuilt on the package. `reuse()` is `DockerOwner.reuse()` of `@zukhruf/docker-reaper`, which uses `createOrGet()`. Handles are owned or found.                         | #2752        |
+| `@testrig/containers`                    | Done: rebuilt on the package. `reuse()` is `DockerOwner.reuse()` of `@zukhruf/docker-reaper`, which uses `createOrGet()`. Handles are owned or found.                         | #2752        |
 | `@deepagents/context` sandbox            | Done: `createOrGet()` for named sandboxes, the files API in place of base64 in arguments, container processes in place of two streams, status codes in place of stderr checks | #2760        |
 | `@deepagents/toolbox`, `convert-to-gguf` | Done: `find()` and `exec()`, `containers.run()`                                                                                                                               | #2761        |
 | sdk-it `e2e/docker.ts`                   | Done: removal                                                                                                                                                                 | #2764        |

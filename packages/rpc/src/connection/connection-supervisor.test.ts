@@ -3,12 +3,12 @@ import type { ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { describe } from 'node:test';
 
+import { TestClock } from '@testrig/clock';
+import { waitFor } from '@testrig/eventually';
 import { test } from '@testrig/parameterized';
 
 import { Latch, untilAborted } from '@zukhruf/async';
 import { NodeCommand } from '@zukhruf/process';
-import { waitFor } from '@zukhruf/testing/async';
-import { TestClock } from '@zukhruf/testing/clock';
 
 import { ChildProcessConnection } from '../channel/child-process-connection.ts';
 import { WorkerConnection } from '../channel/worker-connection.ts';

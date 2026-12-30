@@ -5,6 +5,7 @@ import { getTestContext } from 'node:test';
 import { setImmediate as afterPendingReactions } from 'node:timers/promises';
 
 import { createClock } from '@sinonjs/fake-timers';
+import { waitFor } from '@testrig/eventually';
 import { describe, test } from '@testrig/parameterized';
 
 import {
@@ -15,7 +16,6 @@ import {
   untilAborted,
 } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
-import { waitFor } from '@zukhruf/testing/async';
 
 import {
   LeaderElection,

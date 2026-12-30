@@ -3,11 +3,11 @@ import { copyFile, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe } from 'node:test';
 
+import { waitFor } from '@testrig/eventually';
 import { test } from '@testrig/parameterized';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 import { Command } from '@zukhruf/process';
-import { waitFor } from '@zukhruf/testing/async';
 
 import { PowerHelper } from './index.ts';
 

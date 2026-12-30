@@ -10,8 +10,8 @@
   },
   "devDependencies": {
     "@hono/node-server": "^2.1.6",
+    "@testrig/eventually": "^0.1.4",
     "@zukhruf/fs": "*",
-    "@zukhruf/process": "*",
-    "@zukhruf/testing": "*"
+    "@zukhruf/process": "*"
   }
 }

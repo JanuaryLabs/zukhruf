@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { PromptfooFolder } from '@testrig/promptfoo';
 import {
   type AfterAllExtensionHookContext,
   type EvaluateResult,
@@ -9,7 +10,6 @@ import {
 import { z } from 'zod';
 
 import { Linear, PercentileInterval } from '@zukhruf/statistics';
-import { PromptfooFolder } from '@zukhruf/testing/promptfoo';
 
 import { Bootstrap, type ModelCall, Ratio, RunLog } from '../index.ts';
 import type { Calls } from '../scoring/run-log.ts';

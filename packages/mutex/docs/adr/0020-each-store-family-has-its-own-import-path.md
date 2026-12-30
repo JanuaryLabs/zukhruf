@@ -23,7 +23,7 @@ Each import path also gives the errors that its lock stores throw. An error that
 ## Considered Options
 
 - **One entry point.** This was the behavior up to 0.3.39. Each user loads each lock store, and later each client of each lock store.
-- **An import path only for a lock store that needs another package.** Two rules would then decide where a lock store is. `@zukhruf/testing` gives each of its areas an import path ([its ADR 0002](../../../testing/docs/adr/0002-each-area-has-its-own-import-path.md)). One rule for each family is the same as that ADR.
+- **An import path only for a lock store that needs another package.** Two rules would then decide where a lock store is. `@zukhruf/testing` gives each of its areas an import path ([its ADR 0002](https://github.com/JanuaryLabs/zukhruf/blob/705926f4d0c1f793cd61012de3be677f74182dcb/packages/testing/docs/adr/0002-each-area-has-its-own-import-path.md)). One rule for each family is the same as that ADR.
 - **An entry in `package.json` for each family, written by hand or by a generator.** The pattern does the same with no entry for each family. A new family is a folder with an `index.ts`, and nothing more.
 - **A package for each lock store.** It is more to version and to release, for lock stores that share the core and the `remote` code. The `@zukhruf/testing` ADR 0002 refused this option for the same reason.
 

@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 
 import { test } from '@testrig/parameterized';
-
-import { Sqlite } from '@zukhruf/testing/sqlite';
+import { Sqlite } from '@testrig/sqlite';
 
 import { quoteIdentifier } from './index.ts';
 

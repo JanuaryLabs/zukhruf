@@ -45,7 +45,7 @@ import {
   settleRootDependencies,
   ssh2Scripts,
 } from '../root-dependencies.ts';
-import { appPackageVersions as versions, zukhrufVersion } from '../versions.ts';
+import { testrigVersion, appPackageVersions as versions } from '../versions.ts';
 import { workspaceScope } from '../workspace-scope.ts';
 import {
   type LocalDatabase,
@@ -258,7 +258,7 @@ export default async function prismaGenerator(
 
   settleRootDependencies(tree, before, {
     // The tests of a db package and of its backend take a database from it.
-    devDependencies: { '@zukhruf/testing': zukhrufVersion },
+    devDependencies: { '@testrig/postgres': testrigVersion },
     // @prisma/engines downloads the schema engine that migrate deploy runs.
     // The preinstall of prisma only checks the Node version.
     allowScripts: {
@@ -563,7 +563,7 @@ function writePackage(tree: Tree, identity: PackageIdentity): void {
     devDependencies: {
       '@types/pg': versions['@types/pg'],
       // src/testing.ts builds its template of the migrations with it.
-      '@zukhruf/testing': zukhrufVersion,
+      '@testrig/postgres': testrigVersion,
       prisma: versions.prisma,
     },
     nx: {

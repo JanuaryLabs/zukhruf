@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
+import { waitFor } from '@testrig/eventually';
 import { describe, test } from '@testrig/parameterized';
 
 import { TemporaryFiles, isErrno } from '@zukhruf/fs';
 import { NodeCommand } from '@zukhruf/process';
-import { waitFor } from '@zukhruf/testing/async';
 
 import { Mutex } from '../../mutex/mutex.ts';
 import { mutexUrl } from '../../testing/module-urls.ts';

@@ -6,11 +6,11 @@ import { fileURLToPath } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
 
 import { parseJson } from '@nx/devkit';
+import { waitFor } from '@testrig/eventually';
 import { test } from '@testrig/parameterized';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 import { Command } from '@zukhruf/process';
-import { waitFor } from '@zukhruf/testing/async';
 
 const pluginEntry = fileURLToPath(import.meta.resolve('@zukhruf/nx/test'));
 // The script that the test target runs, in `scripts/` next to the plugin.

@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 
+import { waitFor } from '@testrig/eventually';
 import { describe, test } from '@testrig/parameterized';
 
 import { Latch } from '@zukhruf/async';
 import { NodeCommand } from '@zukhruf/process';
-import { waitFor } from '@zukhruf/testing/async';
 
 import type { FifoLockStore } from '../mutex/lock-store.ts';
 import { Mutex } from '../mutex/mutex.ts';

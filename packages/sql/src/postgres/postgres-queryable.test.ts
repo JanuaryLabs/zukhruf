@@ -12,16 +12,16 @@ import { Readable } from 'node:stream';
 import { setImmediate } from 'node:timers/promises';
 import { Worker } from 'node:worker_threads';
 
+import { waitFor } from '@testrig/eventually';
 import { suite, test } from '@testrig/parameterized';
-import postgres from 'postgres';
-
-import { Latch, timeout, untilAborted } from '@zukhruf/async';
-import { waitFor } from '@zukhruf/testing/async';
 import {
   Postgres,
   type PostgresDatabase,
   postgresPool,
-} from '@zukhruf/testing/postgres';
+} from '@testrig/postgres';
+import postgres from 'postgres';
+
+import { Latch, timeout, untilAborted } from '@zukhruf/async';
 
 import { NodePostgresQueryable } from '../pg/index.ts';
 import {

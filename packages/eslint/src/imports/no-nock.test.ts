@@ -9,7 +9,7 @@ import {
 const RULE: RuleUnderTest = {
   id: 'zukhruf/no-nock',
   configs: ['zukhruf/base'],
-  message: /^Stub HTTP with msw; .*@zukhruf\/testing\/msw\./,
+  message: /^Stub HTTP with msw; .*@testrig\/msw\./,
 };
 
 // Each test starts processes of its own over a workspace of its own, so the

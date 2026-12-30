@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { SqlServer } from '@testrig/sqlserver';
+
 import { MssqlDataSource } from '@zukhruf/sql/mssql';
-import { SqlServer } from '@zukhruf/testing/sqlserver';
 
 import { SqlServerPassageStore } from '../sqlserver.ts';
 

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
 import type { Experimental_DecisionModelV4 as DecisionModel } from '@ai-sdk/provider';
+import { TestClock } from '@testrig/clock';
 import {
   type Experimental_DecisionModel,
   type Experimental_DecisionQuestion,
@@ -11,7 +12,6 @@ import {
 import { Experimental_DecisionMockModelV4 } from 'ai/test';
 
 import { untilAborted } from '@zukhruf/async';
-import { TestClock } from '@zukhruf/testing/clock';
 
 import { decisionBatchingMiddleware, wrapDecisionModel } from './index.ts';
 

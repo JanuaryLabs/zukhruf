@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 
+import { waitFor } from '@testrig/eventually';
 import { test } from '@testrig/parameterized';
+import { SqlServer } from '@testrig/sqlserver';
 
 import { MssqlDataSource } from '@zukhruf/sql/mssql';
-import { waitFor } from '@zukhruf/testing/async';
-import { SqlServer } from '@zukhruf/testing/sqlserver';
 
 import {
   FieldCollapse,

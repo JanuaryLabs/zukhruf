@@ -1,5 +1,5 @@
 name: Prepare the SQL Server image
-description: Builds the SQL Server image that the SqlServer of the installed @zukhruf/testing runs, with the GitHub Actions cache, so no test waits for the build. Other repositories use it as JanuaryLabs/zukhruf/.github/actions/sqlserver-image@main.
+description: Builds the SQL Server image that the SqlServer of the installed @testrig/sqlserver runs, with the GitHub Actions cache, so no test waits for the build. Other repositories use it as JanuaryLabs/zukhruf/.github/actions/sqlserver-image@main.
 
 runs:
   using: composite

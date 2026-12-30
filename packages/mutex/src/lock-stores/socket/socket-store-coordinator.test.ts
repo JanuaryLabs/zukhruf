@@ -7,11 +7,11 @@ import { join } from 'node:path';
 import { type TestContext, describe } from 'node:test';
 
 import { createClock } from '@sinonjs/fake-timers';
+import { waitFor } from '@testrig/eventually';
 import { test } from '@testrig/parameterized';
 
 import { type Clock, untilAborted } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
-import { waitFor } from '@zukhruf/testing/async';
 
 import { isRecord } from '../../shared/is-record.ts';
 import { directorySocket } from '../../testing/directory-socket.ts';

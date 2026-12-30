@@ -5,9 +5,10 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { stripVTControlCharacters } from 'node:util';
 
+import { waitFor } from '@testrig/eventually';
+
 import { TemporaryFiles } from '@zukhruf/fs';
 import { Command, ExitError } from '@zukhruf/process';
-import { waitFor } from '@zukhruf/testing/async';
 
 import { repository } from './testing/pre-push-repository.ts';
 import { toolPackages } from './testing/tool-packages.ts';

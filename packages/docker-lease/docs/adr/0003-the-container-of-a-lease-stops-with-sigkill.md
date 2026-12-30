@@ -2,7 +2,7 @@
 
 Status: Accepted 2026-12-22 (backlog #6210).
 
-Decision-makers: the session of 2026-12-22, from the measurement below and [testing ADR 0034](../../../testing/docs/adr/0034-a-reaper-stops-with-sigkill-the-signal-that-already-ended-it-at-each-stop.md), which decided the same for the reaper.
+Decision-makers: the session of 2026-12-22, from the measurement below and [testing ADR 0034](https://github.com/JanuaryLabs/zukhruf/blob/705926f4d0c1f793cd61012de3be677f74182dcb/packages/testing/docs/adr/0034-a-reaper-stops-with-sigkill-the-signal-that-already-ended-it-at-each-stop.md), which decided the same for the reaper.
 
 The first process of a lease is `sh`, which has no handler for SIGTERM. The kernel does not give SIGTERM to a first process with no handler. So a stop of the engine waits its 10 s for each lease and then sends SIGKILL.
 

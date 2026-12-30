@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { type TestContext, describe } from 'node:test';
 import { aborted } from 'node:util';
 
+import { waitFor } from '@testrig/eventually';
 import { test } from '@testrig/parameterized';
 
 import { Latch, untilAborted } from '@zukhruf/async';
@@ -10,7 +11,6 @@ import type { FencedLease } from '@zukhruf/fencing';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { Server } from '@zukhruf/net';
 import { NodeCommand } from '@zukhruf/process';
-import { waitFor } from '@zukhruf/testing/async';
 
 import { LeaseLostError, type LockHandle, Mutex } from '../../index.ts';
 import { isRecord } from '../../shared/is-record.ts';

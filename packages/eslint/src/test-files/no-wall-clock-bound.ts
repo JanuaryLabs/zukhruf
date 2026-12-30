@@ -173,7 +173,7 @@ function assertedTrue(call: AstNode): unknown {
  * notices a dead client when it does, and a loaded runner does everything late.
  * A loop that stops at a time is a hand-written `waitFor`, and an assertion
  * that an elapsed time is below a number is a speed claim. Wait for the fact
- * with `waitFor` of `@zukhruf/testing/async` on `t.signal`, and run a timer of
+ * with `waitFor` of `@testrig/eventually` on `t.signal`, and run a timer of
  * your own on `createClock()`. A lower bound stays allowed, because load only
  * makes it more true. The rule follows variables in the same file. A time that
  * comes from another process, or from a property, is not seen.
@@ -187,7 +187,7 @@ const rule: Rule.RuleModule = {
     },
     schema: [],
     messages: {
-      loop: "This loop stops at a time on the real clock: use waitFor(() => { assert… }, { signal: t.signal }) from @zukhruf/testing/async, which ends at the test's limit.",
+      loop: "This loop stops at a time on the real clock: use waitFor(() => { assert… }, { signal: t.signal }) from @testrig/eventually, which ends at the test's limit.",
       assertion:
         'This assertion claims a speed on the real clock, and load breaks it: wait for the fact with waitFor(…, { signal: t.signal }), or run your own timer on createClock(). A lower bound stays allowed.',
     },

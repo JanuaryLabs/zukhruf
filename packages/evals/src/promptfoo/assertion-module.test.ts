@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { PromptfooFolder } from '@testrig/promptfoo';
 import { z } from 'zod';
-
-import { PromptfooFolder } from '@zukhruf/testing/promptfoo';
 
 import { Recall } from '../index.ts';
 import {

@@ -25,7 +25,7 @@ The clock and the environment are inputs. The package reads neither from its pro
 
 ## Considered Options
 
-- **`process.env` and `globalThis` as defaults.** The lint rules refuse both, and a test could not run two clients with two environments in one process ([testing ADR 0009](../../../testing/docs/adr/0009-a-test-never-changes-the-environment-of-its-process.md)).
+- **`process.env` and `globalThis` as defaults.** The lint rules refuse both, and a test could not run two clients with two environments in one process ([testing ADR 0009](https://github.com/JanuaryLabs/zukhruf/blob/705926f4d0c1f793cd61012de3be677f74182dcb/packages/testing/docs/adr/0009-a-test-never-changes-the-environment-of-its-process.md)).
 - **An optional environment, as in `@zukhruf/docker`.** Without it, `ssh -G` gets no `PATH` and no `HOME`, and the agent is never found. A silent empty environment gives a config that differs from the terminal's, so the input is required.
 - **Required inputs.** This option was selected.
 

@@ -10,11 +10,11 @@ import { join } from 'node:path';
 import { setInterval, setTimeout } from 'node:timers/promises';
 
 import { type Tree, parseJson, readJsonFile, updateJson } from '@nx/devkit';
+import { DockerTestbed, forLogMessage } from '@testrig/containers';
 import { test } from '@testrig/parameterized';
+import { Postgres } from '@testrig/postgres';
 
 import { TemporaryFiles } from '@zukhruf/fs';
-import { DockerTestbed, forLogMessage } from '@zukhruf/testing/docker';
-import { Postgres } from '@zukhruf/testing/postgres';
 
 import authGenerator from '../generators/auth/generator.ts';
 import libraryGenerator from '../generators/library/generator.ts';

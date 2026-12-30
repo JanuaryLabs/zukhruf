@@ -2,13 +2,13 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 
+import { waitFor } from '@testrig/eventually';
+import { Postgres, postgresPool } from '@testrig/postgres';
 import pg from 'pg';
 
 import { PostgresDatabase } from '@zukhruf/database/postgres';
 import { SchemaDriftError } from '@zukhruf/schema-drift';
 import { NodePostgresQueryable } from '@zukhruf/sql/pg';
-import { waitFor } from '@zukhruf/testing/async';
-import { Postgres, postgresPool } from '@zukhruf/testing/postgres';
 
 import { Mutex } from '../../index.ts';
 import { uniqueKey } from '../../testing/contract/keys.ts';

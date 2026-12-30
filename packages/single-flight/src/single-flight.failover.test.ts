@@ -6,13 +6,14 @@ import { createInterface } from 'node:readline';
 import { describe, test } from 'node:test';
 import type { TestContext } from 'node:test';
 
+import { TestClock } from '@testrig/clock';
+import { waitFor } from '@testrig/eventually';
+
 import { Latch, untilAborted } from '@zukhruf/async';
 import { SqliteElection } from '@zukhruf/election';
 import { TemporaryFiles, isErrno } from '@zukhruf/fs';
 import { Server } from '@zukhruf/net';
 import { NodeCommand, type NodeProcess } from '@zukhruf/process';
-import { waitFor } from '@zukhruf/testing/async';
-import { TestClock } from '@zukhruf/testing/clock';
 
 import { SingleFlight } from './index.ts';
 import { isRecord } from './shared/is-record.ts';

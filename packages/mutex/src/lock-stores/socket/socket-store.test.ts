@@ -4,11 +4,11 @@ import { join } from 'node:path';
 import { describe, test } from 'node:test';
 
 import { createClock } from '@sinonjs/fake-timers';
+import { waitFor } from '@testrig/eventually';
 
 import { untilAborted } from '@zukhruf/async';
 import { TemporaryFiles, isErrno } from '@zukhruf/fs';
 import { type Message, NodeCommand } from '@zukhruf/process';
-import { waitFor } from '@zukhruf/testing/async';
 
 import { Mutex } from '../../mutex/mutex.ts';
 import { directorySocket } from '../../testing/directory-socket.ts';

@@ -33,7 +33,7 @@ function callsOf(variable: Scope.Variable, member?: string): Rule.Node[] {
  * A server from msw's own `setupServer` sends an unmatched request to the
  * network unless the test passes the strict option, keeps no record of what it
  * answered, and stays open when a test forgets `close()`. `Msw` of
- * `@zukhruf/testing/msw` is always strict, records each request, and closes at
+ * `@testrig/msw` is always strict, records each request, and closes at
  * scope end. The rule follows the binding that `msw/node` exports, aliased or
  * through a namespace, so a `setupServer` from another module is not reported.
  */
@@ -42,12 +42,12 @@ const rule: Rule.RuleModule = {
     type: 'problem',
     docs: {
       description:
-        "Disallow msw's setupServer in tests; use Msw from @zukhruf/testing/msw",
+        "Disallow msw's setupServer in tests; use Msw from @testrig/msw",
     },
     schema: [],
     messages: {
       direct:
-        'Use `new Msw().intercept(...handlers)` from @zukhruf/testing/msw: it is always strict, records each request, and closes at scope end.',
+        'Use `new Msw().intercept(...handlers)` from @testrig/msw: it is always strict, records each request, and closes at scope end.',
     },
   },
   create(context) {

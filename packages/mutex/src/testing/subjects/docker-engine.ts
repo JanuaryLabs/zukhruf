@@ -3,11 +3,12 @@ import { once } from 'node:events';
 import { type Socket, connect, createServer } from 'node:net';
 import { join } from 'node:path';
 
+import { DockerTestbed } from '@testrig/containers';
+import type { DatabaseOptions } from '@testrig/postgres';
+
 import { Latch } from '@zukhruf/async';
 import { Docker } from '@zukhruf/docker';
 import { TemporaryFiles } from '@zukhruf/fs';
-import { DockerTestbed } from '@zukhruf/testing/docker';
-import type { DatabaseOptions } from '@zukhruf/testing/postgres';
 
 import { DockerEngineStore } from '../../lock-stores/docker/docker-engine-store.ts';
 import type { LockStore } from '../../mutex/lock-store.ts';
@@ -122,7 +123,7 @@ export function dockerEngineStore(location: string) {
   const store = docker.then(async (client) => {
     // Before the first claim: the labels come when the reaper of this process
     // answered on the engine of `client`, which removes what has them after
-    // this process ended (@zukhruf/testing ADR 0060).
+    // this process ended (@testrig/containers ADR 0060).
     const { Labels: labels } = await new DockerTestbed({
       environment,
     }).defaults();

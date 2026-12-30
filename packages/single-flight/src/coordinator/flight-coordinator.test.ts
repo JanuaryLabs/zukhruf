@@ -2,10 +2,11 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { describe, test } from 'node:test';
 
+import { TestClock } from '@testrig/clock';
+
 import { EpochExhaustedError, type TokenSource } from '@zukhruf/fencing';
 import { TemporaryFiles } from '@zukhruf/fs';
 import type { Connection, ConnectionEvents } from '@zukhruf/rpc';
-import { TestClock } from '@zukhruf/testing/clock';
 
 import { KeyLocks } from '../key-lock/key-locks.ts';
 import type { FlightResponse } from '../protocol/flight-protocol.ts';

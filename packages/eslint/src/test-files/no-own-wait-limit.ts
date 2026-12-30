@@ -110,7 +110,7 @@ function abortIsTheSubject(
  * breaks it, while a fact that never comes fails at the test's limit anyway.
  * So a wait in a test ends on `t.signal`: an event wait through
  * `untilAborted(promise, t.signal)`, a poll through `waitFor` of
- * `@zukhruf/testing/async`. The rule reports `waitFor` on a test context, which
+ * `@testrig/eventually`. The rule reports `waitFor` on a test context, which
  * takes no signal, every `settleWithin`, whose limit is a number even by
  * default, and `AbortSignal.timeout`. A test whose subject is the abort reads
  * the reason of its signal, and that `AbortSignal.timeout` stays allowed. A
@@ -132,7 +132,7 @@ const rule = ESLintUtils.RuleCreator.withoutDocs({
     schema: [],
     messages: {
       waitFor:
-        "This wait takes no signal, so it ends at a limit of its own: use waitFor(() => { assert… }, { signal: t.signal }) from @zukhruf/testing/async, which ends at the test's limit (the runner's --test-timeout).",
+        "This wait takes no signal, so it ends at a limit of its own: use waitFor(() => { assert… }, { signal: t.signal }) from @testrig/eventually, which ends at the test's limit (the runner's --test-timeout).",
       settleWithin:
         "settleWithin ends at a limit of its own: use untilAborted(promise, t.signal) from @zukhruf/async, which ends at the test's limit (the runner's --test-timeout).",
       signalTimeout:

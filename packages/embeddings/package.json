@@ -51,7 +51,6 @@
   "devDependencies": {
     "@zukhruf/fs": "^0.8.70",
     "@zukhruf/schema-drift": "^0.8.70",
-    "@zukhruf/sqlite-open": "^0.8.70",
-    "@zukhruf/testing": "^0.8.70"
+    "@zukhruf/sqlite-open": "^0.8.70"
   }
 }

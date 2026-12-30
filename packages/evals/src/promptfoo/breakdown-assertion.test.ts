@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { PromptfooFolder } from '@zukhruf/testing/promptfoo';
+import { PromptfooFolder } from '@testrig/promptfoo';
 
 test('a breakdown adds a named score for each group, weighted by its whole, and leaves the score and the pass of the test to the scorers', async (t) => {
   // Arrange

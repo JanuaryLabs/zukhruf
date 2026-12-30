@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { addAbortListener } from 'node:events';
 
+import { waitFor } from '@testrig/eventually';
 import { test } from '@testrig/parameterized';
+import { Postgres } from '@testrig/postgres';
 import type pg from 'pg';
 
 import { NodePostgresQueryable } from '@zukhruf/sql/pg';
 import type { PostgresQueryable, PostgresRow } from '@zukhruf/sql/postgres';
-import { waitFor } from '@zukhruf/testing/async';
-import { Postgres } from '@zukhruf/testing/postgres';
 
 import {
   FieldCollapse,

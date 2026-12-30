@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { PromptfooFolder } from '@testrig/promptfoo';
 import type { EvaluateSummaryV3 } from 'promptfoo';
-
-import { PromptfooFolder } from '@zukhruf/testing/promptfoo';
 
 import { Ratio, Recall, ScorerSet } from '../index.ts';
 import {

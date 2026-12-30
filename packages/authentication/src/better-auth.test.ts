@@ -3,6 +3,7 @@ import { createHmac } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 
+import { Postgres } from '@testrig/postgres';
 import {
   type BetterAuthOptions,
   type SecondaryStorage,
@@ -16,7 +17,6 @@ import {
 import type pg from 'pg';
 
 import { open } from '@zukhruf/sqlite-open';
-import { Postgres } from '@zukhruf/testing/postgres';
 
 import { totpReplayGuard } from './better-auth.ts';
 

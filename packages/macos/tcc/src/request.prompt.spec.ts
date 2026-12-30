@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { describe } from 'node:test';
 
+import { waitFor } from '@testrig/eventually';
 import { test } from '@testrig/parameterized';
 
 import { Command, ExitError } from '@zukhruf/process';
-import { waitFor } from '@zukhruf/testing/async';
 
 import {
   Accessibility,

@@ -766,10 +766,10 @@ const app142: AcceptedDifference[] = [
     'backlog #10381: bddea3f86 (the tests of a db package clone one migrated template) shipped no migration',
     {
       'packages/db/package.json': {
-        'devDependencies.@zukhruf/testing': [undefined, 'a version'],
+        'devDependencies.@testrig/postgres': [undefined, 'a version'],
       },
       'apps/backend/src/database.test.ts': {
-        'line "import { Postgres } from \'@zukhruf/testing/postgres\';"': [
+        'line "import { Postgres } from \'@testrig/postgres\';"': [
           'a line',
           undefined,
         ],
@@ -799,7 +799,7 @@ const app142: AcceptedDifference[] = [
         ],
       },
       'packages/db/src/index.test.ts': {
-        'line "import { Postgres } from \'@zukhruf/testing/postgres\';"': [
+        'line "import { Postgres } from \'@testrig/postgres\';"': [
           'a line',
           undefined,
         ],
@@ -857,7 +857,7 @@ const app142: AcceptedDifference[] = [
           undefined,
           'a line',
         ],
-        'line "import { Postgres } from \'@zukhruf/testing/postgres\';"': [
+        'line "import { Postgres } from \'@testrig/postgres\';"': [
           undefined,
           'a line',
         ],

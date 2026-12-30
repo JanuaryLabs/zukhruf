@@ -23,7 +23,6 @@ export const OWNERS = [
   '@zukhruf/shutdown',
   '@zukhruf/sql',
   '@zukhruf/sqlite-open',
-  '@zukhruf/testing',
 ] as const;
 
 export type Owner = (typeof OWNERS)[number];

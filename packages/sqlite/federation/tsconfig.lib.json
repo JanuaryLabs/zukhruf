@@ -15,9 +15,6 @@
       "path": "../../sql/tsconfig.lib.json"
     },
     {
-      "path": "../../testing/tsconfig.lib.json"
-    },
-    {
       "path": "../../fs/tsconfig.lib.json"
     }
   ]

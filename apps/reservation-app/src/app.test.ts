@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
+import { waitFor } from '@testrig/eventually';
+
 import { TemporaryFiles } from '@zukhruf/fs';
-import { waitFor } from '@zukhruf/testing/async';
 
 import { startReservationApp } from './testing/reservation-app.ts';
 

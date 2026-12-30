@@ -2,13 +2,13 @@ import assert from 'node:assert/strict';
 import type { DatabaseSync } from 'node:sqlite';
 
 import { test } from '@testrig/parameterized';
+import { Postgres } from '@testrig/postgres';
+import { SqlServer } from '@testrig/sqlserver';
 
 import { SchemaDriftError } from '@zukhruf/schema-drift';
 import { MssqlDataSource } from '@zukhruf/sql/mssql';
 import { NodePostgresQueryable } from '@zukhruf/sql/pg';
 import { open } from '@zukhruf/sqlite-open';
-import { Postgres } from '@zukhruf/testing/postgres';
-import { SqlServer } from '@zukhruf/testing/sqlserver';
 
 import type { Database, DatabaseTransaction } from './index.ts';
 import { PostgresDatabase } from './postgres.ts';

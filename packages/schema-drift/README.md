@@ -1024,9 +1024,9 @@ src/
   postgres.ts                         the ./postgres entry point
   postgres/postgres-statement.ts      the tokens, the checksum and the head of a statement or a comment
   postgres/postgres-declaration.ts    PostgresDeclaration
-  postgres/postgres-declaration.test.ts   the tests, on a real Postgres of @zukhruf/testing/postgres
+  postgres/postgres-declaration.test.ts   the tests, on a real Postgres of @testrig/postgres
   sqlserver.ts                        the ./sqlserver entry point
   sqlserver/sqlserver-statement.ts    the tokens, the checksum and the head of a statement
   sqlserver/sqlserver-declaration.ts  SqlServerDeclaration
-  sqlserver/sqlserver-declaration.test.ts the tests, on a real SQL Server of @zukhruf/testing/sqlserver
+  sqlserver/sqlserver-declaration.test.ts the tests, on a real SQL Server of @testrig/sqlserver
 ```

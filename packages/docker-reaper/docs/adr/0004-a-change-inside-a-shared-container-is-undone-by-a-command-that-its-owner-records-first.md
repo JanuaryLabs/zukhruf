@@ -2,7 +2,7 @@
 
 Status: Accepted 2026-12-22 (backlog #5785), as part of the paper that Ezz approved for the build. Built.
 
-Decision-makers: the session of 2026-12-22. It takes over the database records of [testing ADR 0032](../../../testing/docs/adr/0032-a-database-records-itself-before-it-is-created-and-the-reaper-drops-only-the-databases-that-its-run-recorded.md).
+Decision-makers: the session of 2026-12-22. It takes over the database records of [testing ADR 0032](https://github.com/JanuaryLabs/zukhruf/blob/705926f4d0c1f793cd61012de3be677f74182dcb/packages/testing/docs/adr/0032-a-database-records-itself-before-it-is-created-and-the-reaper-drops-only-the-databases-that-its-run-recorded.md).
 
 A test process creates a database in a Postgres that it shares. When the process is killed, the database stays, because the container lives on. The reaper of `@zukhruf/testing` knows how to drop a database of Postgres, MySQL, MariaDB and SQL Server, so its script imports the code of those four.
 

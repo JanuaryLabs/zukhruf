@@ -7,7 +7,7 @@ test('no-direct-msw-server', () => {
   typescriptRuleTester().run('no-direct-msw-server', rule, {
     valid: [
       {
-        code: `import { Msw } from '@zukhruf/testing/msw';\nawait using msw = new Msw().intercept(...handlers);`,
+        code: `import { Msw } from '@testrig/msw';\nawait using msw = new Msw().intercept(...handlers);`,
       },
       // A setupServer that msw/node did not export is something else.
       { code: `import { setupServer } from './server.ts';\nsetupServer();` },

@@ -244,7 +244,7 @@ void test.each(
       // destinations/sqlserver computed-dataset.test.ts:789.
       name: 'rows that add to a value declared outside the loop, a sequence of passes',
       code: [
-        `import { waitFor } from '@zukhruf/testing/async';`,
+        `import { waitFor } from '@testrig/eventually';`,
         `import { counts } from './counts.ts';`,
         `test('each pass loads the rows that the source gives now', async () => {`,
         `  const source = new FakeSource();`,

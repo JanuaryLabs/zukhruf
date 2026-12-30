@@ -5,9 +5,8 @@ import { findPackageJSON } from 'node:module';
 import { dirname, join, posix, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+import { DockerTestbed, forLogMessage } from '@testrig/containers';
 import { z } from 'zod';
-
-import { DockerTestbed, forLogMessage } from '@zukhruf/testing/docker';
 
 const Manifest = z.object({
   name: z.string(),

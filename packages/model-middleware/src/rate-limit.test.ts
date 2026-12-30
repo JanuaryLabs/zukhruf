@@ -8,6 +8,7 @@ import {
   type LanguageModelV4StreamPart,
   type TranscriptionModelV4,
 } from '@ai-sdk/provider';
+import { TestClock } from '@testrig/clock';
 import { test } from '@testrig/parameterized';
 import {
   embed,
@@ -36,7 +37,6 @@ import {
   SemaphoreSlim,
   TokenBucketRateLimiter,
 } from '@zukhruf/async';
-import { TestClock } from '@zukhruf/testing/clock';
 
 import {
   decisionRateLimitMiddleware,

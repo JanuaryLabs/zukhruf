@@ -3,12 +3,12 @@ import { chmod, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
 
+import { TestClock } from '@testrig/clock';
+import { waitFor } from '@testrig/eventually';
 import { test } from '@testrig/parameterized';
 
 import { poll, untilAborted } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
-import { waitFor } from '@zukhruf/testing/async';
-import { TestClock } from '@zukhruf/testing/clock';
 
 import { Manager } from './manager.ts';
 import { DEBIAN, RUNNER, runProgram, startMachine } from './testing/machine.ts';

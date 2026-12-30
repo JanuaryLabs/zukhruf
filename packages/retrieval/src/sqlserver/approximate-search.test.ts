@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 
 import { test } from '@testrig/parameterized';
+import { SqlServer } from '@testrig/sqlserver';
 
 import { MssqlDataSource } from '@zukhruf/sql/mssql';
 import { SqlServerError } from '@zukhruf/sql/sqlserver';
-import { SqlServer } from '@zukhruf/testing/sqlserver';
 
 import { ApproximateSearchUnavailableError } from '../index.ts';
 import {

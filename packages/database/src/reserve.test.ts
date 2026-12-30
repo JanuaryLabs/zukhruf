@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 
 import { test } from '@testrig/parameterized';
+import { Postgres } from '@testrig/postgres';
+import { SqlServer } from '@testrig/sqlserver';
 
 import { MssqlDataSource } from '@zukhruf/sql/mssql';
 import { NodePostgresQueryable } from '@zukhruf/sql/pg';
-import { Postgres } from '@zukhruf/testing/postgres';
-import { SqlServer } from '@zukhruf/testing/sqlserver';
 
 import { PostgresDatabase } from './postgres.ts';
 import type { SqliteDatabase } from './sqlite.ts';

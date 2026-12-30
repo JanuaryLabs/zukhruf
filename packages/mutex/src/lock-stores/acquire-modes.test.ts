@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict';
 
 import { createClock } from '@sinonjs/fake-timers';
+import { TestClock } from '@testrig/clock';
+import { waitFor } from '@testrig/eventually';
 import { describe, test } from '@testrig/parameterized';
-
-import { waitFor } from '@zukhruf/testing/async';
-import { TestClock } from '@zukhruf/testing/clock';
 
 import { Modes } from '../mutex/acquire-modes/modes.ts';
 import { Mutex } from '../mutex/mutex.ts';

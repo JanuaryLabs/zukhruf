@@ -9,6 +9,7 @@ import { createInterface } from 'node:readline';
 import { describe } from 'node:test';
 import type { TestContext } from 'node:test';
 
+import { waitFor } from '@testrig/eventually';
 import { test } from '@testrig/parameterized';
 
 import { Latch, untilAborted } from '@zukhruf/async';
@@ -16,7 +17,6 @@ import { FileLock, TemporaryFiles } from '@zukhruf/fs';
 import { Server } from '@zukhruf/net';
 import { NodeCommand } from '@zukhruf/process';
 import { UnchangedJournal, open } from '@zukhruf/sqlite-open';
-import { waitFor } from '@zukhruf/testing/async';
 
 import { SingleFlight } from './index.ts';
 import { ProtocolVersionError, SocketStore } from './socket/index.ts';

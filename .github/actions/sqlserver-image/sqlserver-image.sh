@@ -1,18 +1,20 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-package="$(node -p "path.dirname(require.resolve('@zukhruf/testing/package.json'))")" || {
-  echo "::error::@zukhruf/testing is not installed: run setup-workspace first"
+# A repo that has not moved to @testrig/sqlserver yet has it in @zukhruf/testing.
+package="$(node -p "path.dirname(require.resolve('@testrig/sqlserver/package.json'))" 2> /dev/null ||
+  node -p "path.dirname(require.resolve('@zukhruf/testing/package.json'))" 2> /dev/null)" || {
+  echo "::error::@testrig/sqlserver is not installed: run setup-workspace first"
   exit 1
 }
-# A published package holds the Dockerfile in dist, and zukhruf's own checkout in src.
+# A published package holds the Dockerfile in dist, and testrig's own checkout in src.
 dockerfile="$(find -L "$package/dist" "$package/src" -path '*/sqlserver-full-text-search.image/Dockerfile' -print -quit 2> /dev/null || true)"
 [ -n "$dockerfile" ] || {
   echo "::error::$package holds no Dockerfile of the SQL Server image"
   exit 1
 }
 
-# SqlServer looks for this tag (serverImage of @zukhruf/testing's sqlserver.ts).
+# SqlServer looks for this tag (serverImage of @testrig/sqlserver's sqlserver.ts).
 hash="$(sha256sum "$dockerfile" | cut -c1-12)"
 image="zukhruf-testing-sqlserver-fts:$hash"
 scope="sqlserver-fts-$hash"

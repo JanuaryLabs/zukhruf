@@ -70,9 +70,9 @@
   },
   "devDependencies": {
     "@testrig/parameterized": "^0.1.3",
+    "@testrig/postgres": "^0.1.4",
     "@zukhruf/process": "^0.8.70",
     "@zukhruf/sqlite-open": "^0.8.70",
-    "@zukhruf/testing": "^0.8.70",
     "better-auth": "1.7.30",
     "hono": "^5.0.3",
     "pg": "^8.23.1",

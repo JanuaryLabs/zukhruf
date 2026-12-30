@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 
+import { waitFor } from '@testrig/eventually';
+import { Mariadb, mariadbPool } from '@testrig/mysql/mariadb';
+import type { DatabaseOptions } from '@testrig/postgres';
 import mariadb, {
   type Pool,
   type PoolConfig,
@@ -7,9 +10,6 @@ import mariadb, {
 } from 'mariadb';
 
 import type { Clock } from '@zukhruf/async';
-import { waitFor } from '@zukhruf/testing/async';
-import { Mariadb, mariadbPool } from '@zukhruf/testing/mariadb';
-import type { DatabaseOptions } from '@zukhruf/testing/postgres';
 
 import {
   type MariadbSession,
@@ -32,7 +32,7 @@ import { serverAt, serverFixture, serverOf } from './server.ts';
 /**
  * The time limit of a one-try connect of these tests, the MariaDB server's own
  * `connect_timeout`: the same value as the MariaDB fixture of
- * `@zukhruf/testing` gives its own pools and connections (#6194). mariadb's
+ * `@testrig/mysql` gives its own pools and connections (#6194). mariadb's
  * default, 1000 ms, times the whole handshake, and over an ssh:// engine the
  * handshake costs about three round trips of the link.
  */

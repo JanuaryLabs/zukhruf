@@ -4,11 +4,11 @@ import { constants } from 'node:os';
 import { join } from 'node:path';
 import { describe } from 'node:test';
 
+import { waitFor } from '@testrig/eventually';
 import { test } from '@testrig/parameterized';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 import { Command, ExitError } from '@zukhruf/process';
-import { waitFor } from '@zukhruf/testing/async';
 
 import {
   type AgentJob,

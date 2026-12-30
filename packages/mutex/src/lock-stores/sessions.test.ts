@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 
 import { createClock } from '@sinonjs/fake-timers';
+import { waitFor } from '@testrig/eventually';
 import { describe, test } from '@testrig/parameterized';
 
 import { untilAborted } from '@zukhruf/async';
-import { waitFor } from '@zukhruf/testing/async';
 
 import { LeaseLostError } from '../index.ts';
 import { Mutex } from '../mutex/mutex.ts';

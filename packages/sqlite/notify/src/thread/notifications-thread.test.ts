@@ -15,7 +15,9 @@ import { pathToFileURL } from 'node:url';
 import { Worker } from 'node:worker_threads';
 
 import { createClock } from '@sinonjs/fake-timers';
+import { waitFor } from '@testrig/eventually';
 import { it } from '@testrig/parameterized';
+import { Sqlite } from '@testrig/sqlite';
 
 import { type Clock, untilAborted } from '@zukhruf/async';
 import { SqliteDatabase } from '@zukhruf/database/sqlite';
@@ -29,8 +31,6 @@ import {
   open,
   sqliteResultCode,
 } from '@zukhruf/sqlite-open';
-import { waitFor } from '@zukhruf/testing/async';
-import { Sqlite } from '@zukhruf/testing/sqlite';
 
 import {
   DisposedError,

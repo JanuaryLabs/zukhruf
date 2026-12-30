@@ -1,6 +1,6 @@
 # @zukhruf/async
 
-Helpers for code that waits for promises: `untilAborted` cancels a wait, `Latch` holds callers until something happened, `Future` gives callers the value or the failure of work that ends once, `Lock` lets one caller at a time do a thing, `SemaphoreSlim` lets a number of callers at a time do it, `TokenBucketRateLimiter` lets callers through at a rate, `SlidingWindowRateLimiter` lets at most a number of callers through in any window of time, `WaitGroup` waits until the work in flight is done, `RefCount` keeps the process alive only while work holds a handle, `Cond` wakes every caller that waits now, `delay` waits a fixed time on a clock, `timeout` stops a wait after a time on a clock, `poll` calls an attempt again until it gives a value, `Backoff` gives a longer wait before each retry, `ChangeWatcher` reads gauges again and again and tells which values changed, and `ErrGroup` runs works with a limit and stops them all at the first failure. Many packages of this workspace use them, for example `@zukhruf/mutex`, `@zukhruf/pool`, `@zukhruf/ssh` and `@zukhruf/testing`.
+Helpers for code that waits for promises: `untilAborted` cancels a wait, `Latch` holds callers until something happened, `Future` gives callers the value or the failure of work that ends once, `Lock` lets one caller at a time do a thing, `SemaphoreSlim` lets a number of callers at a time do it, `TokenBucketRateLimiter` lets callers through at a rate, `SlidingWindowRateLimiter` lets at most a number of callers through in any window of time, `WaitGroup` waits until the work in flight is done, `RefCount` keeps the process alive only while work holds a handle, `Cond` wakes every caller that waits now, `delay` waits a fixed time on a clock, `timeout` stops a wait after a time on a clock, `poll` calls an attempt again until it gives a value, `Backoff` gives a longer wait before each retry, `ChangeWatcher` reads gauges again and again and tells which values changed, and `ErrGroup` runs works with a limit and stops them all at the first failure. Many packages of this workspace use them, for example `@zukhruf/mutex`, `@zukhruf/pool` and `@zukhruf/ssh`.
 
 The words in these documents have one meaning each. See the glossary in [CONTEXT.md](./CONTEXT.md).
 
@@ -622,9 +622,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { createClock } from '@sinonjs/fake-timers';
+import { waitFor } from '@testrig/eventually';
 
 import { poll } from '@zukhruf/async';
-import { waitFor } from '@zukhruf/testing/async';
 
 test('a job that comes during the second wait', async (t) => {
   const clock = createClock();
@@ -647,7 +647,7 @@ test('a job that comes during the second wait', async (t) => {
 ```
 
 - `await clock.tickAsync(ms)` moves the time, and fires each timer that is due, in the order of their times.
-- `waitFor(() => assert.equal(clock.countTimers(), 1), { signal: t.signal })` of `@zukhruf/testing/async` waits until the code waits on the clock again. Use it after work that is real, for example a read of a file, before you move the time. Its waits run on real time, so the fake clock does not move them. The wait ends at the limit of the test, `t.signal`. Do not use `t.waitFor` of Node.js: it takes no signal, and `tests/no-own-wait-limit` of `@zukhruf/eslint` reports it in a test (88191b93, `packages/eslint/src/test-files/no-own-wait-limit.test.ts`). See [Waiting](../testing/README.md#waiting).
+- `waitFor(() => assert.equal(clock.countTimers(), 1), { signal: t.signal })` of `@testrig/eventually` waits until the code waits on the clock again. Use it after work that is real, for example a read of a file, before you move the time. Its waits run on real time, so the fake clock does not move them. The wait ends at the limit of the test, `t.signal`. Do not use `t.waitFor` of Node.js: it takes no signal, and `tests/no-own-wait-limit` of `@zukhruf/eslint` reports it in a test (88191b93, `packages/eslint/src/test-files/no-own-wait-limit.test.ts`). See [Waiting](https://github.com/ezzabuzaid/testrig#readme).
 - `clock.setSystemTime(time)` moves the wall clock and does not move `performance.now()`. A deadline does not move with the wall clock.
 - `createClock()` does not replace a global, so tests that run at the same time do not see each other's clock.
 - The type of the option is `Clock`. It has only the members that the wait calls: `setTimeout`, `clearTimeout` and `performance.now()`. `globalThis` and `createClock()` both have them.

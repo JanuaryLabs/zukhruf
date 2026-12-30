@@ -112,7 +112,6 @@
     "@zukhruf/fs": "^0.8.70",
     "@zukhruf/process": "^0.8.70",
     "@zukhruf/shadcn": "^0.8.70",
-    "@zukhruf/testing": "^0.8.70",
     "esbuild": "0.28.2",
     "npm-packlist": "^11.3.2"
   },

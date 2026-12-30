@@ -23,7 +23,7 @@ Twelve repositories write their CI by hand from a generated start. What a test t
 ## Considered options
 
 - **One reusable workflow that every repository calls.** Ruled out in #3344: a repository could not add its own steps without an input for each.
-- **The image of SQL Server in a registry.** Rejected in [ADR 0027 of `@zukhruf/testing`](../../packages/testing/docs/adr/0027-a-sql-server-with-full-text-search-runs-an-image-that-the-fixture-builds-on-the-engine-from-the-plain-image.md): a second release path, and the license of Microsoft's image.
+- **The image of SQL Server in a registry.** Rejected in [ADR 0027 of `@zukhruf/testing`](https://github.com/ezzabuzaid/testrig/blob/main/packages/sqlserver/docs/adr/0027-a-sql-server-with-full-text-search-runs-an-image-that-the-fixture-builds-on-the-engine-from-the-plain-image.md): a second release path, and the license of Microsoft's image.
 - **A Buildx container for the image build.** It needs a BuildKit image of its own, pinned in three places, and it became the builder of `docker compose build` too, which then found none of the engine's layers. The engine's own builder reads the GitHub Actions cache since Docker 29: 35 s against 60 s (run 51563080243).
 - **The check of git's tree in the test runner of `@zukhruf/nx`.** On a developer's machine other sessions change the same tree while the tests run, so the check would fail for their work.
 - **A machine count in place of a target time.** Most tools ask for a count. A push that changes one project then still pays for every machine.

@@ -244,8 +244,8 @@ export default defineConfig(
   },
   // pg-pool's end() resolves before the sockets of its clients close, so the
   // FORCE drop of a test database can end a session the pool still owns
-  // (#3305). A pool of a Postgres handle of @zukhruf/testing, or of its
-  // postgresPool, waits for every socket (testing ADR 0026).
+  // (#3305). A pool of a Postgres handle of @testrig/postgres, or of its
+  // postgresPool, waits for every socket (@testrig/containers ADR 0026).
   {
     files: ['packages/mutex/src/**/*.test.ts'],
     rules: {
@@ -255,13 +255,13 @@ export default defineConfig(
           selector:
             "NewExpression[callee.object.name='pg'][callee.property.name='Pool']",
           message:
-            'Take the pool from the database handle, `database.pool()`, or from postgresPool of @zukhruf/testing/postgres with `await using`: it ends once the server has no session of the pool, so the database can be dropped (#3305).',
+            'Take the pool from the database handle, `database.pool()`, or from postgresPool of @testrig/postgres with `await using`: it ends once the server has no session of the pool, so the database can be dropped (#3305).',
         },
         {
           selector:
             "ImportDeclaration[source.value='pg'] > ImportSpecifier[imported.name='Pool']",
           message:
-            'Take the pool from the database handle, `database.pool()`, or from postgresPool of @zukhruf/testing/postgres with `await using`, instead of a Pool of pg: it ends once the server has no session of the pool, so the database can be dropped (#3305).',
+            'Take the pool from the database handle, `database.pool()`, or from postgresPool of @testrig/postgres with `await using`, instead of a Pool of pg: it ends once the server has no session of the pool, so the database can be dropped (#3305).',
         },
       ],
     },
@@ -589,7 +589,7 @@ function moduleBoundaryRule(files, allow = []) {
       // Nx forbids a static import of a package that shipped code of the
       // project loads lazily, to keep it out of the first bundle. A test is
       // never bundled, so it imports such a package statically (#5743: the
-      // tests of @zukhruf/nx and the optional peer @zukhruf/testing).
+      // tests of @zukhruf/nx and the optional peer @testrig/postgres).
       ...(files === 'tests' && { checkDynamicDependenciesExceptions: ['.*'] }),
       depConstraints: [
         islandConstraint([]),

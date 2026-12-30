@@ -25,6 +25,7 @@ import {
   postJsonToApi,
 } from '@ai-sdk/provider-utils';
 import { createOpenRouter } from '@openrouter/ai-sdk-provider';
+import { TestClock } from '@testrig/clock';
 import { test } from '@testrig/parameterized';
 import {
   NoObjectGeneratedError,
@@ -44,7 +45,6 @@ import { MockEmbeddingModelV4, MockLanguageModelV4 } from 'ai/test';
 
 import { Latch } from '@zukhruf/async';
 import { report } from '@zukhruf/errors';
-import { TestClock } from '@zukhruf/testing/clock';
 
 import { timeoutMiddleware } from '../index.ts';
 import { ModelCallError, modelCallError } from './index.ts';

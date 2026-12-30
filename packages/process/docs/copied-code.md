@@ -91,7 +91,7 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 
 - Place: `CountedClock` in `src/testing/counted-clock.ts`, a class because tests of three files use it. No copy is left.
 - Its two copies were in `packages/async/src/sliding-window-rate-limiter.test.ts` and `packages/async/src/token-bucket-rate-limiter.test.ts`. They are gone since #11082: each only limited the number of timers of one long wait, so the test now fires at most 3 timers with `nextAsync()` of `createClock()` and checks the time of the grant.
-- Why it stays here: `TestClock` of `@zukhruf/testing` counts only the armed timers, and `@zukhruf/testing` depends on this package, so an import of it in a test here makes a build cycle, which the [root ADR 0001](../../../docs/adr/0001-zukhruf-is-a-layered-standard-library.md) forbids.
+- Why it stays here: `TestClock` of `@testrig/clock` counts only the armed timers. (When the copy was made, `TestClock` was in a package of this repo that depends on this one, a build cycle, which the [root ADR 0001](../../../docs/adr/0001-zukhruf-is-a-layered-standard-library.md) forbids.)
 
 ## Found when copy-check began to read shipped code (2026-12-16)
 

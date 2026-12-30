@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:net';
 
 import { createClock } from '@sinonjs/fake-timers';
+import { waitFor } from '@testrig/eventually';
 import { test } from '@testrig/parameterized';
+import { SqlServer } from '@testrig/sqlserver';
 
 import { type Clock, delay } from '@zukhruf/async';
 import { SqlServerDatabase } from '@zukhruf/database/sqlserver';
@@ -11,8 +13,6 @@ import {
   type SqlServerQueryable,
   quoteIdentifier,
 } from '@zukhruf/sql/sqlserver';
-import { waitFor } from '@zukhruf/testing/async';
-import { SqlServer } from '@zukhruf/testing/sqlserver';
 
 import { LeaseLostError, type LockHandle } from '../../index.ts';
 import { uniqueKey } from '../../testing/contract/keys.ts';

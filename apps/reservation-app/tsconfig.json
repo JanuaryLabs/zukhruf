@@ -17,13 +17,10 @@
       "path": "../../packages/fencing"
     },
     {
-      "path": "../../packages/testing"
-    },
-    {
-      "path": "../../packages/fs/tsconfig.json"
-    },
-    {
       "path": "../../packages/process"
+    },
+    {
+      "path": "../../packages/fs"
     }
   ]
 }

@@ -3,11 +3,11 @@ import { getTestContext } from 'node:test';
 import { setImmediate as drain } from 'node:timers/promises';
 
 import { createClock } from '@sinonjs/fake-timers';
+import { waitFor } from '@testrig/eventually';
 import { describe, test } from '@testrig/parameterized';
 
 // A backend is written against the package's public entry, as an outside author would.
 import { type Clock, Latch, delay } from '@zukhruf/async';
-import { waitFor } from '@zukhruf/testing/async';
 
 import { LeaderElection, LeaseLostError, TermWarning } from './index.ts';
 

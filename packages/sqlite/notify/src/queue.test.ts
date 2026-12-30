@@ -6,6 +6,7 @@ import { describe, test } from 'node:test';
 import { Worker } from 'node:worker_threads';
 
 import { createClock } from '@sinonjs/fake-timers';
+import { waitFor } from '@testrig/eventually';
 
 import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { FileLock, TemporaryFiles } from '@zukhruf/fs';
@@ -13,7 +14,6 @@ import { NoServerError, PipeAddress } from '@zukhruf/pipes';
 import { Command, ExitError } from '@zukhruf/process';
 import { WriteAheadLog, open } from '@zukhruf/sqlite-open';
 import { transaction } from '@zukhruf/sqlite-transaction';
-import { waitFor } from '@zukhruf/testing/async';
 
 import { Notifications } from './index.ts';
 import {

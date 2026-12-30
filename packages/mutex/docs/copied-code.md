@@ -73,10 +73,10 @@ Backlog #2899 extracts this code at a third place.
 
 **The connect limit of a MariaDB test (test helper).**
 
-- Places: `connectTimeout` in `packages/testing/src/databases/mariadb.ts` (not exported), and the exported `connectTimeout` in `packages/mutex/src/testing/subjects/mariadb.ts`, which `mariadb/mariadb-store.test.ts` imports.
+- Places: `connectTimeout` in `packages/mysql/src/mariadb.ts` of the testrig repo (not exported), and the exported `connectTimeout` in `packages/mutex/src/testing/subjects/mariadb.ts`, which `mariadb/mariadb-store.test.ts` imports.
 - Same: the value, 10 000 ms, the MariaDB server's own `connect_timeout`, and its reason: the `mariadb` driver's default, 1000 ms, times the whole handshake, and over an `ssh://` engine the handshake costs about three round trips of the link (#6194). Each connect puts it before the spread of its config, so a caller's `connectTimeout` wins.
 - Differs: the fixture gives it to its own pools, to the connection of its `KILL CONNECTION`, and to the `connectionString` of each `Mariadb` handle as the driver's URL option `?connectTimeout=10000` (`connectionStringOptions`, 8acaa57a). mutex gives it to its one-try `mariadb.createConnection` calls: five in the subject and two in `mariadb-store.test.ts`.
-- Why it stays: the owner chose not to export it from `@zukhruf/testing/mariadb` (#6194). A change to the value or its reason goes into both files. Backlog #6642 extracts it at a third place.
+- Why it stays: the owner chose not to export it from `@testrig/mysql/mariadb` (#6194). A change to the value or its reason goes into both files. Backlog #6642 extracts it at a third place.
 
 **The test of a user with few grants.**
 
@@ -101,9 +101,9 @@ Three more test helpers of the mutex are also in other packages. `onStatfs`, wit
 
 Backlog #4919 extracts the predicate at a third place.
 
-**The engine of the context and the skip of a test that needs a local unix:// engine (test helper), copied from `@zukhruf/testing`.**
+**The engine of the context and the skip of a test that needs a local unix:// engine (test helper), copied from the tests of the testrig repo.**
 
-- Places: `engineHost` and `proxyless` in `../testing/subjects/docker-engine.ts` (the skip of the proxy tests of `docker/docker-engine-store.test.ts` and of the lease loss of `sessions.test.ts`), and `engine` and `proxyless` in `packages/testing/src/testing/current-engine.ts` of `@zukhruf/testing` (the source).
+- Places: `engineHost` and `proxyless` in `../testing/subjects/docker-engine.ts` (the skip of the proxy tests of `docker/docker-engine-store.test.ts` and of the lease loss of `sessions.test.ts`), and `engine` and `proxyless` in `packages/engine-fixtures/src/current-engine.ts` of the testrig repo (the source).
 - Same: the host of the current context of `Docker.contexts`, and a skip with the reason `the engine proxy forwards to a local unix:// engine only, not <host>` for an engine that is not `unix://`.
 - Differs: the copy is a `const` of the test support of this package, because a package exports no test support. Until #7229 (step c) the tests of a proxy here reached an ssh:// engine through the `docker.sock` of the global setup's run, so they needed no skip.
 - Backlog: to file, waiting for a third place.

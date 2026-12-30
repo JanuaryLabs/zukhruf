@@ -1,16 +1,16 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 
+import { waitFor } from '@testrig/eventually';
 import { suite, test } from '@testrig/parameterized';
-import postgres from 'postgres';
-
-import { Latch, untilAborted } from '@zukhruf/async';
-import { waitFor } from '@zukhruf/testing/async';
 import {
   Postgres,
   type PostgresDatabase,
   postgresPool,
-} from '@zukhruf/testing/postgres';
+} from '@testrig/postgres';
+import postgres from 'postgres';
+
+import { Latch, untilAborted } from '@zukhruf/async';
 
 import { NodePostgresQueryable } from '../pg/index.ts';
 import { PostgresJsQueryable } from '../postgres-js/index.ts';

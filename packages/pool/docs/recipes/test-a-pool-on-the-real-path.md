@@ -4,7 +4,7 @@
 
 **When to use a model instead.** Each step of the clock waits for the store's threads in real time, so a claim that needs minutes of the clock, such as a sizing that settles, shrinks after two steps or grows again, takes minutes on a busy machine. Prove such a claim on the sizing alone: call its `record` with the ends of the jobs of a model of the work, and read `current` and `kept`, as the .NET thread pool's `HillClimbing.Update` takes only the counts of a window. Keep one test on the real path that shows the owner follows the sizing. The suites `a sizing that keeps learning` in [src/climbing.test.ts](../../src/climbing.test.ts) and `PoolWorkers sizes its workers on a fake clock` in [src/pool-workers.test.ts](../../src/pool-workers.test.ts) are the examples.
 
-**What you need.** `node:test`, a small helper program that the test starts as a real worker, `p-queue` for an engine that the jobs share, `TestClock` of `@zukhruf/testing/clock`, `delay` of `@zukhruf/async`, and a store in a temporary folder.
+**What you need.** `node:test`, a small helper program that the test starts as a real worker, `p-queue` for an engine that the jobs share, `TestClock` of `@testrig/clock`, `delay` of `@zukhruf/async`, and a store in a temporary folder.
 
 ## The steps
 
@@ -31,6 +31,7 @@ import { createInterface } from 'node:readline';
 import { describe, test } from 'node:test';
 import { parseArgs } from 'node:util';
 
+import { TestClock } from '@testrig/clock';
 import PQueue from 'p-queue';
 
 import { delay } from '@zukhruf/async';
@@ -44,7 +45,6 @@ import {
   WorkerKind,
 } from '@zukhruf/pool';
 import { Command, Coprocess } from '@zukhruf/process';
-import { TestClock } from '@zukhruf/testing/clock';
 
 const job = new WorkerKind<null, null>({
   name: 'job',

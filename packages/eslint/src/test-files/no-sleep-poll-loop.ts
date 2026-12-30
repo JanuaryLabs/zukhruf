@@ -67,7 +67,7 @@ export function reportedLoop(awaited: AstNode): AstNode | undefined {
 /**
  * A loop that sleeps between checks is a hand-written `waitFor`: each copy
  * picks its own interval and deadline, and most fail with "the condition never
- * held" instead of the check's own error. `waitFor` of `@zukhruf/testing/async`
+ * held" instead of the check's own error. `waitFor` of `@testrig/eventually`
  * retries until the check passes, ends when `t.signal` aborts at the test's
  * limit, and gives the last error of the check as the cause. A `for await` loop
  * and a timer awaited in a callback that the loop builds are not polls.
@@ -79,7 +79,7 @@ const rule: Rule.RuleModule = {
     schema: [],
     messages: {
       matched:
-        "Use waitFor(() => { assert… }, { signal: t.signal }) from @zukhruf/testing/async: it retries until the check passes, ends at the test's limit, and gives the last error of the check.",
+        "Use waitFor(() => { assert… }, { signal: t.signal }) from @testrig/eventually: it retries until the check passes, ends at the test's limit, and gives the last error of the check.",
     },
   },
   create(context) {

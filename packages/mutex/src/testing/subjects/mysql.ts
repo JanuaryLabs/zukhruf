@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 
+import { waitFor } from '@testrig/eventually';
+import { Mysql, mysqlPool } from '@testrig/mysql';
+import type { DatabaseOptions } from '@testrig/postgres';
 import mysql from 'mysql2/promise';
 
 import type { Clock } from '@zukhruf/async';
-import { waitFor } from '@zukhruf/testing/async';
-import { Mysql, mysqlPool } from '@zukhruf/testing/mysql';
-import type { DatabaseOptions } from '@zukhruf/testing/postgres';
 
 import {
   lockName,

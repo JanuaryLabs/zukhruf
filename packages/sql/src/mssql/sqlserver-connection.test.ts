@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { setImmediate } from 'node:timers/promises';
 
+import { waitFor } from '@testrig/eventually';
 import { test } from '@testrig/parameterized';
+import { SqlServer } from '@testrig/sqlserver';
 
 import { Latch, untilAborted } from '@zukhruf/async';
-import { waitFor } from '@zukhruf/testing/async';
-import { SqlServer } from '@zukhruf/testing/sqlserver';
 
 import {
   SqlServerConnectionClosedError,

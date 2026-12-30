@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 
+import { notInstalled } from '@testrig/not-installed';
 import { test } from '@testrig/parameterized';
 
 import { Command, ExitError } from '@zukhruf/process';
-import { notInstalled } from '@zukhruf/testing/preload';
 
 // The third-party dependencies of a family are optional peers (ADR 0001,
 // rule 3), so a user of another import path does not install them. The

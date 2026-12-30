@@ -1,6 +1,6 @@
 /**
  * Text to put before a module that runs in a machine: it cannot import
- * `waitFor()` of `@zukhruf/testing/async`, and this gives it the same contract.
+ * `waitFor()` of `@testrig/eventually`, and this gives it the same contract.
  * `waitFor(check)` calls `check` until it ends without an error, and resolves
  * with its value. After a minute, also when a check never ends, it rejects with
  * the text of the check. Its `cause` is the last error of the check, or the text

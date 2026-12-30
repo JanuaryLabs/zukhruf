@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 
 import { test } from '@testrig/parameterized';
+import { Postgres } from '@testrig/postgres';
 
 import {
   PostgresDatabase,
@@ -9,7 +10,6 @@ import {
 import { SchemaDriftError } from '@zukhruf/schema-drift';
 import { NodePostgresQueryable } from '@zukhruf/sql/pg';
 import type { PostgresQueryable } from '@zukhruf/sql/postgres';
-import { Postgres } from '@zukhruf/testing/postgres';
 
 import {
   CheckpointFencedError,

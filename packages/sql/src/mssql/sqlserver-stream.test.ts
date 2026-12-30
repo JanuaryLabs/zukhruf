@@ -4,10 +4,9 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Worker } from 'node:worker_threads';
 
+import { waitFor } from '@testrig/eventually';
 import { test } from '@testrig/parameterized';
-
-import { waitFor } from '@zukhruf/testing/async';
-import { SqlServer } from '@zukhruf/testing/sqlserver';
+import { SqlServer } from '@testrig/sqlserver';
 
 import {
   SqlServerConnectionClosedError,

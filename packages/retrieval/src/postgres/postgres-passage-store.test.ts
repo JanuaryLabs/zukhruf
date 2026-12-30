@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { Postgres } from '@testrig/postgres';
 import type pg from 'pg';
 
 import { NodePostgresQueryable } from '@zukhruf/sql/pg';
 import type { PostgresRow } from '@zukhruf/sql/postgres';
-import { Postgres } from '@zukhruf/testing/postgres';
 
 import { PostgresPassageStore } from '../postgres.ts';
 

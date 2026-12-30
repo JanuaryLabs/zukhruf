@@ -3,8 +3,9 @@ import { once } from 'node:events';
 import { describe, test } from 'node:test';
 import { isDeepStrictEqual } from 'node:util';
 
+import { waitFor } from '@testrig/eventually';
+
 import { Latch, untilAborted } from '@zukhruf/async';
-import { waitFor } from '@zukhruf/testing/async';
 
 import { ConnectionSupervisor, PendingCalls, type Settler } from '../index.ts';
 import { present } from '../testing/present.ts';

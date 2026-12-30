@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 
 import { test } from '@testrig/parameterized';
+import { Postgres } from '@testrig/postgres';
 import { MockEmbeddingModelV4 } from 'ai/test';
 import type pg from 'pg';
 import { toSql } from 'pgvector';
 
 import { NodePostgresQueryable } from '@zukhruf/sql/pg';
 import type { PostgresRow } from '@zukhruf/sql/postgres';
-import { Postgres } from '@zukhruf/testing/postgres';
 import { DimensionMismatchError } from '@zukhruf/vectors';
 
 import {

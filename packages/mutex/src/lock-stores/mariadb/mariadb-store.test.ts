@@ -2,15 +2,14 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 
-import mariadb from 'mariadb';
-
-import { waitFor } from '@zukhruf/testing/async';
+import { waitFor } from '@testrig/eventually';
 import {
   Mariadb,
   type MariadbDatabase,
   type MariadbPool,
   mariadbPool,
-} from '@zukhruf/testing/mariadb';
+} from '@testrig/mysql/mariadb';
+import mariadb from 'mariadb';
 
 import { Mutex } from '../../index.ts';
 import { uniqueKey } from '../../testing/contract/keys.ts';

@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 
 import { Proxy, Timeout } from '@testrig/chaos';
+import { waitFor } from '@testrig/eventually';
+import {
+  type DatabaseOptions,
+  Postgres,
+  postgresPool,
+} from '@testrig/postgres';
 import pg from 'pg';
 
 import type { Clock } from '@zukhruf/async';
@@ -11,12 +17,6 @@ import type {
   PostgresConnection,
   PostgresDataSource,
 } from '@zukhruf/sql/postgres';
-import { waitFor } from '@zukhruf/testing/async';
-import {
-  type DatabaseOptions,
-  Postgres,
-  postgresPool,
-} from '@zukhruf/testing/postgres';
 
 import {
   PostgresStore,

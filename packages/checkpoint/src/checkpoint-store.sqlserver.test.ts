@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 
 import { test } from '@testrig/parameterized';
+import { SqlServer } from '@testrig/sqlserver';
 
 import {
   SqlServerDatabase,
@@ -9,7 +10,6 @@ import {
 import { SchemaDriftError } from '@zukhruf/schema-drift';
 import { MssqlDataSource } from '@zukhruf/sql/mssql';
 import type { SqlServerQueryable } from '@zukhruf/sql/sqlserver';
-import { SqlServer } from '@zukhruf/testing/sqlserver';
 
 import {
   CheckpointStore,

@@ -57,7 +57,7 @@ The file where the test target keeps, for one project, the tests that passed in 
 _Avoid_: Rerun state (Node's word for the file of its own `--test-rerun-failures`), cache (a cache gives a result without a run)
 
 **Docker test**:
-A test that starts containers, through `@zukhruf/testing` or, as the tests of each generated backend do, through `@zukhruf/compose-stack`. Its project gets the same test target as each other project, with no tag, no global setup and no `--test-force-exit`, cached with the Docker engine in its key.
+A test that starts containers, through `@testrig/containers` or, as the tests of each generated backend do, through `@zukhruf/compose-stack`. Its project gets the same test target as each other project, with no tag, no global setup and no `--test-force-exit`, cached with the Docker engine in its key.
 _Avoid_: Integration test (not all integration tests use Docker), container test
 
 **API report**:
@@ -189,7 +189,7 @@ What `migrated` of `<db package>/testing` builds: it runs each committed `migrat
 _Avoid_: Migrate, seed, reset
 
 **Shadow database**:
-The empty database on which `prisma migrate diff --from-migrations` replays the migrations, to compare them with the schema. For Postgres, Prisma empties it on each use and never creates it, so `migrate:check` and `migrate:create` take a new one from `@zukhruf/testing/postgres` for each run and drop it after. For SQLite, Prisma uses an in-memory database when no shadow URL is set, so the two targets give none (ADR 0018).
+The empty database on which `prisma migrate diff --from-migrations` replays the migrations, to compare them with the schema. For Postgres, Prisma empties it on each use and never creates it, so `migrate:check` and `migrate:create` take a new one from `@testrig/postgres` for each run and drop it after. For SQLite, Prisma uses an in-memory database when no shadow URL is set, so the two targets give none (ADR 0018).
 _Avoid_: Dev database (that one keeps its data), test database
 
 **Mod**:

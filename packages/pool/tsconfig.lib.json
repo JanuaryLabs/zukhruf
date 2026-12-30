@@ -36,9 +36,6 @@
       "path": "../async/tsconfig.lib.json"
     },
     {
-      "path": "../testing/tsconfig.lib.json"
-    },
-    {
       "path": "../process/tsconfig.lib.json"
     },
     {
