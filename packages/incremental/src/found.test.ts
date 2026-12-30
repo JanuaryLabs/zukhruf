@@ -173,6 +173,59 @@ test(
   },
 );
 
+void test.each(
+  [
+    {
+      change: 'a file that is gone at the open and back after it',
+      link: false,
+      // The open of another path that is not there, so the file is back.
+      replace: `
+        const { open } = fs.promises;
+        fs.promises.open = (path, flags) => open(path + '.gone', flags);
+      `,
+    },
+    {
+      change: 'a link that a file replaces before its text is read',
+      link: true,
+      replace: `
+        const { readlink } = fs.promises;
+        fs.promises.readlink = (path, options) => {
+          fs.rmSync(path);
+          fs.writeFileSync(path, 'y');
+          return readlink(path, options);
+        };
+      `,
+    },
+  ],
+  ({ change, link, replace }) =>
+    test(`${change} is not found, so the prune decides again`, async (t) => {
+      // Arrange: nothing tells the test of a moment inside the look, so the
+      // process replaces its own call.
+      await using root = await new TemporaryFiles().directory('found-');
+      const file = join(await realpath(root.path), 'x.txt');
+      if (link) await symlink('nothing', file);
+      else await writeFile(file, 'x');
+      const looking = new NodeCommand(
+        `
+        import fs from 'node:fs';
+        import { syncBuiltinESMExports } from 'node:module';
+        ${replace}
+        syncBuiltinESMExports();
+        const { find } = await import(${JSON.stringify(new URL('./found.ts', import.meta.url).href)});
+        const found = await find(${JSON.stringify(file)}, async () => undefined);
+        process.stdout.write(String(found));
+      `,
+        { name: 'look at a change', env: process.env, clock: globalThis },
+      );
+
+      // Act
+      const { stdout } = await looking.run({ signal: t.signal });
+
+      // Assert
+      assert.equal(stdout, 'undefined');
+    }),
+);
+
 test('a folder that becomes a link out of the root between the check and the deletion costs no outside file', async () => {
   // Arrange
   await using root = await new TemporaryFiles().directory('found-');

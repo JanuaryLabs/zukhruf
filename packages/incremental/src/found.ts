@@ -11,7 +11,7 @@ import {
 } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
-import { isMissingFileError } from '@zukhruf/fs';
+import { isErrno, isMissingFileError } from '@zukhruf/fs';
 
 import { linkText, realPath } from './disk-names.ts';
 import { streamFingerprint } from './fingerprint.ts';
@@ -171,6 +171,16 @@ async function readFile(entry: string): Promise<FoundFile | undefined> {
   return new FoundFile({ entry, handle, identity, fingerprint });
 }
 
+/** The text of a link; undefined when something else took its place. */
+async function linkBytes(entry: string): Promise<Buffer | undefined> {
+  try {
+    return (await linkText(entry)).bytes;
+  } catch (error) {
+    if (isErrno(error, 'EINVAL')) return undefined;
+    throw error;
+  }
+}
+
 /** What is at a real path, or undefined when it is no file and no link, or changes during the look. */
 export async function find(
   entry: string,
@@ -182,7 +192,8 @@ export async function find(
     const stats = await lstat(entry);
     if (stats.isSymbolicLink()) {
       if ((await kindAt(entry)) !== 'file') {
-        const { bytes: text } = await linkText(entry);
+        const text = await linkBytes(entry);
+        if (text === undefined) return undefined;
         return new DanglingLink({
           entry,
           text,
@@ -199,7 +210,9 @@ export async function find(
   } catch (error) {
     // The kind decides, not the code: a mount can refuse a file with any code,
     // and `EACCES` can be that of the file or of a folder on the way to it.
-    if ((await kindAt(entry)) === 'file') throw error;
+    // An open that found nothing says that the path changed.
+    if (!isMissingFileError(error) && (await kindAt(entry)) === 'file')
+      throw error;
     return undefined;
   }
 }

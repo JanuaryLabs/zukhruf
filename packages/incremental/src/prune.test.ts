@@ -13,6 +13,7 @@ import {
 import {
   chmod,
   link,
+  lstat,
   mkdir,
   readFile,
   readdir,
@@ -4758,8 +4759,7 @@ test('a file that a folder replaces once it is decided counts as absent, and the
 test('a recorded link that someone else deletes once it is decided counts as absent', async (t) => {
   // Arrange
   await using root = await new TemporaryFiles().directory('prune-', { files });
-  const target = join(root.path, 'mine.txt');
-  const file = join(root.path, 'out/x.txt');
+  const file = join(await realpath(root.path), 'out/x.txt');
   await save(root.path, { 'mine.txt': 'x' });
   await mkdir(dirname(file));
   await symlink('../mine.txt', file);
@@ -4768,16 +4768,40 @@ test('a recorded link that someone else deletes once it is decided counts as abs
     writer(root.path, 'old', 'delete', recorded),
   ]);
 
-  // Act: once the bytes are read, the prune follows the link one last time, for
-  // what uses it. No plain file shows that it is past that.
-  const events = await pruneThatMeets(root.path, t.signal, async () => {
-    await nextRead(target, t.signal);
-    await nextRead(file, t.signal);
-    rmSync(file);
-  });
+  // Its last look at the link and the rename that takes it follow each other, so
+  // the process that prunes deletes the link just before its own rename.
+  const pruning = new NodeCommand(
+    `
+    import fs from 'node:fs';
+    import { syncBuiltinESMExports } from 'node:module';
+    const { rename } = fs.promises;
+    fs.promises.rename = (from, to) => {
+      if (from === ${JSON.stringify(file)}) fs.rmSync(from);
+      return rename(from, to);
+    };
+    syncBuiltinESMExports();
+    const { Pipeline } = await import(${JSON.stringify(new URL('./index.ts', import.meta.url).href)});
+    const pipeline = new Pipeline({
+      root: ${JSON.stringify(root.path)},
+      lock: ${JSON.stringify(lockName)},
+      stages: [],
+    });
+    const events = await Array.fromAsync(pipeline.prune());
+    process.stdout.write(JSON.stringify(events));
+  `,
+    { name: 'prune that meets', env: process.env, clock: globalThis },
+  );
+
+  // Act
+  const { exitCode, stderr, stdout } = await pruning.run({ signal: t.signal });
 
   // Assert
-  assert.deepEqual(events, [{ type: 'forget', stage: 'old' }]);
+  assert.equal(exitCode, 0, stderr);
+  assert.deepEqual(JSON.parse(stdout), [
+    { type: 'retain', stage: 'kept' },
+    { type: 'forget', stage: 'old' },
+  ]);
+  await assert.rejects(lstat(file), { code: 'ENOENT' });
   assert.equal(await text(root.path, 'mine.txt'), 'x');
 });
 
