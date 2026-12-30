@@ -142,7 +142,7 @@ All three options are required. No option has a default.
 
 Each design error below has a test in [`src/lock-stores/mysql/mysql-store.test.ts`](../../src/lock-stores/mysql/mysql-store.test.ts) or in a group test file of [`src/lock-stores/`](../../src/lock-stores/). The heartbeat and the pool are the code of PostgresStore too, and its rows test them. The name of the test says what the wrong design broke:
 
-- **A killed session loses its lease before the next heartbeat.** The heartbeat is a minute away. Wrong design: no `error` and `end` listeners.
+- **A killed session loses its lease before the next heartbeat.** The heartbeat is an hour away. Wrong design: no `error` and `end` listeners.
 - **A session that reconnects silently loses its lease.** The session of the holder hides the end of its connection after `KILL`, and connects again. Wrong design: a heartbeat that asks about the connection (`SELECT 1`), not the lock.
 - **A cancelled waiter that the server grants later gives the key to the next waiter.** Wrong design: a cancel that keeps the waiting session.
 - **A wait outlasts the max_execution_time of its session.** Wrong design: a plain `GET_LOCK`.
