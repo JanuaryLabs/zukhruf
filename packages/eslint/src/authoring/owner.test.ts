@@ -22,6 +22,14 @@ describe('a rule is silent in what owns the remedy it sends code to', () => {
   void test.each(
     [
       {
+        label: 'no-mssql in each file of @testrig/sqlserver',
+        rule: noMssql,
+        owner: '@testrig/sqlserver',
+        code: `import sql from 'mssql';\nexport { sql };`,
+        owned: 'src/index.ts',
+        reported: ['packages/other/src/index.ts'],
+      },
+      {
         label: 'no-mssql in each file of @zukhruf/sql',
         rule: noMssql,
         owner: '@zukhruf/sql',

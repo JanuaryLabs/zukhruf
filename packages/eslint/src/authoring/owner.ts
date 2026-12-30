@@ -13,6 +13,7 @@ import { workspaceRootOf } from '../workspace/workspace-root.ts';
 
 /** Each package that owns a rule. A rule names its owners from this list. */
 export const OWNERS = [
+  '@testrig/sqlserver',
   'zukhruf',
   '@zukhruf/async',
   '@zukhruf/database',

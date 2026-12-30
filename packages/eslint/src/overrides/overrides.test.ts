@@ -377,6 +377,29 @@ describe('zukhruf-eslint-overrides', () => {
     ]);
   });
 
+  void test.each(
+    [
+      { root: '@testrig/source', findings: 0 },
+      { root: 'zukhruf', findings: 1 },
+    ],
+    ({ root, findings }) =>
+      test(`the name of an owner of the testrig repo in a workspace named ${root} gives ${findings} findings`, async () => {
+        // Arrange
+        await using fixture = await workspace(
+          `{ plugins: { zukhruf }, extends: ['zukhruf/base'] }`,
+          { 'src/a.ts': 'export {};\n' },
+          { root, app: '@testrig/sqlserver' },
+        );
+
+        // Act
+        const { exitCode, lines } = await overrides(fixture.root);
+
+        // Assert
+        assert.equal(exitCode, findings);
+        assert.equal(lines.length, findings);
+      }),
+  );
+
   test('a package outside zukhruf named under the scope of zukhruf that owns no rule is not a finding', async () => {
     // Arrange
     await using fixture = await workspace(

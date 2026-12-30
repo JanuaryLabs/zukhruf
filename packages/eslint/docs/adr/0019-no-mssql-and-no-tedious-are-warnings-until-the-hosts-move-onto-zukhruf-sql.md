@@ -6,6 +6,8 @@ Status: Accepted 2026-12-10 (backlog #6882).
 
 Amended on 2026-12-10 (zukhruf 1a04b038): zukhruf's `eslint.config.mjs` also turns `no-tedious` off for two test files that drive tedious itself: `packages/sql/src/sqlserver/sqlserver-data-source.test.ts` (it proves that `mapDriverError` reads tedious's errors; `tedious` is a devDependency of `@zukhruf/sql` for it) and `packages/mutex/src/testing/subjects/sqlserver.ts` (mutex's lease session over a tedious `Connection`, mutex ADR 0035). The code of `@zukhruf/sql` still imports no tedious.
 
+Amended on 2026-12-30 (#9618): `@testrig/sqlserver`, of the testrig repo, is the SQL Server fixture of `@zukhruf/testing` as a package of its own, and it owns `no-mssql` too, for the reason of the next paragraph: the tests of `@zukhruf/sql` use it. The check that no other repo takes the name of an owner knows the repo of each scope.
+
 Amended on 2026-12-10 (zukhruf 3e5b445d): zukhruf's `eslint.config.mjs` also turns `no-mssql` off for `packages/testing/src/databases/**`. The SQL Server fixture of `@zukhruf/testing` keeps mssql, because an import of `@zukhruf/sql` would make the nx task-graph cycle sql:build -> testing:build -> sql:build (root ADR 0001:33; testing ADR 0052). So the Confirmation line below on a file of `packages/testing/src/databases` now shows `zukhruf/no-mssql` off, not `warn`; a file of any other package still shows `warn`.
 
 Decision-makers: Ezz, on the plan that builds `@zukhruf/sql` and on its step 7, these two bans (2026-12-10). The zukhruf session of 2026-12-10 that built the rules, on their severity and on the one place that turns `no-mssql` off.
