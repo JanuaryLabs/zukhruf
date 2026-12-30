@@ -479,7 +479,7 @@ The three have only leaves: no branded class of theirs has a subclass, so the fa
 
 `@zukhruf/compose-stack` uses the package from its first version (b134e42f8, #6585): one module-private `new ErrorScope('@zukhruf/compose-stack')` in `src/errors.ts` brands `ComposeStackStartError` and `ComposeCommandError`, two leaves.
 
-semantic-layer uses it too (f3b94d0, #9941), with five leaves: `new ErrorScope('@workspace/mcp')` in `src/error-scope.ts`, which the package does not export, brands four classes in three modules, and `new ErrorScope('@workspace/warehouse')` in `src/warehouse.ts` brands `WarehouseNotReadyError`.
+semantic-layer uses it too (f3b94d0, #9941), with five leaves: `new ErrorScope('@workspace/mcp')` in `src/error-scope.ts`, which the package does not export, brands three classes in two modules, and `new ErrorScope('@workspace/warehouse')` in `src/not-ready.ts` brands `WarehouseNotReadyError` and `WarehouseLimitError`.
 
 `@zukhruf/model-middleware` uses it for `ModelCallError` (8feb9784e). Eight more packages of zukhruf use it for the classes that a person can fix (#10165), each operational:
 
