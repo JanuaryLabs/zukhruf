@@ -21,7 +21,26 @@ const CHILD_VARIABLES = Object.fromEntries(
   }),
 );
 
-/** A process with an owner and a `ComposeStack` of its own, whose stack runs until the process ends. */
+/** What the process says when a command ended. */
+interface Reply {
+  readonly outcome: string;
+  /** What its temporary directory held at that moment. */
+  readonly temporary: readonly string[];
+}
+
+function isReply(value: unknown): value is Reply {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'outcome' in value &&
+    typeof value.outcome === 'string' &&
+    'temporary' in value &&
+    Array.isArray(value.temporary) &&
+    value.temporary.every((each) => typeof each === 'string')
+  );
+}
+
+/** A process with an owner and a `ComposeStack` of its own. It starts one more stack at each `start()` and keeps it until `dispose()`. */
 export async function stackProcess(
   shop: { readonly file: string; readonly logDirectory: string },
   labels: Record<string, string>,
@@ -29,9 +48,11 @@ export async function stackProcess(
   {
     name = 'process',
     ...settings
-  }: Pick<StartSettings, 'variables'> & { readonly name?: string } = {},
+  }: Omit<StartSettings, 'logDirectory'> & { readonly name?: string } = {},
 ) {
   const program = `
+    import { readdirSync } from 'node:fs';
+    import { tmpdir } from 'node:os';
     import { createInterface } from 'node:readline';
     import { Docker } from ${JSON.stringify(import.meta.resolve('@zukhruf/docker'))};
     import { DockerOwner } from ${JSON.stringify(import.meta.resolve('@zukhruf/docker-reaper'))};
@@ -40,9 +61,23 @@ export async function stackProcess(
     const docker = await Docker.connect({ clock: globalThis, environment });
     const owner = new DockerOwner({ docker, images: ${JSON.stringify(IMAGES)}, labels: ${JSON.stringify(labels)}, clock: globalThis });
     const stacks = new ComposeStack({ owner, environment, clock: globalThis, name: ${JSON.stringify(name)}, files: [${JSON.stringify(shop.file)}] });
-    for await (const _line of createInterface({ input: process.stdin })) {
-      await stacks.start(${JSON.stringify({ ...settings, logDirectory: shop.logDirectory })});
-      console.log('started');
+    const abort = new AbortController();
+    const started = [];
+    const commands = {
+      start: async () => {
+        started.push(await stacks.start(${JSON.stringify({ ...settings, logDirectory: shop.logDirectory })}, { signal: abort.signal }));
+        return 'started';
+      },
+      dispose: async () => {
+        for (const stack of started.splice(0)) await stack[Symbol.asyncDispose]();
+        return 'disposed';
+      },
+    };
+    for await (const line of createInterface({ input: process.stdin })) {
+      if (line === 'abort') abort.abort('aborted');
+      else
+        void commands[line]().catch(String).then((outcome) =>
+          console.log(JSON.stringify({ outcome, temporary: readdirSync(tmpdir()) })));
     }`;
   await using stack = new AsyncDisposableStack();
   // A killed process removes none of its temporary files.
@@ -62,12 +97,32 @@ export async function stackProcess(
   );
   const disposal = stack.move();
   const lines = child.lines()[Symbol.asyncIterator]();
+  const send = (command: string) => child.stdin.write(`${command}\n`);
+  const replied = async (outcome: string) => {
+    const next = await lines.next();
+    const reply: unknown = next.done === true ? {} : JSON.parse(next.value);
+    if (!isReply(reply))
+      throw new Error(`No reply of the process: ${JSON.stringify(reply)}`);
+    assert.equal(reply.outcome, outcome);
+    return reply;
+  };
   return {
     /** Where the process has its temporary files. */
     temporary: TMPDIR,
-    async start() {
-      child.stdin.write('start\n');
-      assert.equal((await lines.next()).value, 'started');
+    /** Sends the start and does not wait for its end. */
+    begin: () => void send('start'),
+    start() {
+      send('start');
+      return replied('started');
+    },
+    /** Aborts the start that `begin()` sent, and waits until it rejected. */
+    abort() {
+      send('abort');
+      return replied('aborted');
+    },
+    dispose() {
+      send('dispose');
+      return replied('disposed');
     },
     async kill() {
       child.signal('SIGKILL');

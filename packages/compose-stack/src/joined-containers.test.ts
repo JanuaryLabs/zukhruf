@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 
+import type { EventMessage } from '@zukhruf/docker';
 import { test } from '@zukhruf/parameterized-test';
 
-import { ComposeStack } from './index.ts';
+import { ComposeStack, ComposeStackStartError } from './index.ts';
 import { app } from './testing/app.ts';
-import { IMAGE, engine } from './testing/engine.ts';
+import { IMAGE, engine, gone } from './testing/engine.ts';
 import { outsider } from './testing/outsider.ts';
+import { stackProcess } from './testing/stack-process.ts';
 import { connectThrough, getThrough } from './testing/through-proxy.ts';
 
 const SLEEP = { image: IMAGE, command: ['sleep', '3600'] };
@@ -77,6 +79,129 @@ test('a service reaches a joined container under each of its names from its firs
   assert.deepEqual(await scene.left(), []);
 });
 
+test('a start that fails after the join takes the container off the network, and it still runs', async (t) => {
+  // Arrange
+  await using scene = await engine(t.signal);
+  await using database = await outsider(scene.owner, t.signal);
+  const before = await database.state();
+  await using shop = await app({
+    services: {
+      web: {
+        image: IMAGE,
+        command: ['sh', '-c', 'nc -w 5 orders 5432 < /dev/null; exit 3'],
+      },
+    },
+  });
+
+  // Act
+  const starting = new ComposeStack({
+    owner: scene.owner,
+    environment: process.env,
+    clock: globalThis,
+    name: 'shop',
+    files: [shop.file],
+  }).start(
+    { logDirectory: shop.logDirectory, containers: { orders: database.id } },
+    { signal: t.signal },
+  );
+
+  // Assert
+  await assert.rejects(starting, (error) => {
+    assert.ok(error instanceof ComposeStackStartError, String(error));
+    assert.match(error.message, /\njoined$/);
+    return true;
+  });
+  assert.deepEqual(await database.state(), before);
+  assert.deepEqual(await scene.left(), []);
+});
+
+test('an abort between the join and the first service takes the container off the network, and it still runs', async (t) => {
+  // Arrange
+  await using scene = await engine(t.signal);
+  await using database = await outsider(scene.owner, t.signal);
+  const before = await database.state();
+  await using shop = await app({ services: { web: SLEEP } });
+  const events = await scene.docker.watch({
+    filters: { type: ['network'], event: ['connect'] },
+    signal: t.signal,
+  });
+  try {
+    const abort = new AbortController();
+    const starting = new ComposeStack({
+      owner: scene.owner,
+      environment: process.env,
+      clock: globalThis,
+      name: 'shop',
+      files: [shop.file],
+    }).start(
+      { logDirectory: shop.logDirectory, containers: { orders: database.id } },
+      { signal: AbortSignal.any([abort.signal, t.signal]) },
+    );
+    await events.find(
+      ({ Actor }: EventMessage) =>
+        Actor?.Attributes?.['container'] === database.id,
+    );
+    const reason = new Error('the test aborts the start');
+
+    // Act
+    abort.abort(reason);
+
+    // Assert
+    await assert.rejects(starting, (error) => error === reason);
+    assert.deepEqual(await database.state(), before);
+    assert.deepEqual(await scene.left(), []);
+  } finally {
+    events.destroy();
+  }
+});
+
+test('the disposal succeeds when the caller removed the joined container before it', async (t) => {
+  // Arrange
+  await using scene = await engine(t.signal);
+  await using shop = await app({ services: { web: SLEEP } });
+  await using database = await outsider(scene.owner, t.signal);
+  await using stack = await new ComposeStack({
+    owner: scene.owner,
+    environment: process.env,
+    clock: globalThis,
+    name: 'shop',
+    files: [shop.file],
+  }).start(
+    { logDirectory: shop.logDirectory, containers: { orders: database.id } },
+    { signal: t.signal },
+  );
+  await database[Symbol.asyncDispose]();
+
+  // Act
+  await stack[Symbol.asyncDispose]();
+
+  // Assert
+  assert.deepEqual(await scene.left(), []);
+});
+
+test('a SIGKILL of the process takes its stack and the network, and a joined container of another owner runs on, off the network', async (t) => {
+  // Arrange
+  await using scene = await engine(t.signal);
+  await using database = await outsider(scene.owner, t.signal);
+  const before = await database.state();
+  await using shop = await app({ services: { web: SLEEP } });
+  await using process = await stackProcess(shop, scene.labels, t.signal, {
+    containers: { orders: database.id },
+  });
+  await process.start();
+  const [network] = await scene.networks();
+  assert.ok(
+    (await database.state()).networks.includes(network?.name ?? 'none'),
+  );
+
+  // Act
+  await process.kill();
+
+  // Assert
+  await gone(scene, t.signal);
+  assert.deepEqual(await database.state(), before);
+});
+
 test('an id that no container has rejects the start with an error that has the name and the id, and leaves nothing', async (t) => {
   // Arrange
   await using scene = await engine(t.signal);
@@ -111,6 +236,13 @@ test('an id that no container has rejects the start with an error that has the n
 void test.each(
   [
     {
+      twice: 'a service of the files that is called ingress',
+      service: 'ingress',
+      names: [],
+      message:
+        'The Compose files have a service "ingress", but that name is the stack\'s own. Rename the service.',
+    },
+    {
       twice: 'a service of the files that is called Ingress',
       service: 'Ingress',
       names: [],
@@ -123,6 +255,13 @@ void test.each(
       names: ['ingress'],
       message:
         '`containers` has the name "ingress", but that name is the stack\'s own. Give the container another name.',
+    },
+    {
+      twice: 'a joined container with the name of a service',
+      service: 'web',
+      names: ['web'],
+      message:
+        '`containers` has the name "web", but that name is a service of the Compose files. Give the container another name.',
     },
     {
       twice:

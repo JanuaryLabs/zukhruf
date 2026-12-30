@@ -28,6 +28,8 @@ export async function buildGate() {
     url,
     step: `ADD ${url} /gate`,
     open: () => opened.open(),
+    /** How many steps asked. */
+    asked: () => asked.length,
     async untilAsked(signal: AbortSignal) {
       if (asked.length === 0) await once(server, 'request', { signal });
     },
