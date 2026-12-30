@@ -38,7 +38,7 @@ import {
   withoutAbsentDependencies,
 } from './model.ts';
 import { writeOutput } from './service-output.ts';
-import { failureMessage, readReports } from './service-reports.ts';
+import { readReports } from './service-reports.ts';
 import { SharedBuild } from './shared-build.ts';
 import { stackFetch } from './stack-fetch.ts';
 import { refuseTakenNames } from './stack-names.ts';
@@ -206,14 +206,11 @@ export class ComposeStack {
     } catch (error) {
       if (!(error instanceof ComposeCommandError)) throw error;
       const reports = await readReports(docker, project, cancel);
-      const failed = reports.filter((report) => report.failed);
-      if (failed.length === 0) throw error;
+      if (!reports.some(({ failed }) => failed)) throw error;
       throw new ComposeStackStartError(
-        failureMessage(project, failed),
+        project,
         // The ingress is no service of the files, so only its failure says something.
-        reports
-          .filter(({ state, failed }) => failed || state.name !== INGRESS)
-          .map(({ state }) => state),
+        reports.filter(({ state, failed }) => failed || state.name !== INGRESS),
         { cause: error },
       );
     }

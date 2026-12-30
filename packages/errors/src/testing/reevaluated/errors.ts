@@ -5,4 +5,7 @@ export class ReloadedError extends Error {
   static {
     errors.brand(this, 'ReloadedError');
   }
+  constructor() {
+    super('The module was evaluated again');
+  }
 }

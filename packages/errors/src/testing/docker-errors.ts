@@ -17,6 +17,9 @@ export class ConnectionFailedError extends DockerError {
   static {
     errors.brand(this, 'ConnectionFailedError');
   }
+  constructor() {
+    super('The engine does not answer');
+  }
 }
 export abstract class DockerEngineError extends DockerError {
   abstract override readonly name: EngineName;
@@ -29,10 +32,16 @@ export class EngineRequestError extends DockerEngineError {
   static {
     errors.brand(this, 'EngineRequestError');
   }
+  constructor() {
+    super('The engine refused the request');
+  }
 }
 export class ContainerNotFoundError extends DockerEngineError {
   override readonly name = 'ContainerNotFoundError';
   static {
     errors.brand(this, 'ContainerNotFoundError');
+  }
+  constructor() {
+    super('The engine has no container web');
   }
 }

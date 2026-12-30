@@ -14,11 +14,13 @@ import noCapturedAssignment from '../closure-state/no-captured-assignment.ts';
 import noRegionComment from '../comments/no-region-comment.ts';
 import { type Concept, enable } from '../concept.ts';
 import noNodeEnv from '../environment/no-node-env.ts';
+import noErrorMessageParameter from '../errors/no-error-message-parameter.ts';
 import noForeignErrorScope from '../errors/no-foreign-error-scope.ts';
 import noLeafErrorSubclass from '../errors/no-leaf-error-subclass.ts';
 import noSilentCatch from '../errors/no-silent-catch.ts';
 import noUnhandledReadlineError from '../errors/no-unhandled-readline-error.ts';
 import oneErrorScope from '../errors/one-error-scope.ts';
+import requireErrorBrand from '../errors/require-error-brand.ts';
 import requireWarningCode from '../errors/require-warning-code.ts';
 import uniqueErrorName from '../errors/unique-error-name.ts';
 import {
@@ -95,6 +97,8 @@ const rules = {
   'one-error-scope': oneErrorScope,
   'no-foreign-error-scope': noForeignErrorScope,
   'unique-error-name': uniqueErrorName,
+  'require-error-brand': requireErrorBrand,
+  'no-error-message-parameter': noErrorMessageParameter,
   'no-own-symbol-key': noOwnSymbolKey,
   'no-namespace-export': noNamespaceExport,
   'require-shadcn-config': requireShadcnConfig,
@@ -419,7 +423,7 @@ export const base: Concept = {
         // family has subclasses; the compiler checks one call at a time and
         // sees none of it. The rules read types. A test of @zukhruf/errors
         // builds the scopes, names and subclasses they refuse, so tests are not
-        // checked (ADR 0023).
+        // checked (ADR 0023, ADR 0039).
         name: 'zukhruf/base/error-scope',
         files: TYPESCRIPT,
         ignores: [...TESTS, ...TEST_SUPPORT, ...FIXTURES],
@@ -428,6 +432,8 @@ export const base: Concept = {
           'zukhruf/one-error-scope': 'error',
           'zukhruf/no-foreign-error-scope': 'error',
           'zukhruf/unique-error-name': 'error',
+          'zukhruf/require-error-brand': 'error',
+          'zukhruf/no-error-message-parameter': 'error',
         },
       },
       {

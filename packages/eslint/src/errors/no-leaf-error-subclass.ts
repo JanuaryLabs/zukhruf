@@ -2,10 +2,7 @@ import { ESLintUtils, type TSESTree } from '@typescript-eslint/utils';
 import * as ts from 'typescript';
 
 import { eslintRule } from '../authoring/rule-module.ts';
-import { isErrorScope } from './error-scope.ts';
-
-/** The methods of an ErrorScope that brand a leaf. */
-const LEAF_BRANDS = new Set(['brand', 'brandOperational']);
+import { isLeafClass } from './error-scope.ts';
 
 /** The class that `declaration` declares: a class declaration or expression, or a `const` set to a class expression. */
 function declaredClass(
@@ -50,26 +47,11 @@ const rule = ESLintUtils.RuleCreator.withoutDocs({
     const services = ESLintUtils.getParserServices(context);
     const checker = services.program.getTypeChecker();
 
-    /** Whether `statement` is `<scope>.brand(this, …)` or `<scope>.brandOperational(this, …)` on an ErrorScope. */
-    const brandsLeaf = (statement: ts.Statement) => {
-      if (!ts.isExpressionStatement(statement)) return false;
-      const call = statement.expression;
-      return (
-        ts.isCallExpression(call) &&
-        ts.isPropertyAccessExpression(call.expression) &&
-        LEAF_BRANDS.has(call.expression.name.text) &&
-        call.arguments[0]?.kind === ts.SyntaxKind.ThisKeyword &&
-        isErrorScope(checker.getTypeAtLocation(call.expression.expression))
-      );
+    /** Whether `declaration` declares a leaf. */
+    const isLeaf = (declaration: ts.Declaration) => {
+      const declared = declaredClass(declaration);
+      return declared !== undefined && isLeafClass(declared, checker);
     };
-
-    /** Whether a static block of the class that `declaration` declares brands it as a leaf. */
-    const isLeaf = (declaration: ts.Declaration) =>
-      declaredClass(declaration)?.members.some(
-        (member) =>
-          ts.isClassStaticBlockDeclaration(member) &&
-          member.body.statements.some(brandsLeaf),
-      ) ?? false;
 
     const check = (
       node: TSESTree.ClassDeclaration | TSESTree.ClassExpression,

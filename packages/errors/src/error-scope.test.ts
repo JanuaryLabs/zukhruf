@@ -31,7 +31,7 @@ async function secondCopy(): Promise<typeof docker> {
 void test('an error that a second copy of a package throws is an instance of the leaf of the first copy', async () => {
   const copy = await secondCopy();
 
-  const error = new copy.ContainerNotFoundError('no such container: web');
+  const error = new copy.ContainerNotFoundError();
 
   assert.notEqual(copy.ContainerNotFoundError, docker.ContainerNotFoundError);
   assert.ok(error instanceof docker.ContainerNotFoundError);
@@ -49,11 +49,17 @@ void test('a leaf branded through a second copy of @zukhruf/errors and a leaf br
     static {
       first.brand(this, 'DisposedError');
     }
+    constructor() {
+      super('The pool is disposed');
+    }
   }
   class SecondDisposedError extends Error {
     override readonly name = 'DisposedError';
     static {
       second.brand(this, 'DisposedError');
+    }
+    constructor() {
+      super('The pool is disposed');
     }
   }
 
@@ -109,7 +115,7 @@ void test.each(leaves, (leaf) =>
 );
 
 void test('a plain Error with the name, the message and the fields of an error is not an instance of its class', () => {
-  const error = new docker.ContainerNotFoundError('no such container: web');
+  const error = new docker.ContainerNotFoundError();
 
   const lookalike = Object.assign(new Error(error.message), error, {
     name: error.name,
@@ -226,9 +232,12 @@ void test('a branded class keeps its native base, with no class of this package 
     static {
       errors.brand(this, 'LevelOutOfRangeError');
     }
+    constructor(level: number) {
+      super(`the level is ${level}`);
+    }
   }
 
-  const error = new LevelOutOfRangeError('the level is 1.5');
+  const error = new LevelOutOfRangeError(1.5);
 
   assert.ok(error instanceof RangeError);
   assert.ok(error instanceof LevelOutOfRangeError);
@@ -242,6 +251,9 @@ void test('the brand of a class cannot be redefined or deleted', () => {
     override readonly name = 'DisposedError';
     static {
       errors.brand(this, 'DisposedError');
+    }
+    constructor() {
+      super('The pool is disposed');
     }
   }
 
@@ -269,6 +281,9 @@ void test('a second brand of one class throws the TypeError of its Symbol.hasIns
     override readonly name = 'DisposedError';
     static {
       errors.brand(this, 'DisposedError');
+    }
+    constructor() {
+      super('The pool is disposed');
     }
   }
 
@@ -310,15 +325,21 @@ void test('an error of a class that a second copy of @zukhruf/errors marked is o
     static {
       first.brandOperational(this, 'KeyMissingError');
     }
+    constructor() {
+      super('STORE_KEY is not set');
+    }
   }
   class SecondKeyMissingError extends Error {
     override readonly name = 'KeyMissingError';
     static {
       second.brandOperational(this, 'KeyMissingError');
     }
+    constructor() {
+      super('STORE_KEY is not set');
+    }
   }
 
-  const error = new SecondKeyMissingError('STORE_KEY is not set');
+  const error = new SecondKeyMissingError();
 
   assert.notEqual(errorsCopy.report, errors.report);
   assert.ok(error instanceof FirstKeyMissingError);

@@ -14,12 +14,18 @@ class KeyMissingError extends Error {
   static {
     errors.brandOperational(this, 'KeyMissingError');
   }
+  constructor(reason: string, options: ErrorOptions = {}) {
+    super(reason, options);
+  }
 }
 
 class PortTakenError extends RangeError {
   override readonly name = 'PortTakenError';
   static {
     errors.brandOperational(this, 'PortTakenError');
+  }
+  constructor(port: number, options?: ErrorOptions) {
+    super(`port ${port} is taken`, options);
   }
 }
 
@@ -28,6 +34,9 @@ class DisposedError extends Error {
   override readonly name = 'DisposedError';
   static {
     errors.brand(this, 'DisposedError');
+  }
+  constructor() {
+    super('the store is closed');
   }
 }
 
@@ -41,7 +50,7 @@ void test('an error of a class branded with brandOperational is operational, wit
 });
 
 void test('an error of a class branded with brand is unexpected, with its stack text', () => {
-  const error = new DisposedError('the store is closed');
+  const error = new DisposedError();
 
   assert.deepEqual(report(error), { kind: 'unexpected', stack: error.stack });
 });
@@ -71,7 +80,7 @@ void test('a TypeError that wraps a marked error is operational, and its own mes
 
 void test('the first marked error from the outside ends the message: its own cause does not print', () => {
   const error = new KeyMissingError('STORE_KEY is not set', {
-    cause: new PortTakenError('port 80 is taken', {
+    cause: new PortTakenError(80, {
       cause: new TypeError('x is undefined'),
     }),
   });
@@ -99,7 +108,7 @@ void test('an AggregateError whose every member is operational is operational, w
       [
         new KeyMissingError('STORE_KEY is not set'),
         new Error('cannot listen', {
-          cause: new PortTakenError('port 80 is taken'),
+          cause: new PortTakenError(80),
         }),
       ],
       'two checks failed',
@@ -133,11 +142,11 @@ void test('a marked subclass of AggregateError decides for itself: its members a
     static {
       errors.brandOperational(this, 'ChecksFailedError');
     }
+    constructor(errors: readonly Error[]) {
+      super(errors, 'one check failed');
+    }
   }
-  const error = new ChecksFailedError(
-    [new TypeError('x is undefined')],
-    'one check failed',
-  );
+  const error = new ChecksFailedError([new TypeError('x is undefined')]);
 
   assert.deepEqual(report(error), {
     kind: 'operational',
@@ -184,7 +193,7 @@ void test('a marked error that two members share is no cycle: both members are o
 
 void test('a SuppressedError is operational only when the error and the suppressed error both are', () => {
   const marked = new KeyMissingError('STORE_KEY is not set');
-  const closing = new PortTakenError('port 80 is taken');
+  const closing = new PortTakenError(80);
   const bug = new TypeError('x is undefined');
 
   assert.deepEqual(
@@ -415,7 +424,7 @@ void test('an AggregateError that two members share prints its members once', ()
 
 void test('two groups with no message, one of them shared: the back-reference says which one by its first line', () => {
   const shared = new AggregateError([new KeyMissingError('no key')]);
-  const other = new AggregateError([new PortTakenError('port 80 is taken')]);
+  const other = new AggregateError([new PortTakenError(80)]);
   const error = new AggregateError([
     new Error('load', { cause: shared }),
     new Error('listen', { cause: other }),
@@ -729,23 +738,29 @@ void test('the mark of a leaf does not reach its family or a sibling', () => {
     static {
       errors.brandOperational(this, 'OfflineError');
     }
+    constructor() {
+      super('the server is down');
+    }
   }
   class CorruptError extends StoreError {
     override readonly name = 'CorruptError';
     static {
       errors.brand(this, 'CorruptError');
     }
+    constructor() {
+      super('bad page');
+    }
   }
 
-  const offline = new OfflineError('the server is down');
+  const offline = new OfflineError();
 
   assert.ok(offline instanceof StoreError);
   assert.equal(report(offline).kind, 'operational');
-  assert.equal(report(new CorruptError('bad page')).kind, 'unexpected');
+  assert.equal(report(new CorruptError()).kind, 'unexpected');
 });
 
 void test('a class branded with brandOperational keeps its native base and is recognized by instanceof, as with brand', () => {
-  const error: unknown = new PortTakenError('port 80 is taken');
+  const error: unknown = new PortTakenError(80);
 
   assert.ok(error instanceof RangeError);
   assert.ok(error instanceof PortTakenError);

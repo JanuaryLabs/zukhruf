@@ -41,11 +41,20 @@ export interface ComposeStackOptions {
 
 // @public
 export class ComposeStackStartError extends Error {
-    constructor(message: string, services: readonly ServiceState[], options?: ErrorOptions);
+    constructor(project: string, reports: readonly ServiceReport[], options?: ErrorOptions);
     // (undocumented)
     readonly name = "ComposeStackStartError";
     // (undocumented)
     readonly services: readonly ServiceState[];
+}
+
+// @public
+export interface ServiceReport {
+    // (undocumented)
+    readonly failed: boolean;
+    // (undocumented)
+    readonly state: ServiceState;
+    readonly tail: string;
 }
 
 // @public

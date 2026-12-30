@@ -204,8 +204,21 @@ export type ServiceState = {
     }
 );
 
+/** What the engine said about a container of a service when the start failed. */
+export interface ServiceReport {
+  readonly state: ServiceState;
+  readonly failed: boolean;
+  /** The last lines of the output. */
+  readonly tail: string;
+}
+
 export class ComposeStackStartError extends Error {
   readonly services: readonly ServiceState[];
+  constructor(
+    project: string,
+    reports: readonly ServiceReport[],
+    options?: ErrorOptions,
+  );
 }
 
 export class ComposeCommandError extends Error {

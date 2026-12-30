@@ -4,6 +4,8 @@ Status: Accepted 2026-12-18 (backlog #9198). Ezz approved the design on 2026-12-
 
 Changed 2026-12-18 (#9238): the scope no longer refuses a second brand of one name at load ([ADR 0002](./0002-each-package-declares-one-private-error-scope-and-the-key-is-the-package-and-the-literal-name-of-the-class.md)'s status). Two leaves of one package that declare the same literal are reported by the lint rule `zukhruf/unique-error-name` of `@zukhruf/eslint`; the Consequences below are kept as they were accepted.
 
+Amended on 2026-12-30 by [ADR 0008](./0008-a-branded-class-has-a-constructor-that-takes-the-facts-and-writes-the-message.md): a leaf also has a constructor that takes the facts and writes the message, its own or the one of its family. The leaves of the example below have none, so `brand` refuses them today; the [README](../../README.md#brand-a-family-of-errors) shows them with one.
+
 Amended on 2026-12-25 (#10138): `NameOf`, `OneLiteral` and `Concrete` are exported as `ErrorNameOf`, `IsOneLiteral` and `ConcreteClass`; `IsUnion` is inlined.
 
 Decision-makers: the zukhruf session of 2026-12-18 (errors paper); Ezz approved "non-leaf error classes are abstract families (`brandFamily`), only leaves are thrown (`brand`)" ("Approve (Recommended)").

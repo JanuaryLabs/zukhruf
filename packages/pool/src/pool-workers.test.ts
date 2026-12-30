@@ -2278,7 +2278,10 @@ describe(
         assert.ok(error instanceof JobFailedError);
         assert.equal(error.cause.name, 'WorkerUnavailableError');
         assert.equal(error.cause instanceof WorkerUnavailableError, false);
-        assert.equal(error.cause.message, BUSY);
+        assert.equal(
+          error.cause.message,
+          `The worker cannot serve now: ${BUSY}`,
+        );
         return true;
       });
       assert.equal(workers.runs, 6);
@@ -2313,7 +2316,14 @@ describe(
       const [stored] = await sending.jobs.findJobs(queue);
       assert.deepEqual(
         [stored?.state, stored?.retryCount, stored?.output],
-        ['retry', 0, { name: 'WorkerUnavailableError', message: BUSY }],
+        [
+          'retry',
+          0,
+          {
+            name: 'WorkerUnavailableError',
+            message: `The worker cannot serve now: ${BUSY}`,
+          },
+        ],
       );
     });
 

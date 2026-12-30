@@ -11,4 +11,15 @@ export class RefusedDataError extends Error {
   static {
     errors.brandOperational(this, 'RefusedDataError');
   }
+
+  /**
+   * `reason` says what the reader refuses and what it takes. `where` is the
+   * place of it, such as `line 3`, when the reader knows one.
+   */
+  constructor(
+    reason: string,
+    { where, ...options }: ErrorOptions & { readonly where?: string } = {},
+  ) {
+    super(where === undefined ? reason : `${where}: ${reason}`, options);
+  }
 }

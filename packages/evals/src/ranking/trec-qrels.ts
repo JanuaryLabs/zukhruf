@@ -16,7 +16,8 @@ export class TrecQrels implements QrelsFormat {
         grade === undefined
       )
         throw new RefusedDataError(
-          `line ${number}: a line of TREC qrels has 4 fields, query iteration document grade, not ${fields.length}: ${JSON.stringify(line)}`,
+          `a line of TREC qrels has 4 fields, query iteration document grade, not ${fields.length}: ${JSON.stringify(line)}`,
+          { where: `line ${number}` },
         );
       grades.add(`line ${number}`, query, document, grade);
     }

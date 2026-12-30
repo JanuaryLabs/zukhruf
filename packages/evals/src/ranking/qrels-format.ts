@@ -29,10 +29,11 @@ export class Judgments {
     grade: string | number | bigint,
   ): void {
     if (query === '')
-      throw new RefusedDataError(`${where}: ${emptyId('a query id')}`);
+      throw new RefusedDataError(emptyId('a query id'), { where });
     if (document === '')
       throw new RefusedDataError(
-        `${where}: ${emptyId(`a document id of the query "${query}"`)}`,
+        emptyId(`a document id of the query "${query}"`),
+        { where },
       );
     const digits = String(grade);
     const value = Number(digits);
@@ -40,13 +41,15 @@ export class Judgments {
     // size, which no Qrels holds.
     if (!WHOLE_NUMBER.test(digits) || !Number.isSafeInteger(value))
       throw new RefusedDataError(
-        `${where}: the grade of "${document}" is ${WHOLE_GRADE}, not ${valueText(grade)}`,
+        `the grade of "${document}" is ${WHOLE_GRADE}, not ${valueText(grade)}`,
+        { where },
       );
     const judged = this.#grades.get(query) ?? new Map<string, number>();
     // pytrec_eval refuses a pair listed twice (pytrec_eval/__init__.py:75).
     if (judged.has(document))
       throw new RefusedDataError(
-        `${where}: the document "${document}" of the query "${query}" is graded a second time`,
+        `the document "${document}" of the query "${query}" is graded a second time`,
+        { where },
       );
     this.#grades.set(query, judged.set(document, value));
   }

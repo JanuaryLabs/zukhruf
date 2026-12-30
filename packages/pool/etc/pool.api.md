@@ -354,6 +354,7 @@ export class WorkerKind<Input, Output> {
 
 // @public
 export class WorkerUnavailableError extends Error {
+    constructor(reason: string, options?: ErrorOptions);
     // (undocumented)
     readonly name = "WorkerUnavailableError";
 }

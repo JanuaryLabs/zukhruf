@@ -726,6 +726,9 @@ export type ReciprocalRankOptions = {
 
 // @public
 export class RefusedDataError extends Error {
+    constructor(reason: string, input?: ErrorOptions & {
+        readonly where?: string;
+    });
     // (undocumented)
     readonly name = "RefusedDataError";
 }

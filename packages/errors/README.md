@@ -18,7 +18,7 @@ npm install @zukhruf/errors
 
 ## Brand the errors of a package
 
-Each package declares one scope, private to its module, with its npm name. Each error class that is thrown is a leaf: it gives its `name` as one literal and brands itself in its static block.
+Each package declares one scope, private to its module, with its npm name. Each error class that is thrown is a leaf: it gives its `name` as one literal, brands itself in its static block, and has a constructor that takes the facts and writes the message. An error class names one situation with one next step ([ADR 0008](./docs/adr/0008-a-branded-class-has-a-constructor-that-takes-the-facts-and-writes-the-message.md)).
 
 ```ts
 import { ErrorScope } from '@zukhruf/errors';
@@ -37,13 +37,25 @@ export class DisposedError extends Error {
 }
 ```
 
-The key of `DisposedError` is `Symbol.for('@zukhruf/pool/DisposedError')`. The compiler refuses three mistakes (probe `tsprobe/leaf-checks.ts`, TypeScript 7.0.2, TS2345 each):
+The key of `DisposedError` is `Symbol.for('@zukhruf/pool/DisposedError')`. The compiler refuses four mistakes (TS2345 each; the first three by the probe `tsprobe/leaf-checks.ts`, TypeScript 7.0.2, and the last by [src/types.test.ts](./src/types.test.ts), TypeScript 7.1.2):
 
-| Mistake                                          | What the compiler says                                          |
-| ------------------------------------------------ | --------------------------------------------------------------- |
-| The key names another class                      | `'"DisposedError"' is not assignable to '"JobFailedError"'`     |
-| The class has no literal `name` (`name: string`) | `'typeof Loose' is not assignable to parameter of type 'never'` |
-| The scope is not a scoped npm name (`'pool'`)    | ``'"pool"' is not assignable to '`@${string}/${string}`'``      |
+| Mistake                                                                                                                                                                      | What the compiler says                                                                                                                                                                                                                                   |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The key names another class                                                                                                                                                  | `'"DisposedError"' is not assignable to '"JobFailedError"'`                                                                                                                                                                                              |
+| The class has no literal `name` (`name: string`)                                                                                                                             | `'typeof Loose' is not assignable to parameter of type 'never'`                                                                                                                                                                                          |
+| The scope is not a scoped npm name (`'pool'`)                                                                                                                                | ``'"pool"' is not assignable to '`@${string}/${string}`'``                                                                                                                                                                                               |
+| The constructor has the parameters of `Error`, `AggregateError` or `SuppressedError`: the class inherits it, also through its family, or writes one with the same parameters | `'typeof Loose' is not assignable to type '"This constructor has the parameters of a native error: write one that takes the facts and writes the message. If it does so already, make its optional string required, as in (path: string \| undefined)"'` |
+
+What the last check takes and refuses, by the parameters of the constructor:
+
+| Parameters                                                                                                                                                | Result                                                                                                                                                                                                                         |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| None written, and neither has its family: the class inherits the constructor of `Error`, `TypeError`, `RangeError`, `AggregateError` or `SuppressedError` | Refused                                                                                                                                                                                                                        |
+| None written, and the class extends `DOMException`                                                                                                        | Taken, and no lint rule reports it: `(message?: string, name?: string)` is not compared. Write a constructor there too                                                                                                         |
+| `(message?: string, options?: ErrorOptions)` or `(path?: string, options?: ErrorOptions)`                                                                 | Refused: the type is the one of `Error`, whatever the name of the string. When it is a fact, make it required: `(path: string \| undefined, options?: ErrorOptions)` is taken                                                  |
+| `()`, `(options?: ErrorOptions)`, `(term: string)`, `(term: string, options: ErrorOptions)`                                                               | Taken                                                                                                                                                                                                                          |
+| None written, and the family has a constructor that takes the facts                                                                                       | Taken                                                                                                                                                                                                                          |
+| `(message: string)`, required                                                                                                                             | Taken: the compiler sees a string, as `term` is. The lint rule `zukhruf/no-error-message-parameter` reports it ([eslint ADR 0039](../eslint/docs/adr/0039-an-error-class-brands-itself-and-a-leaf-writes-its-own-sentence.md)) |
 
 Two leaves of one package that declare the same literal, in two modules, compile: the compiler checks one call at a time. The lint rule `zukhruf/unique-error-name` reports them (see [Lint rules](#lint-rules)).
 
@@ -68,6 +80,9 @@ export class ConnectionFailedError extends DockerError {
   static {
     errors.brand(this, 'ConnectionFailedError');
   }
+  constructor(socket: string, options: ErrorOptions) {
+    super(`No Docker engine answers at ${socket}`, options);
+  }
 }
 export abstract class DockerEngineError extends DockerError {
   abstract override readonly name: EngineName;
@@ -80,11 +95,17 @@ export class EngineRequestError extends DockerEngineError {
   static {
     errors.brand(this, 'EngineRequestError');
   }
+  constructor(path: string, status: number) {
+    super(`The engine answered ${path} with ${status}`);
+  }
 }
 export class ContainerNotFoundError extends DockerEngineError {
   override readonly name = 'ContainerNotFoundError';
   static {
     errors.brand(this, 'ContainerNotFoundError');
+  }
+  constructor(id: string) {
+    super(`The engine has no container ${id}`);
   }
 }
 ```
@@ -152,6 +173,9 @@ class SettingsMissingError extends Error {
   static {
     errors.brandOperational(this, 'SettingsMissingError');
   }
+  constructor(path: string, options: ErrorOptions) {
+    super(`${path} is missing: create it`, options);
+  }
 }
 
 async function readSettings(path: string): Promise<string> {
@@ -159,9 +183,7 @@ async function readSettings(path: string): Promise<string> {
     return await readFile(path, 'utf8');
   } catch (error) {
     if (Error.isError(error) && 'code' in error && error.code === 'ENOENT') {
-      throw new SettingsMissingError(`${path} is missing: create it`, {
-        cause: error,
-      });
+      throw new SettingsMissingError(path, { cause: error });
     }
     throw error;
   }
@@ -192,10 +214,10 @@ Output (Node 26.15.0; the paths change from machine to machine):
 ```
 settings failed: settings.json is missing: create it
 Error: callModel failed
-    at file:///tmp/claude-1001/s/872684764860/scratchpad/settings/read-settings.ts:39:29
+    at file:///tmp/claude-1001/s/872684764860/scratchpad/settings/read-settings.ts:40:29
 Caused by: TypeError: reply.text is undefined
-    at callModel (file:///tmp/claude-1001/s/872684764860/scratchpad/settings/read-settings.ts:28:23)
-    at file:///tmp/claude-1001/s/872684764860/scratchpad/settings/read-settings.ts:37:11
+    at callModel (file:///tmp/claude-1001/s/872684764860/scratchpad/settings/read-settings.ts:29:23)
+    at file:///tmp/claude-1001/s/872684764860/scratchpad/settings/read-settings.ts:38:11
 ```
 
 The first stage gives one line: the messages from the outside in, down to the first marked error. The `ENOENT` below it does not print. The second gives the stack text of each error, and the prompt in `requestBodyValues` is not in it.
@@ -232,11 +254,14 @@ class KeyRefusedError extends Error {
   static {
     errors.brandOperational(this, 'KeyRefusedError');
   }
+  constructor() {
+    super('the key is refused');
+  }
 }
 
 function retry(attempts: number): Error[] {
   const failures: Error[] = [];
-  let cause: Error = new KeyRefusedError('the key is refused');
+  let cause: Error = new KeyRefusedError();
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     cause = new Error(`attempt ${attempt} failed`, { cause });
     failures.push(cause);
@@ -331,6 +356,15 @@ export type IsOneLiteral<N extends string, U = N> = string extends N
       ? true
       : false
     : never;
+/** The text that the compiler shows for a class whose constructor has the parameters of `Error`, `AggregateError` or `SuppressedError`, and `unknown` for any other. */
+export type WritesItsMessage<C extends AnyErrorClass> =
+  ConstructorParameters<C> extends Extract<
+    | ConstructorParameters<ErrorConstructor | AggregateErrorConstructor>
+    | [error: unknown, suppressed: unknown, message?: string | undefined],
+    ConstructorParameters<C>
+  >
+    ? 'This constructor has the parameters of a native error: write one that takes the facts and writes the message. If it does so already, make its optional string required, as in (path: string | undefined)'
+    : unknown;
 export type ConcreteClass = new (...args: never[]) => unknown;
 
 /** The errors of one package. Keys are '<package>/<name>'. */
@@ -344,7 +378,8 @@ export class ErrorScope<const P extends `@${string}/${string}`> {
   brand<const C extends AnyErrorClass>(
     errorClass: C &
       (C extends ConcreteClass ? unknown : never) &
-      (IsOneLiteral<ErrorNameOf<C>> extends true ? unknown : never),
+      (IsOneLiteral<ErrorNameOf<C>> extends true ? unknown : never) &
+      WritesItsMessage<C>,
     name: NoInfer<ErrorNameOf<C>>,
   ): void;
   /**
@@ -356,7 +391,8 @@ export class ErrorScope<const P extends `@${string}/${string}`> {
   brandOperational<const C extends AnyErrorClass>(
     errorClass: C &
       (C extends ConcreteClass ? unknown : never) &
-      (IsOneLiteral<ErrorNameOf<C>> extends true ? unknown : never),
+      (IsOneLiteral<ErrorNameOf<C>> extends true ? unknown : never) &
+      WritesItsMessage<C>,
     name: NoInfer<ErrorNameOf<C>>,
   ): void;
   /**
@@ -479,8 +515,6 @@ The three have only leaves: no branded class of theirs has a subclass, so the fa
 
 `@zukhruf/compose-stack` uses the package from its first version (b134e42f8, #6585): one module-private `new ErrorScope('@zukhruf/compose-stack')` in `src/errors.ts` brands `ComposeStackStartError` and `ComposeCommandError`, two leaves.
 
-semantic-layer uses it too (f3b94d0, #9941), with five leaves: `new ErrorScope('@workspace/mcp')` in `src/error-scope.ts`, which the package does not export, brands three classes in two modules, and `new ErrorScope('@workspace/warehouse')` in `src/not-ready.ts` brands `WarehouseNotReadyError` and `WarehouseLimitError`.
-
 `@zukhruf/model-middleware` uses it for `ModelCallError` (8feb9784e). Eight more packages of zukhruf use it for the classes that a person can fix (#10165), each operational:
 
 - `@zukhruf/incremental`: `LockFileError` and `PipelineBusyError`, and `DiskNameError` and `FileIdentityError` (1f8ce5e37, #10207).
@@ -589,16 +623,22 @@ Rows 40 to 43 are from the research of 2026-12-26 on an API key in a provider's 
 42. No part of an API key of at most 5,000 characters prints when it stands across the cut of a long text, at either end.
 43. A text with no secret prints as it was written, also one with a git commit, a sha256, a UUID, base64 or a long class name.
 
+Row 44 is from [ADR 0008](./docs/adr/0008-a-branded-class-has-a-constructor-that-takes-the-facts-and-writes-the-message.md).
+
+44. `brand` and `brandOperational` refuse a class that inherits the constructor of `Error`, `TypeError`, `RangeError`, `AggregateError` or `SuppressedError`, also through its family, and `brand` refuses one that writes a constructor with the parameters of `Error`: TS2345 each. They take a constructor with no parameters, with only options, with a fact, and with a fact and options, and a subclass of `AggregateError` or `SuppressedError` that writes its message (type tests).
+
 ## Lint rules
 
-The compiler checks one call at a time, so four states pass it. Four rules of [@zukhruf/eslint](../eslint/README.md) report them, in its `base` config, for every file but tests, `src/testing` and fixtures ([eslint ADR 0023](../eslint/docs/adr/0023-the-error-scope-rules-read-the-program-of-the-linted-file.md)). Ezz approved shipping them with this release on 2026-12-18.
+The compiler checks one call at a time, so six states pass it. Six rules of [@zukhruf/eslint](../eslint/README.md) report them, in its `base` config, for every file but tests, `src/testing` and fixtures ([eslint ADR 0023](../eslint/docs/adr/0023-the-error-scope-rules-read-the-program-of-the-linted-file.md) and [ADR 0039](../eslint/docs/adr/0039-an-error-class-brands-itself-and-a-leaf-writes-its-own-sentence.md)). Ezz approved shipping the first four with this package on 2026-12-18.
 
-| Rule                             | What it reports                                                                                                                                                                                                                                                                                           | What it does not see                                                                                                                                                                  |
-| -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `zukhruf/no-leaf-error-subclass` | A class that `extends` a leaf, branded with `brand` or `brandOperational`. TypeScript has no `final`, so it compiles when it keeps the leaf's `name` (any other literal is TS2416, probe `tsprobe/leaf-sub.ts`); unbranded, it is an instance of the leaf and its own `instanceof` is the prototype chain | A leaf that only a `.d.ts` declares, such as one of a package installed from npm: the declaration has no static block. A workspace that resolves its packages to their source is read |
-| `zukhruf/one-error-scope`        | A second `new ErrorScope(…)` in one package, with the file and line of the first: the package declares its prefix once, in the one literal that `zukhruf/no-foreign-error-scope` checks                                                                                                                   | A scope in a file of another TypeScript program: the rule counts the files of the linted file's program                                                                               |
-| `zukhruf/no-foreign-error-scope` | A scope whose package is not the `name` of the nearest `package.json` with a name, or is not a string literal                                                                                                                                                                                             |                                                                                                                                                                                       |
-| `zukhruf/unique-error-name`      | Two `brand`, `brandOperational` or `brandFamily` calls with one name in one package: two classes then answer `instanceof` for each other's errors. The scope cannot refuse it at run time, since a module evaluated again brands the same name legally                                                    | A brand in a file of another TypeScript program, or in a test, `src/testing` or a fixture: a test that imports a module again (`?copy`) brands its names again, legally               |
+| Rule                                 | What it reports                                                                                                                                                                                                                                                                                           | What it does not see                                                                                                                                                                  |
+| ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `zukhruf/no-leaf-error-subclass`     | A class that `extends` a leaf, branded with `brand` or `brandOperational`. TypeScript has no `final`, so it compiles when it keeps the leaf's `name` (any other literal is TS2416, probe `tsprobe/leaf-sub.ts`); unbranded, it is an instance of the leaf and its own `instanceof` is the prototype chain | A leaf that only a `.d.ts` declares, such as one of a package installed from npm: the declaration has no static block. A workspace that resolves its packages to their source is read |
+| `zukhruf/one-error-scope`            | A second `new ErrorScope(…)` in one package, with the file and line of the first: the package declares its prefix once, in the one literal that `zukhruf/no-foreign-error-scope` checks                                                                                                                   | A scope in a file of another TypeScript program: the rule counts the files of the linted file's program                                                                               |
+| `zukhruf/no-foreign-error-scope`     | A scope whose package is not the `name` of the nearest `package.json` with a name, or is not a string literal                                                                                                                                                                                             |                                                                                                                                                                                       |
+| `zukhruf/unique-error-name`          | Two `brand`, `brandOperational` or `brandFamily` calls with one name in one package: two classes then answer `instanceof` for each other's errors. The scope cannot refuse it at run time, since a module evaluated again brands the same name legally                                                    | A brand in a file of another TypeScript program, or in a test, `src/testing` or a fixture: a test that imports a module again (`?copy`) brands its names again, legally               |
+| `zukhruf/require-error-brand`        | A class that extends `Error`, directly or through other classes, with no brand in a static block, in a package that constructs an `ErrorScope`. An ambient class, such as one in a `.d.ts` or a `declare module`, passes: it can have no static block                                                     | A scope in a file of another TypeScript program                                                                                                                                       |
+| `zukhruf/no-error-message-parameter` | The constructor of a leaf that hands one of its own parameters to `super()` as the message, as it is                                                                                                                                                                                                      | A class with no constructor, a member such as `options.message`, and a parameter that reaches `super()` through a condition (`?:`, `??`, `\|\|`)                                      |
 
 ## Documentation
 
@@ -611,6 +651,7 @@ The compiler checks one call at a time, so four states pass it. Four rules of [@
 - [ADR 0005](./docs/adr/0005-a-class-with-subclasses-is-an-abstract-family-and-only-a-leaf-is-thrown.md): a class with subclasses is an abstract family, and only a leaf is thrown.
 - [ADR 0006](./docs/adr/0006-a-class-says-that-a-person-can-fix-its-error-and-report-gives-a-host-the-message-or-the-stack-text.md): a class says that a person can fix its error, and `report` gives a host the message or the stack text.
 - [ADR 0007](./docs/adr/0007-an-error-names-a-callers-text-by-quote-which-keeps-its-first-128-characters.md): an error names a caller's text by `quote`, which keeps its first 128 characters.
+- [ADR 0008](./docs/adr/0008-a-branded-class-has-a-constructor-that-takes-the-facts-and-writes-the-message.md): a branded class has a constructor that takes the facts and writes the message.
 
 **Records**
 

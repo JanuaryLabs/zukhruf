@@ -74,6 +74,11 @@ export class WorkerUnavailableError extends Error {
   static {
     errors.brand(this, 'WorkerUnavailableError');
   }
+
+  /** `reason` says what is busy, such as `Vision is at capacity`. */
+  constructor(reason: string, options?: ErrorOptions) {
+    super(`The worker cannot serve now: ${reason}`, options);
+  }
 }
 
 /** The job was cancelled, by cancel() of a handle or by the abort of a run. Temporal's CancelledFailure. */

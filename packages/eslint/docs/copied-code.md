@@ -4,13 +4,6 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 
 ## In two places
 
-**The shipped files of a package in the linted file's program.**
-
-- Places: `packageScopes` in `src/errors/one-error-scope.ts` and `packageRepeats` in `src/errors/unique-error-name.ts`.
-- Same: each caches by program in a `WeakMap` and then by package root, keeps the source files of the program that are not declarations, not of an external library, not tests, `src/testing` or fixtures, and whose `nearestPackage` is the package, orders them by path, and walks each with `ts.forEachChild`.
-- Differs: what the walk collects. `packageScopes` keeps each `new ErrorScope(…)`; `packageRepeats` keeps each `brand`, `brandOperational` or `brandFamily` call whose name an earlier one took, with that earlier one.
-- Extraction waits for a third place (backlog item in the zukhruf repo, "a third consumer").
-
 **A config object of a host's flat config (`isConfig`).**
 
 - Places: `isConfig` in `src/overrides/host-config.ts` and in `src/overrides/preset-blocks.ts`.

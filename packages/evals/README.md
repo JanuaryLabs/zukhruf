@@ -1064,7 +1064,9 @@ The reason for a verdicts or decision file is `not JSON: …` or starts with the
 A reader of a host says that a row is bad with the same class and the same shape:
 
 ```ts
-throw new RefusedDataError('topics.csv: line 3: the row has no text');
+throw new RefusedDataError('the row has no text', {
+  where: 'topics.csv: line 3',
+});
 ```
 
 | Error                 | When                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
@@ -1980,6 +1982,8 @@ export class RunSamples implements Iterable<
 /** A file holds what its reader refuses, such as qrels, a run, scores, or a verdicts or decision file; a reader of a host throws it too. */
 export class RefusedDataError extends Error {
   readonly name: 'RefusedDataError';
+  // The message is the reason, after `where` when it is given: `line 3: …`.
+  constructor(reason: string, options?: ErrorOptions & { where?: string });
 }
 
 /** A scorer of ranked lists that owns its name, printed as ir_measures 0.4.3 prints it and typed as that string. */

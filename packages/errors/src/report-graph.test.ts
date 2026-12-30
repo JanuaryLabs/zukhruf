@@ -11,6 +11,9 @@ class MarkedError extends Error {
   static {
     errors.brandOperational(this, 'MarkedError');
   }
+  constructor(reason: string, options: ErrorOptions = {}) {
+    super(reason, options);
+  }
 }
 
 /** What the README says that no text of `report` passes. */

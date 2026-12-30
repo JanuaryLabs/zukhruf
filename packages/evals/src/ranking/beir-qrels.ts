@@ -18,14 +18,16 @@ export class BeirQrels implements QrelsFormat {
       const [query, document, grade] = fields;
       if (query === undefined || document === undefined || grade === undefined)
         throw new RefusedDataError(
-          `${where}: a line of BEIR's qrels TSV has 3 fields split by tabs, query document grade, not ${fields.length}: ${JSON.stringify(line)}`,
+          `a line of BEIR's qrels TSV has 3 fields split by tabs, query document grade, not ${fields.length}: ${JSON.stringify(line)}`,
+          { where },
         );
       // BEIR reads the file with csv.reader and its default quote character
       // (data_loader.py:121-125), so a field that starts with a double quote
       // is a quoted field there, and another text here.
       if (fields.some((field) => field.startsWith('"')))
         throw new RefusedDataError(
-          `${where}: a field starts with a double quote, which BEIR reads as a quoted field: ${JSON.stringify(line)}`,
+          `a field starts with a double quote, which BEIR reads as a quoted field: ${JSON.stringify(line)}`,
+          { where },
         );
       grades.add(where, query, document, grade);
     }

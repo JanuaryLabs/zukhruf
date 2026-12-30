@@ -62,7 +62,8 @@ export class JsonLinesRun implements RunFormat {
       const queryId = row.id([query]);
       if (seen.has(queryId))
         throw new RefusedDataError(
-          `${row.where}: the query "${queryId}" is listed a second time`,
+          `the query "${queryId}" is listed a second time`,
+          { where: row.where },
         );
       seen.add(queryId);
       const list = row.field(documents);
@@ -112,7 +113,8 @@ export class JsonLinesRun implements RunFormat {
       const id = entry.id([document]);
       if (ids.has(id))
         throw new RefusedDataError(
-          `${row.where}: the document "${id}" of the query "${queryId}" is listed a second time`,
+          `the document "${id}" of the query "${queryId}" is listed a second time`,
+          { where: row.where },
         );
       ids.add(id);
       const given = entry.field(score);
@@ -122,7 +124,8 @@ export class JsonLinesRun implements RunFormat {
       // Infinity, which no run holds.
       if (!Number.isFinite(given))
         throw new RefusedDataError(
-          `${entry.where}: ${score} is a finite number, not ${given}`,
+          `${score} is a finite number, not ${given}`,
+          { where: entry.where },
         );
       return { id, score: given };
     });

@@ -16,4 +16,14 @@ export class RefusedCardError extends Error {
   static {
     errors.brandOperational(this, 'RefusedCardError');
   }
+
+  /** `reason` says which rule the text breaks. `line` is the line of the file, when it is known. */
+  constructor(
+    file: string,
+    reason: string,
+    { line, ...options }: ErrorOptions & { readonly line?: number } = {},
+  ) {
+    const place = line === undefined ? file : `${file}: line ${line}`;
+    super(`${place}: ${reason}`, options);
+  }
 }

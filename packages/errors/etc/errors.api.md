@@ -25,9 +25,9 @@ export type ErrorReport = {
 // @public
 export class ErrorScope<const P extends `@${string}/${string}`> {
     constructor(pkg: P);
-    brand<const C extends AnyErrorClass>(errorClass: C & (C extends ConcreteClass ? unknown : never) & (IsOneLiteral<ErrorNameOf<C>> extends true ? unknown : never), name: NoInfer<ErrorNameOf<C>>): void;
+    brand<const C extends AnyErrorClass>(errorClass: C & (C extends ConcreteClass ? unknown : never) & (IsOneLiteral<ErrorNameOf<C>> extends true ? unknown : never) & WritesItsMessage<C>, name: NoInfer<ErrorNameOf<C>>): void;
     brandFamily<const C extends AnyErrorClass, const K extends string>(familyClass: C & (C extends ConcreteClass ? never : unknown) & (string extends ErrorNameOf<C> ? never : unknown), name: K & (K extends ErrorNameOf<C> ? never : unknown)): void;
-    brandOperational<const C extends AnyErrorClass>(errorClass: C & (C extends ConcreteClass ? unknown : never) & (IsOneLiteral<ErrorNameOf<C>> extends true ? unknown : never), name: NoInfer<ErrorNameOf<C>>): void;
+    brandOperational<const C extends AnyErrorClass>(errorClass: C & (C extends ConcreteClass ? unknown : never) & (IsOneLiteral<ErrorNameOf<C>> extends true ? unknown : never) & WritesItsMessage<C>, name: NoInfer<ErrorNameOf<C>>): void;
 }
 
 // @public
@@ -41,6 +41,9 @@ export function redactSecrets(text: string): string;
 
 // @public
 export function report(error: unknown): ErrorReport;
+
+// @public
+export type WritesItsMessage<C extends AnyErrorClass> = ConstructorParameters<C> extends Extract<ConstructorParameters<ErrorConstructor | AggregateErrorConstructor> | [error: unknown, suppressed: unknown, message?: string | undefined], ConstructorParameters<C>> ? 'This constructor has the parameters of a native error: write one that takes the facts and writes the message. If it does so already, make its optional string required, as in (path: string | undefined)' : unknown;
 
 // (No @packageDocumentation comment for this package)
 

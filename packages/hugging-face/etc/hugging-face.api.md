@@ -107,6 +107,9 @@ export function isSplitName(name: string): boolean;
 
 // @public
 export class RefusedCardError extends Error {
+    constructor(file: string, reason: string, input?: ErrorOptions & {
+        readonly line?: number;
+    });
     // (undocumented)
     readonly name = "RefusedCardError";
 }

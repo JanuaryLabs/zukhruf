@@ -1,19 +1,10 @@
-import { relative, sep } from 'node:path';
-
 import { ESLintUtils, type TSESTree } from '@typescript-eslint/utils';
 import * as ts from 'typescript';
 
-import { matchesAnyGlob } from '../authoring/path-scope.ts';
 import { eslintRule } from '../authoring/rule-module.ts';
-import { FIXTURES, TESTS, TEST_SUPPORT } from '../files.ts';
 import { nearestPackage } from '../workspace/package-manifest.ts';
-import { isErrorScope } from './error-scope.ts';
-
-/** Files the package does not ship: a test brands classes of its own. */
-const NOT_SHIPPED = [...TESTS, ...TEST_SUPPORT, ...FIXTURES];
-
-/** The methods of an ErrorScope that take the name of a key. */
-const BRANDS = new Set(['brand', 'brandOperational', 'brandFamily']);
+import { brandCall, declaredAt } from './error-scope.ts';
+import { readOncePerPackage } from './shipped-files.ts';
 
 /** A brand of a name that an earlier brand of the package already took. */
 interface Repeat {
@@ -22,56 +13,21 @@ interface Repeat {
   readonly first: ts.CallExpression;
 }
 
-type Repeats = ReadonlyMap<ts.CallExpression, Repeat>;
-
-// A program is the same object for each file of a run that it holds, and a
-// new one after an edit, so each program is read once.
-const repeatsByProgram = new WeakMap<ts.Program, Map<string, Repeats>>();
-
-/**
- * The brands of the shipped files of `program` that the package at `root`
- * holds, by path and then by place in the file: each one whose name an earlier
- * one already took, with that earlier one.
- */
-function packageRepeats(program: ts.Program, root: string): Repeats {
-  const byRoot = repeatsByProgram.get(program) ?? new Map<string, Repeats>();
-  repeatsByProgram.set(program, byRoot);
-  const known = byRoot.get(root);
-  if (known) return known;
-  const checker = program.getTypeChecker();
+/** Each brand of a package whose name an earlier one already took, with that earlier one. */
+const packageRepeats = readOncePerPackage((nodes, checker) => {
   const firstByName = new Map<string, ts.CallExpression>();
   const repeats = new Map<ts.CallExpression, Repeat>();
-  const visit = (node: ts.Node): void => {
-    if (
-      ts.isCallExpression(node) &&
-      ts.isPropertyAccessExpression(node.expression) &&
-      BRANDS.has(node.expression.name.text) &&
-      isErrorScope(checker.getTypeAtLocation(node.expression.expression))
-    ) {
-      // The types take only a literal name, so any other argument is skipped.
-      const name = node.arguments[1];
-      if (name && ts.isStringLiteralLike(name)) {
-        const first = firstByName.get(name.text);
-        if (first) repeats.set(node, { name: name.text, first });
-        else firstByName.set(name.text, node);
-      }
-    }
-    ts.forEachChild(node, visit);
-  };
-  const files = program
-    .getSourceFiles()
-    .filter(
-      (file) =>
-        !file.isDeclarationFile &&
-        !program.isSourceFileFromExternalLibrary(file) &&
-        !matchesAnyGlob(file.fileName, NOT_SHIPPED) &&
-        nearestPackage(file.fileName)?.root === root,
-    )
-    .toSorted((a, b) => (a.fileName < b.fileName ? -1 : 1));
-  for (const file of files) visit(file);
-  byRoot.set(root, repeats);
+  for (const node of nodes) {
+    if (!ts.isCallExpression(node) || !brandCall(node, checker)) continue;
+    // The types take only a literal name, so any other argument is skipped.
+    const name = node.arguments[1];
+    if (!name || !ts.isStringLiteralLike(name)) continue;
+    const first = firstByName.get(name.text);
+    if (first) repeats.set(node, { name: name.text, first });
+    else firstByName.set(name.text, node);
+  }
   return repeats;
-}
+});
 
 const rule = ESLintUtils.RuleCreator.withoutDocs({
   meta: {
@@ -98,18 +54,10 @@ const rule = ESLintUtils.RuleCreator.withoutDocs({
         );
         if (!repeat) return;
         const { name, first } = repeat;
-        const declaring = first.getSourceFile();
         context.report({
           node,
           messageId: 'repeatedName',
-          data: {
-            package: own.name,
-            name,
-            file: relative(own.root, declaring.fileName).split(sep).join('/'),
-            line:
-              declaring.getLineAndCharacterOfPosition(first.getStart()).line +
-              1,
-          },
+          data: { package: own.name, name, ...declaredAt(first, own.root) },
         });
       },
     };

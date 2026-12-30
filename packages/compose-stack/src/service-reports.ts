@@ -1,16 +1,12 @@
 import type { CancelOptions, Docker } from '@zukhruf/docker';
 
-import type { ServiceState } from './compose-stack-start-error.ts';
+import type {
+  ServiceReport,
+  ServiceState,
+} from './compose-stack-start-error.ts';
 import { serviceContainers } from './service-containers.ts';
 
 const TAIL_LINES = 20;
-
-interface ServiceReport {
-  readonly state: ServiceState;
-  readonly failed: boolean;
-  /** The last lines of the output. */
-  readonly tail: string;
-}
 
 /** What the engine says about each container of the project, by the name of its service. */
 export async function readReports(
@@ -47,21 +43,4 @@ export async function readReports(
       return { state, failed, tail: output.trimEnd() };
     }),
   );
-}
-
-export function failureMessage(
-  project: string,
-  failed: readonly ServiceReport[],
-): string {
-  return [
-    `The stack ${project} did not start: ${failed.map(({ state }) => state.name).join(', ')} failed.`,
-    ...failed.map(({ state, tail }) => {
-      const how =
-        state.state === 'exited'
-          ? `exited with ${state.exitCode}`
-          : state.state;
-      const health = state.health === undefined ? '' : `, ${state.health}`;
-      return `${state.name} is ${how}${health}:\n${tail}`;
-    }),
-  ].join('\n');
 }

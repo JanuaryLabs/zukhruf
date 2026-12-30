@@ -390,7 +390,13 @@ export type DataFilesProblem = {
 export function isSplitName(name: string): boolean;
 
 /** Branded by the ErrorScope of the package. */
-export class RefusedCardError extends Error {}
+export class RefusedCardError extends Error {
+  constructor(
+    file: string,
+    reason: string,
+    options?: ErrorOptions & { line?: number },
+  );
+}
 ```
 
 `DatasetCard` and `DatasetConfig` are Value Objects (Evans).

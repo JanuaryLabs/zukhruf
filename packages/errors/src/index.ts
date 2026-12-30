@@ -8,6 +8,16 @@ export type IsOneLiteral<N extends string, U = N> = string extends N
       ? true
       : false
     : never;
+/** The text that the compiler shows for a class whose constructor has the parameters of `Error`, `AggregateError` or `SuppressedError`, and `unknown` for any other (ADR 0008). */
+export type WritesItsMessage<C extends AnyErrorClass> =
+  ConstructorParameters<C> extends Extract<
+    | ConstructorParameters<ErrorConstructor | AggregateErrorConstructor>
+    // Not SuppressedErrorConstructor: its `any` would also match (host: string, port: number, note?: string).
+    | [error: unknown, suppressed: unknown, message?: string | undefined],
+    ConstructorParameters<C>
+  >
+    ? 'This constructor has the parameters of a native error: write one that takes the facts and writes the message. If it does so already, make its optional string required, as in (path: string | undefined)'
+    : unknown;
 export type ConcreteClass = new (...args: never[]) => unknown;
 
 /** The mark of an operational error, on the prototype of its class (ADR 0006). */
@@ -32,7 +42,8 @@ export class ErrorScope<const P extends `@${string}/${string}`> {
   brand<const C extends AnyErrorClass>(
     errorClass: C &
       (C extends ConcreteClass ? unknown : never) &
-      (IsOneLiteral<ErrorNameOf<C>> extends true ? unknown : never),
+      (IsOneLiteral<ErrorNameOf<C>> extends true ? unknown : never) &
+      WritesItsMessage<C>,
     name: NoInfer<ErrorNameOf<C>>,
   ): void {
     this.#brand(errorClass, name);
@@ -47,7 +58,8 @@ export class ErrorScope<const P extends `@${string}/${string}`> {
   brandOperational<const C extends AnyErrorClass>(
     errorClass: C &
       (C extends ConcreteClass ? unknown : never) &
-      (IsOneLiteral<ErrorNameOf<C>> extends true ? unknown : never),
+      (IsOneLiteral<ErrorNameOf<C>> extends true ? unknown : never) &
+      WritesItsMessage<C>,
     name: NoInfer<ErrorNameOf<C>>,
   ): void {
     this.#brand(errorClass, name);

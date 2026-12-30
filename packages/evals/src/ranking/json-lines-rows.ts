@@ -16,7 +16,8 @@ export function parseRow(where: string, line: string): Row {
   );
   if (!isJsonObject(value))
     throw new RefusedDataError(
-      `${where}: a line is a JSON object, not ${JSON.stringify(value)}`,
+      `a line is a JSON object, not ${JSON.stringify(value)}`,
+      { where },
     );
   return new Row(where, value);
 }

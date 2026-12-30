@@ -15,22 +15,80 @@ export type ServiceState = {
     }
 );
 
+/** What the engine said about a container of a service when the start failed. */
+export interface ServiceReport {
+  readonly state: ServiceState;
+  readonly failed: boolean;
+  /** The last lines of the output. */
+  readonly tail: string;
+}
+
+// startFailure reaches the private fields through the bridge, which the class
+// fills in its static block, so that no host sees a method for it.
+const bridge: {
+  withFailedEnd: (
+    error: ComposeStackStartError,
+    cause: SuppressedError,
+  ) => ComposeStackStartError;
+} = {
+  withFailedEnd: () => {
+    throw new Error(
+      'compose-stack: the ComposeStackStartError class has not loaded',
+    );
+  },
+};
+
 /** A service of the stack failed. The message has its last lines, for a person to read (ADR 0002). */
 export class ComposeStackStartError extends Error {
   override readonly name = 'ComposeStackStartError';
   static {
     errors.brand(this, 'ComposeStackStartError');
+    bridge.withFailedEnd = (error, cause) =>
+      new ComposeStackStartError(error.#project, error.#reports, { cause });
   }
+  readonly #project: string;
+  readonly #reports: readonly ServiceReport[];
   readonly services: readonly ServiceState[];
 
+  /**
+   * `project` is the name of the stack, and `reports` has one service or more
+   * that failed. A `cause` that is a SuppressedError says that the end of the
+   * stack failed too.
+   */
   constructor(
-    message: string,
-    services: readonly ServiceState[],
+    project: string,
+    reports: readonly ServiceReport[],
     options?: ErrorOptions,
   ) {
-    super(message, options);
-    this.services = services;
+    const failed = reports.filter((report) => report.failed);
+    super(
+      [
+        `The stack ${project} did not start: ${failed.map(({ state }) => state.name).join(', ')} failed.`,
+        ...failed.map(lastLines),
+        ...failedEnds(options?.cause).map(
+          (error) => `The end of the stack failed too: ${String(error)}`,
+        ),
+      ].join('\n'),
+      options,
+    );
+    this.#project = project;
+    this.#reports = reports;
+    this.services = reports.map(({ state }) => state);
   }
+}
+
+function lastLines({ state, tail }: ServiceReport): string {
+  const how =
+    state.state === 'exited' ? `exited with ${state.exitCode}` : state.state;
+  const health = state.health === undefined ? '' : `, ${state.health}`;
+  return `${state.name} is ${how}${health}:\n${tail}`;
+}
+
+/** The failures of the end, the first one first: `await using` puts each later one around those before it. */
+function failedEnds(cause: unknown): readonly unknown[] {
+  return cause instanceof SuppressedError
+    ? [...failedEnds(cause.suppressed), cause.error]
+    : [];
 }
 
 /**
@@ -47,11 +105,7 @@ export function startFailure(error: unknown): unknown {
       new ComposeCommandError(first.args, first.exitCode, first.stderr),
       { cause: error },
     );
-  if (!(first instanceof ComposeStackStartError)) return first;
-  const { message, services } = first;
-  return new ComposeStackStartError(
-    `${message}\nThe end of the stack failed too: ${String(error.error)}`,
-    services,
-    { cause: error },
-  );
+  return first instanceof ComposeStackStartError
+    ? bridge.withFailedEnd(first, error)
+    : first;
 }

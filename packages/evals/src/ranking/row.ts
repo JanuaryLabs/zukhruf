@@ -53,7 +53,8 @@ export class Row {
   /** The refusal of the field `name`, which holds `value` in place of what is `expected`. */
   fieldError(name: string, expected: string, value: unknown): RefusedDataError {
     return new RefusedDataError(
-      `${this.where}: ${name} is ${expected}, not ${JSON.stringify(value, bigints)}`,
+      `${name} is ${expected}, not ${JSON.stringify(value, bigints)}`,
+      { where: this.where },
     );
   }
 }
