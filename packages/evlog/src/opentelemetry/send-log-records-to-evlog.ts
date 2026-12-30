@@ -1,4 +1,3 @@
-import { SeverityNumber } from '@opentelemetry/api';
 import type { LogRecordProcessor } from '@opentelemetry/sdk-logs';
 import {
   ATTR_EXCEPTION_MESSAGE,
@@ -9,13 +8,12 @@ import { log } from 'evlog';
 
 type Level = 'debug' | 'info' | 'warn' | 'error';
 
-function evlogLevel(severity: SeverityNumber | undefined): Level {
-  if (severity === undefined || severity === SeverityNumber.UNSPECIFIED) {
-    return 'info';
-  }
-  if (severity >= SeverityNumber.ERROR) return 'error';
-  if (severity >= SeverityNumber.WARN) return 'warn';
-  if (severity >= SeverityNumber.INFO) return 'info';
+// The ranges of OpenTelemetry's severity numbers, 0 for none. Not its enum:
+// @opentelemetry/api has that only since 1.10, and an app on 1.9 loads this module too.
+function evlogLevel(severity = 0): Level {
+  if (severity >= 17) return 'error';
+  if (severity >= 13) return 'warn';
+  if (severity >= 9 || severity === 0) return 'info';
   return 'debug';
 }
 
