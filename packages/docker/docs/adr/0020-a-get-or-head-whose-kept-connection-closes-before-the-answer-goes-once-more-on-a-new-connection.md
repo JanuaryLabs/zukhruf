@@ -1,6 +1,6 @@
 # A GET or HEAD whose kept connection closes before the answer goes once more on a new connection
 
-Tests changed on 2026-12-29 (#11961): "a GET on a new connection does not go again" and "a connection that the engine closes before its answer" are deleted. The other three tests that the Confirmation names stay.
+Tests changed on 2026-12-29 (#11961): "a GET on a new connection does not go again" and "a connection that the engine closes before its answer" were deleted. Both are back since 2026-12-30 (#11966), so each test that the Confirmation names exists.
 
 Status: Accepted 2026-12-17 (backlog #9127).
 

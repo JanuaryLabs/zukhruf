@@ -54,6 +54,44 @@ function clientConnections() {
 }
 
 describe('docker.images', () => {
+  test('a pull that the engine answers with 404 is an ImageNotFoundError with the reference', async () => {
+    // Arrange: the answer of an engine for a repository that the registry does not have.
+    await using scratch = await new TemporaryFiles().directory('docker-test-');
+    await using engine = await fakeEngine({
+      directory: scratch.path,
+      apiVersion: '1.51',
+      answer: (_request, response) => {
+        response.writeHead(404, { 'Content-Type': 'application/json' });
+        response.end(
+          JSON.stringify({
+            message:
+              "pull access denied for zukhruf-missing/none, repository does not exist or may require 'docker login'",
+          }),
+        );
+      },
+    });
+    await using docker = await Docker.connect({
+      clock: globalThis,
+      host: engine.host,
+    });
+    const reference = 'zukhruf-missing/none:1';
+
+    // Act
+    const pulling = docker.images.pull(reference);
+
+    // Assert
+    await assert.rejects(pulling, (error: unknown) => {
+      assert.ok(error instanceof ImageNotFoundError);
+      assert.equal(error.image, reference);
+      assert.equal(error.status, 404);
+      assert.deepEqual(error.request, {
+        method: 'POST',
+        path: '/images/create',
+      });
+      return true;
+    });
+  });
+
   test('an error in the progress of a pull is a DockerEngineError with no status, also when the lines arrive in parts', async () => {
     // Arrange: the engine answers 200, then reports the error in the progress. It sends each part once the client read the one before.
     await using scratch = await new TemporaryFiles().directory('docker-test-');
@@ -318,11 +356,27 @@ describe('docker.images', () => {
           docker.images.save(['alpine:3'], { platform: AMD64 }),
       },
       {
+        name: 'load() with one platform at API 1.47',
+        apiVersion: '1.47',
+        minimumVersion: '1.48',
+        call: (docker: Docker) =>
+          docker.images.load(new Uint8Array(1024), { platform: AMD64 }),
+      },
+      {
         name: 'save() with two platforms at API 1.51',
         apiVersion: '1.51',
         minimumVersion: '1.52',
         call: (docker: Docker) =>
           docker.images.save(['alpine:3'], { platform: [AMD64, ARM64] }),
+      },
+      {
+        name: 'load() with two platforms at API 1.51',
+        apiVersion: '1.51',
+        minimumVersion: '1.52',
+        call: (docker: Docker) =>
+          docker.images.load(new Uint8Array(1024), {
+            platform: [AMD64, ARM64],
+          }),
       },
     ],
     ({ name, apiVersion, minimumVersion, call }) =>
@@ -355,36 +409,88 @@ describe('docker.images', () => {
       }),
   );
 
-  test('at its lowest API version 1.52, save() with two platforms sends each platform as one platform parameter of OCI platform JSON', async () => {
-    // Arrange: an engine at the version of the call that answers with an empty success.
-    await using scratch = await new TemporaryFiles().directory('docker-test-');
-    const platformsOf = (path: string | undefined): unknown[] =>
-      new URL(path ?? '', 'http://engine').searchParams
-        .getAll('platform')
-        .map((each): unknown => JSON.parse(each));
-    await using engine = await fakeEngine({
-      directory: scratch.path,
-      apiVersion: '1.52',
-      answer: (request, response) => {
-        request.resume();
-        response.writeHead(200);
-        response.end();
+  void test.each(
+    [
+      {
+        name: 'inspect() with one platform',
+        apiVersion: '1.49',
+        platforms: [{ ...ARM64, variant: 'v8' }],
+        call: (docker: Docker) =>
+          docker.images.inspect('alpine:3', {
+            platform: { ...ARM64, variant: 'v8' },
+          }),
       },
-    });
-    await using docker = await Docker.connect({
-      clock: globalThis,
-      host: engine.host,
-    });
+      {
+        name: 'save() with one platform',
+        apiVersion: '1.48',
+        platforms: [AMD64],
+        call: async (docker: Docker) =>
+          (
+            await docker.images.save(['alpine:3'], { platform: AMD64 })
+          ).cancel(),
+      },
+      {
+        name: 'save() with two platforms',
+        apiVersion: '1.52',
+        platforms: [AMD64, ARM64],
+        call: async (docker: Docker) =>
+          (
+            await docker.images.save(['alpine:3'], {
+              platform: [AMD64, ARM64],
+            })
+          ).cancel(),
+      },
+      {
+        name: 'load() with one platform',
+        apiVersion: '1.48',
+        platforms: [AMD64],
+        call: (docker: Docker) =>
+          docker.images.load(new Uint8Array(0), { platform: AMD64 }),
+      },
+      {
+        name: 'load() with two platforms',
+        apiVersion: '1.52',
+        platforms: [AMD64, ARM64],
+        call: (docker: Docker) =>
+          docker.images.load(new Uint8Array(0), { platform: [AMD64, ARM64] }),
+      },
+    ],
+    ({ name, apiVersion, platforms, call }) =>
+      test(`at its lowest API version ${apiVersion}, ${name} sends each platform as one platform parameter of OCI platform JSON`, async () => {
+        // Arrange: an engine at the version of the call that answers with an empty success.
+        await using scratch = await new TemporaryFiles().directory(
+          'docker-test-',
+        );
+        const platformsOf = (path: string | undefined): unknown[] =>
+          new URL(path ?? '', 'http://engine').searchParams
+            .getAll('platform')
+            .map((each): unknown => JSON.parse(each));
+        await using engine = await fakeEngine({
+          directory: scratch.path,
+          apiVersion,
+          answer: (request, response) => {
+            request.resume();
+            if (request.url?.includes('/json')) {
+              response.writeHead(200, { 'Content-Type': 'application/json' });
+              response.end(JSON.stringify({ Id: 'sha256:0' }));
+              return;
+            }
+            response.writeHead(200);
+            response.end();
+          },
+        });
+        await using docker = await Docker.connect({
+          clock: globalThis,
+          host: engine.host,
+        });
 
-    // Act
-    const archive = await docker.images.save(['alpine:3'], {
-      platform: [AMD64, ARM64],
-    });
-    await archive.cancel();
+        // Act
+        await call(docker);
 
-    // Assert
-    const [, request] = engine.paths;
-    assert.match(request ?? '', /^\/v1\.52\/images\//);
-    assert.deepEqual(platformsOf(request), [AMD64, ARM64]);
-  });
+        // Assert
+        const [, request] = engine.paths;
+        assert.match(request ?? '', new RegExp(`^/v${apiVersion}/images/`));
+        assert.deepEqual(platformsOf(request), platforms);
+      }),
+  );
 });

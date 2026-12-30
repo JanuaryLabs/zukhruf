@@ -12,6 +12,7 @@
     "@zukhruf/net": "*",
     "@zukhruf/process": "*",
     "@zukhruf/ssh": "*",
+    "modern-tar": "^0.8.6",
     "shlex": "^3.0.1"
   }
 }

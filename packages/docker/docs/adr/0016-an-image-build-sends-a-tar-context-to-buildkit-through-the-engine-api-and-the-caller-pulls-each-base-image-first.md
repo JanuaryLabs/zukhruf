@@ -1,6 +1,6 @@
 # An image build sends a tar context to BuildKit through the Engine API, and the caller pulls each base image first
 
-Tests changed on 2026-12-29 (#11961, #9631): `src/images-build.test.ts` is now `packages/docker-tests/src/images-build.test.ts`, and of its tests only the one of a `RUN` that fails stays. The table of `src/dockerignore.test.ts` has 9 of the 137 cases of `patternmatcher_test.go`.
+Tests changed on 2026-12-29 (#11961, #9631): `src/images-build.test.ts` is now `packages/docker-tests/src/images-build.test.ts`. Its tests and the 137 cases of `patternmatcher_test.go` in `src/dockerignore.test.ts` were cut on that day, and all of them are back since 2026-12-30 (#11966), because breaks written from the source alone slipped through the rest.
 
 Amended on 2026-12-25 (#10138): the entry exports each type of the Engine API by its own name, and the type namespace `EngineApi` is gone. `EngineApi.ImageID` below is `ImageID`.
 

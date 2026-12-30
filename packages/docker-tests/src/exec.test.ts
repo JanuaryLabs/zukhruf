@@ -147,6 +147,25 @@ describe('container.spawn()', () => {
     });
   });
 
+  test('a second iteration of a container process rejects', async (t) => {
+    // Arrange
+    await using docker = await connect(t.signal);
+    await using container = await docker.containers.create(
+      await containerBody(t.signal),
+    );
+    await container.start();
+    const echo = await container.spawn({ Cmd: ['echo', 'once'] });
+    let first = '';
+    for await (const { data } of echo) first += new TextDecoder().decode(data);
+
+    // Act
+    const again = Array.fromAsync(echo);
+
+    // Assert
+    assert.equal(first, 'once\n');
+    await assert.rejects(again, /once/);
+  });
+
   test('an iteration that ends early and an exit code that no one reads cause no unhandled rejection', async (t) => {
     // Arrange
     await using docker = await connect(t.signal);

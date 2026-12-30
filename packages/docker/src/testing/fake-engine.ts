@@ -21,6 +21,8 @@ export interface FakeEngineOptions {
   apiVersion: string;
   /** Answers each request that is not GET /_ping. The default answers 404. */
   answer?: (request: IncomingMessage, response: ServerResponse) => void;
+  /** GET /_ping never gets an answer. */
+  silentPing?: boolean;
   /**
    * Answers each upgrade request, an attach or the start of an exec, with
    * `upgradeHead`, and gives the socket. The sockets of such an engine have a
@@ -61,6 +63,7 @@ export async function fakeEngine(options: FakeEngineOptions) {
     (request, response) => {
       paths.push(request.url ?? '');
       if (request.method === 'GET' && request.url === '/_ping') {
+        if (options.silentPing) return;
         response.writeHead(200, {
           'Api-Version': options.apiVersion,
           'Content-Type': 'text/plain',

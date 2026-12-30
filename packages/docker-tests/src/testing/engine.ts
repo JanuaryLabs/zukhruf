@@ -61,3 +61,22 @@ export async function containerBody(
     HostConfig: { AutoRemove: true, NetworkMode: 'none', ...body.HostConfig },
   };
 }
+
+/** The labels of ownerLabels(), with `run` as the value of TEST_LABEL, so that a test finds only its own objects. */
+export async function runLabels(
+  run: string,
+  signal: AbortSignal,
+): Promise<Record<string, string>> {
+  return { ...(await ownerLabels(signal)), [TEST_LABEL]: run };
+}
+
+/** Removes each container with the label of `run`, with its anonymous volumes. */
+export async function removeLabeled(run: string): Promise<void> {
+  const left = await docker.containers.list({
+    all: true,
+    filters: { label: [`${TEST_LABEL}=${run}`] },
+  });
+  for (const { Id } of left) {
+    await (await docker.containers.find(Id))?.remove({ force: true, v: true });
+  }
+}

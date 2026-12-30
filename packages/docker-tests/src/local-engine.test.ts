@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
+import { Docker } from '@zukhruf/docker';
+
 import {
   localEngineSocket,
   skipWithoutLocalEngine,
@@ -8,6 +10,31 @@ import {
 import { ENTRY, lastJson, runScenario } from './testing/scenario.ts';
 
 const engineSocket = localEngineSocket();
+
+describe('the engine that the environment of the test run selects', () => {
+  test('connect() gives its host and a supported API version, and info() answers', async (t) => {
+    // Act
+    await using docker = await Docker.connect({
+      clock: globalThis,
+      environment: process.env,
+      signal: t.signal,
+    });
+    const info = await docker.info({ signal: t.signal });
+
+    // Assert
+    assert.match(docker.host, /^(unix|npipe|ssh):\/\/./);
+    assert.match(docker.apiVersion, /^1\.\d+$/);
+    const minor = Number(docker.apiVersion.split('.')[1]);
+    assert.ok(minor >= 44, docker.apiVersion);
+    assert.ok(minor <= 56, docker.apiVersion);
+    assert.equal(typeof info.ServerVersion, 'string');
+    assert.equal(typeof info.ID, 'string');
+    assert.deepEqual(docker.cliEnvironment, {
+      DOCKER_HOST: docker.host,
+      DOCKER_CONTEXT: undefined,
+    });
+  });
+});
 
 describe('the local engine of this machine on its Unix socket', () => {
   test(

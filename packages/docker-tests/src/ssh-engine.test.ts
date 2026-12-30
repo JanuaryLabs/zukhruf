@@ -1,13 +1,16 @@
 import assert from 'node:assert/strict';
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import { setImmediate as nextMacrotask } from 'node:timers/promises';
 
 import { createClock } from '@sinonjs/fake-timers';
 
-import { Latch } from '@zukhruf/async';
+import { Latch, untilAborted } from '@zukhruf/async';
 import { ConnectionFailedError, Docker } from '@zukhruf/docker';
 import { Server, TcpEndpoint } from '@zukhruf/net';
-import { OpenChannelError } from '@zukhruf/ssh';
+import { Command, ExitError } from '@zukhruf/process';
+import { AuthenticationError, OpenChannelError } from '@zukhruf/ssh';
 import { KeyError } from '@zukhruf/ssh/knownhosts';
 
 import {
@@ -19,7 +22,7 @@ import {
   skipWithout,
   startEngineSshd,
 } from './testing/engine-sshd.ts';
-import { containerBody } from './testing/engine.ts';
+import { IMAGE, containerBody, ownerLabels } from './testing/engine.ts';
 import {
   ENTRY,
   inheritedEnvironment,
@@ -42,6 +45,47 @@ async function settledNow(promise: Promise<unknown>): Promise<boolean> {
 }
 
 describe('the SSH connection of an ssh:// host', () => {
+  test(
+    'without the environment option, connect() rejects with a ConnectionFailedError that says an ssh:// engine needs it, before any SSH connection',
+    { skip },
+    async (t) => {
+      // Arrange
+      await using sshd = await startEngineSshd(engineVariables(ready(engine)));
+      const accepted = new Latch();
+      await using silent = await new Server(() => accepted.open()).serve(
+        new TcpEndpoint(),
+      );
+      const sshFlags = await clientFlags(sshd, { port: silent.address.port });
+
+      // Act
+      const connected = Docker.connect({
+        clock: globalThis,
+        host: SSH_HOST,
+        sshFlags,
+        signal: t.signal,
+      });
+      const first = await Promise.race([
+        connected.then(
+          () => 'connected',
+          (error: unknown) => error,
+        ),
+        accepted.wait().then(() => 'an SSH connection'),
+      ]);
+
+      // Assert
+      assert.ok(first instanceof ConnectionFailedError, String(first));
+      assert.equal(first.host, SSH_HOST);
+      const { message } = first;
+      const missing = [
+        'needs the `environment` option',
+        'SSH_AUTH_SOCK',
+        'HOME',
+        '`process.env`',
+      ].filter((part) => !message.includes(part));
+      assert.deepEqual(missing, [], `${missing.join(', ')}: ${message}`);
+    },
+  );
+
   test(
     'without ConnectTimeout in sshFlags, connect() to a server that never answers rejects with a ConnectionFailedError once 30 s pass on the clock of the client, and not before',
     { skip },
@@ -92,6 +136,84 @@ describe('the SSH connection of an ssh:// host', () => {
   );
 
   test(
+    'a ConnectTimeout in sshFlags is the limit of the connection in place of 30 s',
+    { skip },
+    async (t) => {
+      // Arrange
+      await using sshd = await startEngineSshd(engineVariables(ready(engine)));
+      const accepted = new Latch();
+      await using silent = await new Server(() => accepted.open()).serve(
+        new TcpEndpoint(),
+      );
+      const sshFlags = [
+        ...(await clientFlags(sshd, { port: silent.address.port })),
+        '-o',
+        'ConnectTimeout=5',
+      ];
+      const clock = createClock();
+      const connected = Docker.connect({
+        clock,
+        environment: process.env,
+        host: SSH_HOST,
+        sshFlags,
+        signal: t.signal,
+      });
+      connected.catch(() => undefined);
+      await accepted.wait();
+
+      // Act
+      clock.tick(4999);
+      const settledBefore = await settledNow(connected);
+      clock.tick(1);
+      const settledAt = await settledNow(connected);
+
+      // Assert
+      assert.deepEqual(
+        { settledBefore, settledAt },
+        {
+          settledBefore: false,
+          settledAt: true,
+        },
+      );
+      await assert.rejects(connected, ConnectionFailedError);
+    },
+  );
+
+  test(
+    'a user key that sshd refuses rejects connect() with a ConnectionFailedError whose cause is the AuthenticationError of @zukhruf/ssh',
+    { skip },
+    async (t) => {
+      // Arrange
+      await using sshd = await startEngineSshd(engineVariables(ready(engine)));
+      const refused = join(sshd.directory, 'refused_ed25519');
+      const keygen = await new Command(
+        'ssh-keygen',
+        ['-q', '-t', 'ed25519', '-N', '', '-f', refused],
+        { env: process.env, clock: globalThis },
+      ).run();
+      if (keygen.exitCode !== 0) throw new ExitError('ssh-keygen', keygen);
+      const sshFlags = await clientFlags(sshd, { identityFile: refused });
+
+      // Act
+      const connected = Docker.connect({
+        clock: globalThis,
+        environment: process.env,
+        host: SSH_HOST,
+        sshFlags,
+        signal: t.signal,
+      });
+
+      // Assert
+      await assert.rejects(connected, (error) => {
+        assert.ok(error instanceof ConnectionFailedError);
+        assert.equal(error.host, SSH_HOST);
+        assert.ok(error.cause instanceof AuthenticationError, String(error));
+        return true;
+      });
+    },
+  );
+
+  test(
     'a host key that the known hosts file does not have rejects connect() with a ConnectionFailedError whose cause is the KeyError of @zukhruf/ssh',
     { skip },
     async (t) => {
@@ -121,6 +243,41 @@ describe('the SSH connection of an ssh:// host', () => {
 });
 
 describe('the engine socket of an ssh:// host', () => {
+  test(
+    'when the Docker CLI on the SSH server selects an engine that is not unix://, connect() rejects with a ConnectionFailedError that names that engine, and the SSH connection ends',
+    { skip },
+    async (t) => {
+      // Arrange
+      await using sshd = await startEngineSshd({
+        ...engineVariables(ready(engine)),
+        DOCKER_HOST: 'tcp://127.0.0.1:2375',
+      });
+      const sshFlags = await clientFlags(sshd);
+
+      // Act
+      const connected = Docker.connect({
+        clock: globalThis,
+        environment: process.env,
+        host: SSH_HOST,
+        sshFlags,
+        signal: t.signal,
+      });
+
+      // Assert
+      await assert.rejects(connected, (error) => {
+        assert.ok(error instanceof ConnectionFailedError);
+        assert.equal(error.host, SSH_HOST);
+        assert.ok(error.message.includes(SSH_HOST), error.message);
+        assert.ok(
+          error.message.includes('tcp://127.0.0.1:2375'),
+          error.message,
+        );
+        return true;
+      });
+      await sshd.connectionsEnded({ signal: t.signal });
+    },
+  );
+
   test(
     'when docker context inspect fails on the SSH server, connect() rejects with a ConnectionFailedError that gives its standard error, and the SSH connection ends',
     { skip },
@@ -255,6 +412,64 @@ console.log(JSON.stringify(await attached.collect()));
   );
 
   test(
+    'a run whose start the engine refuses at its check of the mounts, before the start begins, rejects and leaves no connection open: the process exits by itself',
+    { skip },
+    async (t) => {
+      // Arrange: the engine checks the bind sources again at the start. The
+      // scenario removes the source when run() makes the request of the
+      // start, which is written after that, so the engine refuses it.
+      await using sshd = await startEngineSshd(engineVariables(ready(engine)));
+      const sshFlags = await clientFlags(sshd);
+      const source = join(sshd.directory, 'bind-source');
+      await mkdir(source);
+      const labels = await ownerLabels(t.signal);
+      const scenario = `
+import { subscribe } from 'node:diagnostics_channel';
+import { rmdirSync } from 'node:fs';
+import { Docker } from ${JSON.stringify(ENTRY)};
+const docker = await Docker.connect({
+  clock: globalThis,
+  environment: process.env,
+  host: ${JSON.stringify(SSH_HOST)},
+  sshFlags: ${JSON.stringify(sshFlags)},
+});
+let removedAtStart = false;
+subscribe('http.client.request.created', ({ request }) => {
+  if (request.method !== 'POST' || !request.path.endsWith('/start')) return;
+  rmdirSync(${JSON.stringify(source)});
+  removedAtStart = true;
+});
+try {
+  await docker.containers.run({
+    Image: ${JSON.stringify(IMAGE)},
+    Cmd: ['true'],
+    Labels: ${JSON.stringify(labels)},
+    HostConfig: {
+      Mounts: [{ Type: 'bind', Source: ${JSON.stringify(source)}, Target: '/source' }],
+    },
+  });
+  console.log(JSON.stringify({ rejected: false, removedAtStart }));
+} catch (error) {
+  console.log(JSON.stringify({ rejected: error.name, removedAtStart }));
+}
+`;
+      // Act
+      const result = await runScenario(
+        scenario,
+        inheritedEnvironment(),
+        t.signal,
+      );
+
+      // Assert
+      assert.equal(result.exitCode, 0, result.stderr);
+      assert.deepEqual(lastJson(result), {
+        rejected: 'BindSourceNotFoundError',
+        removedAtStart: true,
+      });
+    },
+  );
+
+  test(
     'an attach whose input stays open ends when its container exits, so the process exits by itself',
     { skip },
     async (t) => {
@@ -292,6 +507,86 @@ console.log(JSON.stringify({ exitCode: await attach.exitCode }));
       // Assert
       assert.equal(result.exitCode, 0, result.stderr);
       assert.deepEqual(lastJson(result), { exitCode: 0 });
+    },
+  );
+});
+
+describe('the input of an exec over an ssh:// host', () => {
+  test(
+    'a command that does not read all of its input gives its whole result: true and head -c1 with 10 MB of stdin',
+    { skip },
+    async (t) => {
+      // Arrange
+      await using sshd = await startEngineSshd(engineVariables(ready(engine)));
+      await using docker = await Docker.connect({
+        clock: globalThis,
+        environment: process.env,
+        host: SSH_HOST,
+        sshFlags: await clientFlags(sshd),
+        signal: t.signal,
+      });
+      await using container = await docker.containers.create(
+        await containerBody(t.signal),
+        { signal: t.signal },
+      );
+      await container.start({ signal: t.signal });
+      const stdin = new Uint8Array(10 * 1024 * 1024).fill(0x61);
+
+      // Act
+      // The bound ends a hang at the limit of the test, so the cleanup runs.
+      const results = await untilAborted(
+        Promise.all([
+          container.exec({ Cmd: ['true'] }, { stdin, signal: t.signal }),
+          container.exec({ Cmd: ['head', '-c1'] }, { stdin, signal: t.signal }),
+        ]),
+        t.signal,
+      );
+
+      // Assert
+      assert.deepEqual(results, [
+        { exitCode: 0, stdout: '', stderr: '', output: '' },
+        { exitCode: 0, stdout: 'a', stderr: '', output: 'a' },
+      ]);
+    },
+  );
+});
+
+describe('one SSH connection that clients share', () => {
+  test(
+    'two clients whose sshFlags give ControlMaster auto and a ControlPath share one SSH connection, and each reaches the engine',
+    { skip },
+    async (t) => {
+      // Arrange
+      await using sshd = await startEngineSshd(engineVariables(ready(engine)));
+      const sshFlags = [
+        ...(await clientFlags(sshd)),
+        '-o',
+        'ControlMaster=auto',
+        '-o',
+        `ControlPath=${join(sshd.directory, 'cm')}`,
+      ];
+      const connect = async (): Promise<Docker> =>
+        Docker.connect({
+          clock: globalThis,
+          environment: process.env,
+          host: SSH_HOST,
+          sshFlags,
+          signal: t.signal,
+        });
+      await using first = await connect();
+
+      // Act
+      await using second = await connect();
+      const versions = await Promise.all(
+        [first, second].map(
+          async (docker) =>
+            (await docker.info({ signal: t.signal })).ServerVersion,
+        ),
+      );
+
+      // Assert
+      assert.equal(versions[0], versions[1]);
+      assert.equal(sshd.connections(), 1);
     },
   );
 });
