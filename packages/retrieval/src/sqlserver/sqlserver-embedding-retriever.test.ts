@@ -2545,3 +2545,140 @@ test(
     assert.deepEqual(scales, ['similarity']);
   },
 );
+
+/**
+ * The work of each statement of the last search in this database, in order,
+ * from its actual plan, which the test turned on: whether it compares
+ * vectors, how many expressions parse text into a vector (`parses`), how many
+ * rows reach the expressions that write a stored vector as text (`texts`) and
+ * how often `FOR JSON`, a `UDX`, ran (`jsons`). A plan counts no run of a
+ * CAST, so `texts` is the rows of the operator that feeds it. The plans of
+ * this database are picked before any is read: the server is shared, and a
+ * plan of a database that another test drops at that moment is error 952. A
+ * sum of no rows is `0.0E0`, which is a FLOAT and no INT.
+ */
+async function searchWork(source: MssqlDataSource) {
+  const rows = await source.query(
+    `
+    DECLARE @plans TABLE (handle VARBINARY(64) PRIMARY KEY);
+    INSERT INTO @plans
+    SELECT DISTINCT s.plan_handle FROM sys.dm_exec_query_stats s CROSS APPLY sys.dm_exec_plan_attributes(s.plan_handle) a
+    WHERE a.attribute = 'dbid' AND CAST(a.value AS INT) = DB_ID();
+    WITH XMLNAMESPACES (DEFAULT 'http://schemas.microsoft.com/sqlserver/2004/07/showplan')
+    SELECT
+      s.x.exist('.//Intrinsic[@FunctionName="vector_distance"]') AS compares,
+      s.x.value('count(.//Convert[@DataType="vector"])', 'INT') AS parses,
+      (
+        SELECT ISNULL(SUM(o.x.value('sum((.//RelOp[RunTimeInformation])[1]/RunTimeInformation/RunTimeCountersPerThread/@ActualRows)', 'FLOAT')), 0)
+        FROM s.x.nodes('.//RelOp[ComputeScalar/DefinedValues//Convert[@DataType="nvarchar(max)"]//ColumnReference[@Column="vector"]]') o(x)
+      ) AS texts,
+      s.x.value('sum(.//RelOp[@PhysicalOp="UDX"]/RunTimeInformation/RunTimeCountersPerThread/@ActualExecutions)', 'FLOAT') AS jsons
+    FROM @plans h CROSS APPLY sys.dm_exec_query_plan_stats(h.handle) p
+    CROSS APPLY p.query_plan.nodes('//StmtSimple[QueryPlan]') s(x)
+    WHERE p.query_plan.exist('//Intrinsic[@FunctionName="vector_distance"]') = 1
+    ORDER BY s.x.value('@StatementId', 'INT')`,
+    {},
+  );
+  return rows.map(({ compares, parses, texts, jsons }) => ({
+    compares,
+    parses,
+    texts,
+    jsons,
+  }));
+}
+
+const tenSources = Array.from({ length: 40 }, (_, i) => ({
+  id: `p${i}`,
+  source: `doc-${i % 10}`,
+  vector: [40 - i, i, 1, 0],
+}));
+
+void test.each(
+  [
+    { name: 'no grouping', given: 2, grouping: undefined },
+    {
+      name: 'a FieldCollapse',
+      given: 2,
+      grouping: new FieldCollapse({ field: 'source' }),
+    },
+    {
+      name: 'an InnerHits',
+      // Two heads, and one member of each.
+      given: 4,
+      grouping: new InnerHits({
+        over: new FieldCollapse({ field: 'source' }),
+        size: 1,
+      }),
+    },
+  ],
+  ({ name, given, grouping }) =>
+    test(
+      `under ExactSearch with ${name}, SQL Server parses the query vectors before it compares a passage, and writes the vectors of the result only as text`,
+      { skip: emulation },
+      async () => {
+        // Arrange
+        await using database = await server().database();
+        await using source = new MssqlDataSource(database.config);
+        await source.query(
+          'ALTER DATABASE SCOPED CONFIGURATION SET LAST_QUERY_PLAN_STATS = ON',
+          {},
+        );
+        await contract(source, tenSources);
+        const search = new ExactSearch(vectorsOver(source));
+        const model = embeddingModel({ 'rotate a key': [1, 0, 0, 0] });
+        const retriever =
+          grouping === undefined
+            ? new SqlServerEmbeddingRetriever({ search, model })
+            : new SqlServerEmbeddingRetriever({ search, model, grouping });
+
+        // Act
+        await retriever.retrieve('rotate a key', { topK: 2 });
+
+        // Assert
+        const work = await searchWork(source);
+        assert.deepEqual(
+          work.map(({ compares, parses, texts }) => ({
+            compares,
+            parses,
+            texts,
+          })),
+          [
+            { compares: false, parses: 1, texts: 0 },
+            { compares: true, parses: 0, texts: given },
+          ],
+        );
+      },
+    ),
+);
+
+test(
+  'under ExactSearch with no grouping, SQL Server writes the JSON of the passages of the result only, not of each passage it compares',
+  { skip: emulation },
+  async () => {
+    // Arrange
+    await using database = await server().database();
+    await using source = new MssqlDataSource(database.config);
+    await source.query(
+      'ALTER DATABASE SCOPED CONFIGURATION SET LAST_QUERY_PLAN_STATS = ON',
+      {},
+    );
+    await contract(source, tenSources);
+    const retriever = new SqlServerEmbeddingRetriever({
+      search: new ExactSearch(vectorsOver(source)),
+      model: embeddingModel({ 'rotate a key': [1, 0, 0, 0] }),
+    });
+
+    // Act
+    await retriever.retrieve('rotate a key', { topK: 2 });
+
+    // Assert
+    const work = await searchWork(source);
+    assert.deepEqual(
+      work.map(({ compares, jsons }) => ({ compares, jsons })),
+      [
+        { compares: false, jsons: 0 },
+        { compares: true, jsons: 2 },
+      ],
+    );
+  },
+);

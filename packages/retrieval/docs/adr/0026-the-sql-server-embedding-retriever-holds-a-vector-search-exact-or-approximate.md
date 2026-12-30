@@ -2,6 +2,8 @@
 
 Superseded in part on 2026-12-01 (#5789) for Postgres. `PgvectorEmbeddingRetriever` holds a vector search too, `PgvectorExactSearch` or `HnswSearch` over `PostgresPassageVectors`, because a grouped search is different SQL on each: an exact search groups every match with a window function, and an HNSW search walks the index and leaves out each group it found ([ADR 0028](./0028-field-collapsing-runs-in-the-sql-of-the-engine-and-topk-counts-groups.md)). The rest of the decision below stays true.
 
+Superseded in part on 2026-12-30 (#10491) for the statement of `ExactSearch`: a batch is one call of two statements, not one statement, and the first parses the query vectors ([ADR 0003](./0003-an-embedding-retriever-runs-the-vector-search-in-the-sql-of-its-engine-one-query-or-a-batch.md)). The rest of the decision below stays true.
+
 Status: Accepted 2026-12-01 (backlog #5475).
 
 Amended on 2026-12-10, when the search moved onto the port of @zukhruf/sql (plan step 3): the search reads the 102 near `APPROXIMATE` on the `SqlServerError` of the statement itself. That error takes its class, number and message from the first error that the server sent for the statement (@zukhruf/sql ADR 0010), and the 102 comes before the 156, so the walk of `precedingErrors` that the probe of step 4 below led to goes. The cause of `ApproximateSearchUnavailableError` is that `SqlServerError`.

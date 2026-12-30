@@ -66,12 +66,17 @@ export class ExactSearch<
   }
 
   /**
-   * One SQL statement for every query vector: the query vectors are one JSON
+   * One call for every query vector: the query vectors are one JSON
    * parameter that `OPENJSON` reads, so a batch of any size stays under the
    * 2,100 parameters of SQL Server, and each query runs its own ordered,
-   * limited scan through `CROSS APPLY`. It compares a query only with the
-   * vectors of its own model identity, skips a NULL vector, which would sort
-   * first, and breaks a tie of distance by the passage id in binary order.
+   * limited scan through `CROSS APPLY`. The call first parses them into a
+   * table variable, which ends with the call: SQL Server evaluates a `CAST`
+   * inside the search again for each passage it compares, about 1 ms for
+   * 1,536 dimensions. The search compares a query only with the vectors of its
+   * own model identity, skips a NULL vector, which would sort first, and breaks
+   * a tie of distance by the passage id in binary order. It reads the passage
+   * and the vector text of the result only, by id after the cut, since a column
+   * beside `TOP` is computed for every row that it sorts.
    */
   async search(
     vectors: readonly (readonly number[])[],
@@ -106,21 +111,20 @@ export class ExactSearch<
     const type = sqlType(Vector, identity.dimensions);
     const rows = await this.#relation.queryable.query(
       `
-      WITH [queries] AS (
-        SELECT CONVERT(INT, j.[key]) AS [query], CAST(j.[value] AS ${type}) AS [vector]
-        FROM OPENJSON(${queries}) j
-      )
-      SELECT q.[query], r.[distance], r.[vector], r.[passage]
-      FROM [queries] q CROSS APPLY (
+      DECLARE @queries TABLE ([query] INT NOT NULL, [vector] ${type} NOT NULL);
+      INSERT INTO @queries
+      SELECT CONVERT(INT, j.[key]), CAST(j.[value] AS ${type}) FROM OPENJSON(${queries}) j;
+      SELECT q.[query], r.[distance], CAST(v.[vector] AS NVARCHAR(MAX)) AS [vector], ${passageJson} AS [passage]
+      FROM @queries q CROSS APPLY (
         SELECT TOP (${topK})
           VECTOR_DISTANCE('cosine', v.[vector], q.[vector]) AS [distance],
-          CAST(v.[vector] AS NVARCHAR(MAX)) AS [vector],
-          ${passageJson} AS [passage],
           p.[id] ${binary} AS [id]
         FROM ${this.#relation.vectors} v JOIN ${this.#relation.passages} p ON p.[id] = v.[id] ${binary}
         WHERE v.[model] = ${model} ${binary} AND v.[vector] IS NOT NULL AND ${filter}
-        ORDER BY 1, 4
+        ORDER BY 1, 2
       ) r
+      JOIN ${this.#relation.passages} p ON p.[id] = r.[id] ${binary}
+      JOIN ${this.#relation.vectors} v ON v.[id] = p.[id] ${binary} AND v.[model] = ${model} ${binary}
       ORDER BY q.[query], r.[distance], r.[id]`,
       parameters,
       options.signal === undefined ? {} : { signal: options.signal },
@@ -147,7 +151,8 @@ export class ExactSearch<
    * passage's `"query"`, `"id"` and similarity as `"score"`, from a scan of
    * every vector of the identity, grouped into heads, which are ranked for
    * each query, best first, a tie to the smaller id in binary order, and cut
-   * to `topK`, in one statement.
+   * to `topK`, in one call. The grouping names the hits more than once, and
+   * SQL Server runs them each time, over the query vectors parsed once.
    */
   async #heads(
     vectors: readonly (readonly number[])[],
@@ -166,10 +171,9 @@ export class ExactSearch<
     // A CAST target cannot be a parameter; sqlType checks the dimensions.
     const type = sqlType(Vector, identity.dimensions);
     const sql = sqlServerGroupingSql(passages, 'similarity');
-    const asked = sql.alias();
     const hits = sql.sql`
       SELECT q.[query] AS "query", p.[id] AS "id", 1 - VECTOR_DISTANCE('cosine', v.[vector], q.[vector]) AS "score"
-      FROM ${asked} q CROSS JOIN ${native(stored)} v JOIN ${native(passages)} p ON p.[id] = v.[id] ${native(binary)}
+      FROM @queries q CROSS JOIN ${native(stored)} v JOIN ${native(passages)} p ON p.[id] = v.[id] ${native(binary)}
       WHERE v.[model] = ${native(model)} ${native(binary)} AND v.[vector] IS NOT NULL AND ${native(filter)}`;
     const vectorOf = (
       cell: unknown,
@@ -177,15 +181,16 @@ export class ExactSearch<
       options.includeVectors === true
         ? { vector: Array.from(fromSql(Vector, String(cell)).values) }
         : {};
-    const queryVectors = sql.sql`
-        SELECT CONVERT(INT, j.[key]) AS [query], CAST(j.[value] AS ${native(type)}) AS [vector]
-        FROM OPENJSON(${native(queries)}) j`;
+    const parsed = `
+      DECLARE @queries TABLE ([query] INT NOT NULL, [vector] ${type} NOT NULL);
+      INSERT INTO @queries
+      SELECT CONVERT(INT, j.[key]), CAST(j.[value] AS ${type}) FROM OPENJSON(${queries}) j;
+      `;
     if (grouping.innerHits !== undefined) {
       const [matched, top] = [sql.alias(), sql.alias()];
       const text = render(
         sql.with(
           [
-            [asked, queryVectors],
             [matched, hits],
             [
               top,
@@ -208,7 +213,7 @@ export class ExactSearch<
         parameters,
       );
       const rows = await queryable.query(
-        text,
+        parsed + text,
         parameters,
         options.signal === undefined ? {} : { signal: options.signal },
       );
@@ -225,9 +230,7 @@ export class ExactSearch<
       );
     }
     const text = render(
-      sql.with(
-        [[asked, queryVectors]],
-        sql.sql`
+      sql.sql`
       SELECT r.[query], r.[score], r.[collapse], CAST(v.[vector] AS NVARCHAR(MAX)) AS [vector], ${native(passageJson)} AS [passage]
       FROM (
         SELECT h.*, ROW_NUMBER() OVER (PARTITION BY h.[query] ORDER BY h.[score] DESC, h.[id] ${native(binary)}) AS [rank]
@@ -237,11 +240,10 @@ export class ExactSearch<
       JOIN ${native(stored)} v ON v.[id] = p.[id] ${native(binary)} AND v.[model] = ${native(model)} ${native(binary)}
       WHERE r.[rank] <= ${sql.bind(options.topK)}
       ORDER BY r.[query], r.[rank]`,
-      ),
       parameters,
     );
     const rows = await queryable.query(
-      text,
+      parsed + text,
       parameters,
       options.signal === undefined ? {} : { signal: options.signal },
     );
