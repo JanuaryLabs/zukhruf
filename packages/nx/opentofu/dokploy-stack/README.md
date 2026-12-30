@@ -8,24 +8,24 @@ An OpenTofu module that stores a raw compose in Dokploy: the project, its adopte
 module "stack" {
   source = "git::https://github.com/JanuaryLabs/zukhruf.git//packages/nx/opentofu/dokploy-stack?ref=main"
 
-  name         = "meddit"
-  description  = "meddit at meddit.<server ipv4>.sslip.io - managed by OpenTofu"
+  name         = "acme"
+  description  = "acme at acme.<server ipv4>.sslip.io - managed by OpenTofu"
   app          = "backend"
   compose_file = file("${path.module}/../../../../compose.yml")
-  registry     = { username = "ezzabuzaid", password = var.ghcr_pull_token }
+  registry     = { username = "acme", password = var.ghcr_pull_token }
 
   postgres_password = true
 
   env = {
     COMPOSE_PROFILES         = "backend,database,migrate"
-    BACKEND_IMAGE            = "ghcr.io/ezzabuzaid/meddit-backend:latest"
+    BACKEND_IMAGE            = "ghcr.io/acme/acme-backend:latest"
     BACKEND_ENV_FILE         = ".env"
-    MIGRATE_IMAGE            = "ghcr.io/ezzabuzaid/meddit-migrate:latest"
+    MIGRATE_IMAGE            = "ghcr.io/acme/acme-migrate:latest"
     MIGRATE_REQUIRED         = "true"
     TRAEFIK_NETWORK          = "dokploy-network"
     TRAEFIK_NETWORK_EXTERNAL = "true"
     PUBLIC_HOST              = local.host
-    RESEND_API_KEY           = var.resend_api_key
+    ACME_API_KEY             = var.acme_api_key
     # Generators add env keys above this line.
   }
 }

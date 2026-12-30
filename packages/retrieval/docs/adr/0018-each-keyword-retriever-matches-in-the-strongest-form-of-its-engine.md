@@ -21,7 +21,7 @@ Supersedes in part:
 
 ## Context and Problem Statement
 
-ADR 0004 gave the three keyword retrievers one option, `operator: 'AND' | 'OR'`, with AND as the default, and one statement each. A natural-language question under AND finds nothing on most questions: on SciFact SQLite gave 284 empty answers of 300, Postgres 277, SQL Server 294. Under OR, SQLite ranks well (bm25 has IDF). Postgres cannot rank OR in time (on Meddit's production, every OR query over 2.08M sections passed 20 s) and ranks common words first (`ts_rank_cd` has no IDF). SQL Server's `CONTAINSTABLE` RANK has no IDF either, while its `FREETEXTTABLE` is a full BM25 that no option reached. `keywordsOf` split every keyword on white space for every engine, so no engine could match a phrase. One shared form held each engine to the weakest engine's power.
+ADR 0004 gave the three keyword retrievers one option, `operator: 'AND' | 'OR'`, with AND as the default, and one statement each. A natural-language question under AND finds nothing on most questions: on SciFact SQLite gave 284 empty answers of 300, Postgres 277, SQL Server 294. Under OR, SQLite ranks well (bm25 has IDF). Postgres cannot rank OR in time ([ranking reads the `tsvector` of each matching document](https://www.postgresql.org/docs/current/textsearch-controls.html#TEXTSEARCH-RANKING)) and ranks common words first (`ts_rank_cd` has no IDF). SQL Server's `CONTAINSTABLE` RANK has no IDF either, while its `FREETEXTTABLE` is a full BM25 that no option reached. `keywordsOf` split every keyword on white space for every engine, so no engine could match a phrase. One shared form held each engine to the weakest engine's power.
 
 ## Decision Drivers
 

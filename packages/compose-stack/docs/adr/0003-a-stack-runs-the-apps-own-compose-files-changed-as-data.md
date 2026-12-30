@@ -2,7 +2,7 @@
 
 Status: Accepted 2026-12-24 (backlog #6585). Carried over from the first version. Amended 2026-12-27 (#11675): item 3 drops a `depends_on` that is not required and names a service that the model does not have.
 
-Decision-makers: the semantic-layer session of 2026-12-22, from its probes, and the zukhruf session of 2026-12-24 for items 2 and 5, after Ezz asked why a service is defined in the files and also at runtime. Ezz ruled on 2026-11-29 that a stack runs the app's production Compose as a black box.
+Decision-makers: the session of a host of 2026-12-22, from its probes, and the zukhruf session of 2026-12-24 for items 2 and 5, after Ezz asked why a service is defined in the files and also at runtime. Ezz ruled on 2026-11-29 that a stack runs the app's production Compose as a black box.
 
 A test must run what the app runs. The Compose files already say that. A stack differs from them in fixed ways: its name, its network, its labels and its published ports.
 

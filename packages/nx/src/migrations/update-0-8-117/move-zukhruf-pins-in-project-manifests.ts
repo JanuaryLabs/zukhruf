@@ -33,9 +33,9 @@ function packageGroup(): ReadonlySet<string> {
  * #5688: `nx migrate @zukhruf/nx@<version>` moves `packageGroup` in the root
  * package.json only (nx 24.0.6 migrate.js updatePackageJson, lines 1461-1497,
  * which reads and writes `<root>/package.json` alone), so each project's
- * package.json kept its @zukhruf pins and npm installed a second copy (Meddit
+ * package.json kept its @zukhruf pins and npm installed a second copy (one repo
  * at 0.8.116: @zukhruf/testing 0.8.116 at the root and 0.8.96 in
- * packages/evidence-retrieval). Each package of `packageGroup` that a project
+ * one project). Each package of `packageGroup` that a project
  * pins in dependencies or devDependencies moves to the version nx migrate
  * wrote for @zukhruf/nx in the root, in the style of its pin. A peer range is
  * the contract of a published package, so it stays, and is a next step when it

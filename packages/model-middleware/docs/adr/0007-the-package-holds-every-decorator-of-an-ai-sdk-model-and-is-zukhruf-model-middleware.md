@@ -18,7 +18,7 @@ Widened on 2026-12-14 (backlog #8205, W5c, Ezz) for image telemetry: the package
 
 Decision-makers: Ezz chose the cut (cut C of the research on the model packages) and the name on 2026-12-13, and gave his go on the API paper of #8012 the same day. It widens the ruling of #5415. The zukhruf session that built #8012 chose the file layout and the tests.
 
-The knowledge "keep the answer of a model under the sha256 of the model, its options and its input; the first write wins; the store has get and set" was in three places: `@zukhruf/embedding-cache`, the language-model cache of offers-evals (`packages/provider/src/cache.ts`, #4241), and the rerank need of #8012 (retrieval-eval reranks the top 100 of each query with `mongodb/rerank-3-lite`, about $0.10 and one minute for each run whose inputs did not change). That is strike 3. A fourth place keeps each decision answer of context-compiler in its own table (relevance-filtering README, "Who uses it").
+The knowledge "keep the answer of a model under the sha256 of the model, its options and its input; the first write wins; the store has get and set" was in three places: `@zukhruf/embedding-cache`, the language-model cache of a private repo (#4241), and the rerank need of #8012 (retrieval-eval reranks the top 100 of each query with `mongodb/rerank-3-lite`, about $0.10 and one minute for each run whose inputs did not change). That is strike 3. A fourth place keeps each decision answer of context-compiler in its own table (relevance-filtering README, "Who uses it").
 
 `CoalescingDecisionModel` is a decorator of an AI SDK decision model with no domain of its own. It sat in `@zukhruf/relevance-filtering`, so a host that wanted only request coalescing imported a package that ranks articles.
 

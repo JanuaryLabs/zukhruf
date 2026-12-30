@@ -25,7 +25,7 @@ The lint rules stay in `@zukhruf/eslint`. The `lint` area gives the inputs of th
 
 ## monorepo standard
 
-The monorepo standard is the set of rules that each new Nx repo follows. The generators of this package write it. The Nx plugins of this package, the rules of `@zukhruf/eslint` and the steps of `@zukhruf/git-hooks` check it. It started as `docs/monorepo-standard.md` in whatisgoingon, which moved here in #4605. This section keeps only what no generator writes and no check runs: where each rule lives, the decisions with their reasons, the rules that are still prose, and the pitfalls. To read a rule that a generator writes, read the generator's section or its source.
+The monorepo standard is the set of rules that each new Nx repo follows. The generators of this package write it. The Nx plugins of this package, the rules of `@zukhruf/eslint` and the steps of `@zukhruf/git-hooks` check it. It started as `docs/monorepo-standard.md` in another repo, and moved here in #4605. This section keeps only what no generator writes and no check runs: where each rule lives, the decisions with their reasons, the rules that are still prose, and the pitfalls. To read a rule that a generator writes, read the generator's section or its source.
 
 ### Where each rule lives
 
@@ -60,9 +60,9 @@ The monorepo standard is the set of rules that each new Nx repo follows. The gen
 | Root scripts          | factory had `build`, `check` and `lint` npm scripts; zukhruf, elt and context-compiler had only `prepare`   | only `prepare`                                                             | Each command runs through an Nx target.                                                                                                                                                                                                        |
 | TypeScript            | factory used `typescript@6.0.3`; elt and context-compiler used TypeScript 7 with the TypeScript 6 API alias | TypeScript 7, with the TypeScript 6 API for typescript-eslint and `@nx/js` | The newest setup (elt, 2026-10-10), and it follows the Nx guide `nx.dev/docs/kb/typescript-7`. typescript-eslint peers on TypeScript `<6.1`.                                                                                                   |
 | tsconfig base         | factory used Bundler resolution; zukhruf and elt use NodeNext                                               | Bundler for a workspace that bundles its apps                              | Different kinds of workspace. A workspace that Node runs from source uses `NodeNext` with `rewriteRelativeImportExtensions`; no generator writes it ([ADR 0009](./docs/adr/0009-a-preset-and-an-init-generator-start-a-repo-from-nothing.md)). |
-| Expo                  | ipay used `@nx/expo` on Nx 21; bid and virtual-care wrote `run-commands`                                    | `@nx/expo/plugin`                                                          | The official plugin, with inferred targets (2026-10-29).                                                                                                                                                                                       |
-| Infrastructure        | OpenTofu or Pulumi                                                                                          | OpenTofu with the state encrypted and committed, as text2sql v2 does       | The pattern of text2sql v2. CI is the only writer of the state, and it commits the state back with `[skip ci]`.                                                                                                                                |
-| Deploy trigger        | text2sql deployed with a Dokploy webhook                                                                    | the release job calls the Dokploy API with the panel key                   | The fewest long-lived credentials (2026-10-29): the apply needs the panel key in CI anyway, so the webhook URL and the PAT that wrote it into the Actions secrets go.                                                                          |
+| Expo                  | one repo used `@nx/expo` on Nx 21; two wrote `run-commands`                                                 | `@nx/expo/plugin`                                                          | The official plugin, with inferred targets (2026-10-29).                                                                                                                                                                                       |
+| Infrastructure        | OpenTofu or Pulumi                                                                                          | OpenTofu with the state encrypted and committed                            | CI is the only writer of the state, and it commits the state back with `[skip ci]`.                                                                                                                                                            |
+| Deploy trigger        | a Dokploy webhook started the deploy                                                                        | the release job calls the Dokploy API with the panel key                   | The fewest long-lived credentials (2026-10-29): the apply needs the panel key in CI anyway, so the webhook URL and the PAT that wrote it into the Actions secrets go.                                                                          |
 | Delivery from day one | —                                                                                                           | a new repo ships from `main` before its first feature                      | The owner's rule of 2026-10-29. Nobody runs a deploy, an apply or a build by hand. The owner runs each command that writes a secret.                                                                                                           |
 
 ### Rules that are still prose
@@ -170,7 +170,7 @@ To format only your own files, give their paths: `npx prettier --write <files>`.
 
 ### Override a project
 
-A target in the `project.json` of a project replaces the inferred target. Nx applies the plugin first, then `targetDefaults`, then `project.json`. For example, the `infra` project of whatisgoingon formats OpenTofu files:
+A target in the `project.json` of a project replaces the inferred target. Nx applies the plugin first, then `targetDefaults`, then `project.json`. For example, an `infra` project formats OpenTofu files:
 
 ```json
 {
@@ -214,15 +214,13 @@ context-compiler already does this for `@nx/eslint/plugin`. See [ADR 0003](./doc
 4. Delete `"format"` from `lint.dependsOn` and from `typecheck.dependsOn`.
 5. Add `"format:check"` to `typecheck.dependsOn`.
 
-| Workspace        | Today                                                                                        | Opt-ins to delete                  |
-| ---------------- | -------------------------------------------------------------------------------------------- | ---------------------------------- |
-| zukhruf          | targetDefault `format` = `--write`; `lint` depends on `format`                               | 32 `"format": {}`                  |
-| elt              | same as zukhruf                                                                              | 69                                 |
-| context-compiler | same as zukhruf                                                                              | 27                                 |
-| text2sql         | a full `format` target in each project; `typecheck` depends on `format`                      | 75                                 |
-| factory          | targetDefaults `format` and `format:check`; `typecheck` depends on `lint` and `format:check` | 9 `nx.targets` in `package.json`   |
-| whatisgoingon    | same as factory; `infra` overrides `format` with `tofu fmt`                                  | 3, and `infra` adds `format:check` |
-| deepagents       | one stray `format` target in `packages/compaction`                                           | 1                                  |
+| Workspace        | Today                                                                                        | Opt-ins to delete                |
+| ---------------- | -------------------------------------------------------------------------------------------- | -------------------------------- |
+| zukhruf          | targetDefault `format` = `--write`; `lint` depends on `format`                               | 32 `"format": {}`                |
+| elt              | same as zukhruf                                                                              | 69                               |
+| context-compiler | same as zukhruf                                                                              | 27                               |
+| factory          | targetDefaults `format` and `format:check`; `typecheck` depends on `lint` and `format:check` | 9 `nx.targets` in `package.json` |
+| deepagents       | one stray `format` target in `packages/compaction`                                           | 1                                |
 
 ### Who uses it
 
@@ -232,13 +230,7 @@ context-compiler already does this for `@nx/eslint/plugin`. See [ADR 0003](./doc
 | elt              | `nx.json` lists `@zukhruf/nx/format`                | #3318                           |
 | context-compiler | `nx.json` lists `@zukhruf/nx/format`                | #3319                           |
 | factory          | `nx.json` lists `@zukhruf/nx/format`                | #3320                           |
-| whatisgoingon    | `nx.json` lists `@zukhruf/nx/format`                | #3321                           |
-| text2sql         | `nx.json` lists `@zukhruf/nx/format`                | #3322                           |
 | deepagents       | `nx.json` lists `@zukhruf/nx/format`                | #3323                           |
-| semantic-layer   | `nx.json` lists `@zukhruf/nx/format`                | #8758 (datahub)                 |
-| offers-evals     | `nx.json` lists `@zukhruf/nx/format`                | offers-evals commit 7fd9864     |
-| meddit           | `preset` writes `@zukhruf/nx/format` into `nx.json` | #4606                           |
-| tokenshare       | `nx.json` lists `@zukhruf/nx/format`                | tokenshare 4b60742              |
 | testrig          | `preset` writes `@zukhruf/nx/format` into `nx.json` | testrig a413707                 |
 
 The umbrella item is #3317.
@@ -304,7 +296,7 @@ The project roots are the same as for `format` (see [ADR 0003](./docs/adr/0003-w
 
 A project with Vitest files and `node:test` files gets no `test` target from this plugin. `@nx/vitest` gives it its target, as today.
 
-The 2026-10-29 audit of the 7 repos measured the effect. The rule matches each `node:test` target in use. 11 targets that test nothing go: in context-compiler the connectors `call-history`, `contacts`, `messages`, `slack` and `teams`; in text2sql `backend/inputs`, `harness/runs`, `toolkit/dashboards`, `reports`, `rpc` and `threads`. In text2sql, `.agents` and `.claude` get a target, because they own test files. The `test:node` tag is not necessary. A repo can delete it. See [ADR 0004](./docs/adr/0004-node-test-target-from-test-files.md).
+The 2026-10-29 audit of the 7 repos measured the effect. The rule matches each `node:test` target in use. 11 targets that test nothing go: 5 of them are the connectors `call-history`, `contacts`, `messages`, `slack` and `teams` of context-compiler. A folder such as `.agents` or `.claude` gets a target when it owns test files. The `test:node` tag is not necessary. A repo can delete it. See [ADR 0004](./docs/adr/0004-node-test-target-from-test-files.md).
 
 ### What the test target runs
 
@@ -318,13 +310,13 @@ The 2026-10-29 audit of the 7 repos measured the effect. The rule matches each `
 | `dependsOn` | `["^build"]`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 
 - `--no-warnings`: 5 of the 7 repos use it.
-- `--test-timeout`: the default is 300 s. `@zukhruf/testing` starts a shared database server the first time that a test calls `database()`, and it sets a time limit for each cold start: Postgres 60 s, MySQL and MariaDB 90 s, SQL Server 180 s. The test waits during the start, so its own time limit must be longer than that bound. 300 s covers the slowest server, SQL Server 180 s, and leaves 120 s for the work of the test and for the steps before the start that have no bound of their own: the pulls of images, and the leases, the reaper and the keeper of the process. The old default, 60 s, stopped a test before the readiness bound: on 2026-10-30 a MySQL test of text2sql and the SQL Server tests of deepagents stopped at 60 s. When `@zukhruf/testing` changes a readiness bound, change this default with it. A repo that wants a shorter limit sets the `timeout` option. One project sets `--test-timeout` in its `args`. No time limit is drift. See [ADR 0004](./docs/adr/0004-node-test-target-from-test-files.md).
-- Two reporters: `spec` to the terminal and `junit` to `test-results.xml`. zukhruf, deepagents and text2sql use both.
+- `--test-timeout`: the default is 300 s. `@zukhruf/testing` starts a shared database server the first time that a test calls `database()`, and it sets a time limit for each cold start: Postgres 60 s, MySQL and MariaDB 90 s, SQL Server 180 s. The test waits during the start, so its own time limit must be longer than that bound. 300 s covers the slowest server, SQL Server 180 s, and leaves 120 s for the work of the test and for the steps before the start that have no bound of their own: the pulls of images, and the leases, the reaper and the keeper of the process. The old default, 60 s, stopped a test before the readiness bound: on 2026-10-30 a MySQL test of a host and the SQL Server tests of deepagents stopped at 60 s. When `@zukhruf/testing` changes a readiness bound, change this default with it. A repo that wants a shorter limit sets the `timeout` option. One project sets `--test-timeout` in its `args`. No time limit is drift. See [ADR 0004](./docs/adr/0004-node-test-target-from-test-files.md).
+- Two reporters: `spec` to the terminal and `junit` to `test-results.xml`. zukhruf and deepagents use both.
 - `test-cpu.jsonl`, opt-in: with `ZUKHRUF_TEST_CPU_REPORT` set, a run on Linux writes one JSON line per test file, `{"file", "cpu", "wall"}`, with the CPU seconds of the file's process and of every process that it waited for (`/proc/self/stat` utime, stime, cutime and cstime), and `wall`, the seconds of its process from start to exit less its wait for a permit, which hold the start-up and module loading that suite times leave out. Each pass starts the file empty. zukhruf's CI sets it, and its test planner (`tools/test-split`) weighs each project by it, because the git, npm and Nx processes that tests start take more CPU than the one permit of their file (ADR 0030). Without the variable, or off Linux, the run writes no file, so the output is missing and Nx keeps none. A repo that sets it adds `test-cpu.jsonl` to its `.gitignore`, as `init` does for `test-results.xml`, or the file enters the cache key.
-- `^build`: a test imports the built output of the packages that the project depends on. factory, whatisgoingon and text2sql test from the source, so `^build` is sufficient for them. A repo whose tests also need the project's own `build` adds it (see [Prerequisites of the test area](#prerequisites-of-the-test-area)).
+- `^build`: a test imports the built output of the packages that the project depends on. For a repo that tests from the source, `^build` is sufficient. A repo whose tests also need the project's own `build` adds it (see [Prerequisites of the test area](#prerequisites-of-the-test-area)).
 - Cached: the key is the files of the project less its documentation (its root `README.md`, `CONTEXT.md`, `CHANGELOG.md` and `docs/**`) and the `production` files of its dependencies, which leave out their documentation and their tests, the Node version, the platform, the CPU type the Docker engine (`DOCKER_CONTEXT`, `DOCKER_HOST`), and `NODE_OPTIONS`, which reaches every Node process of a run: write-test's `mutate.mjs` carries each mutant there, so a mutation run gets its own key and never replays the green run (#9848). Nx puts neither the platform nor the CPU type in a key, so without them a shared cache serves a macOS pass to a Linux run. The key relies on the ignore line `test-results.xml` that `init` writes, and on a `test-cpu.jsonl` line in a repo that sets `ZUKHRUF_TEST_CPU_REPORT`: Nx hashes no ignored file. A repo turns the cache off with `"cache": false` in `targetDefaults.test`, which comes after the plugin. These are not in the key: an engine that `docker context use` selects, a floating image tag that moves, and a test that reads the network, another variable or the clock. In a workspace that holds the runner as its own source, as zukhruf does, the key also holds the files of the runner and of the workspace packages that its package needs at run time, such as `@zukhruf/process` and `@zukhruf/async`, but not their test files, so an edit of the runner or of one of those packages runs every test target again (#7054). A repeat of a run, as for a flaky test, gives each run its own seed, `nx run <project>:test -- --test-random-seed=<n>`: Nx hashes the arguments, so each seed runs once and the same seed replays; the order of the tests changes with it. In a workspace that defines no `production`, the key is all the files of the project and of its dependencies (`^default`), because `^production` stops Nx when no project defines it; `init` and the `exclude-documentation-from-production` migration write it. No test of a repo that uses this package reads those documentation files (#7104); a `README.md` deeper in a project stays in the key, as a test can read it as a fixture. See [ADR 0023](./docs/adr/0023-the-test-target-is-cached-keyed-by-node-platform-cpu-and-docker-engine.md).
 
-The base command has no `--test-force-exit` and no `--experimental-test-module-mocks`. A test process of `@zukhruf/testing` exits by itself after its tests, also one with Docker tests. A test file whose process a handle keeps alive 10 s after its last test fails with the names of its open handles (`process.getActiveResourcesInfo()`), and its process ends, so it gives back its permit of the machine ([ADR 0030](./docs/adr/0030-a-test-file-runs-on-a-permit-of-the-machine-that-its-run-lends-it.md), #7597). Only deepagents and the text2sql electron app use module mocks. A repo adds these flags with the `flags` option. One project adds them in its own `args` (see [Override the test target of a project](#override-the-test-target-of-a-project)).
+The base command has no `--test-force-exit` and no `--experimental-test-module-mocks`. A test process of `@zukhruf/testing` exits by itself after its tests, also one with Docker tests. A test file whose process a handle keeps alive 10 s after its last test fails with the names of its open handles (`process.getActiveResourcesInfo()`), and its process ends, so it gives back its permit of the machine ([ADR 0030](./docs/adr/0030-a-test-file-runs-on-a-permit-of-the-machine-that-its-run-lends-it.md), #7597). Only deepagents and one Electron app use module mocks. A repo adds these flags with the `flags` option. One project adds them in its own `args` (see [Override the test target of a project](#override-the-test-target-of-a-project)).
 
 The test selection is a list of globs:
 
@@ -423,7 +415,7 @@ A repo that wants a default engine for its Docker tests writes it in a task `.en
 
 Nx applies the plugin first, then `targetDefaults`, then `project.json` and `package.json`. A later source wins.
 
-A flag for each project of the workspace goes into the `flags` option. A flag for one project goes into the `args` of that project, before its own selection. `args` comes after the command, and a flag must come before a glob. For example, the text2sql backends have a time limit of 120 s:
+A flag for each project of the workspace goes into the `flags` option. A flag for one project goes into the `args` of that project, before its own selection. `args` comes after the command, and a flag must come before a glob. For example, a backend with a time limit of 120 s:
 
 ```json
 {
@@ -437,7 +429,7 @@ A flag for each project of the workspace goes into the `flags` option. A flag fo
 
 Node uses the last `--test-timeout`, so the value in `args` wins. A probe on Node 26.10.0 showed this on 2026-10-29: `--test-timeout=50 --test-timeout=60000` passed a test of 300 ms, and the reverse order failed it.
 
-text2sql leaves the integration tests out of `test` in the same way: `"args": "\"src/**/!(*.integration).test.ts\""`. Other flags for one project: a time limit of 10 s, `--experimental-test-module-mocks`, `--test-force-exit`, `--env-file`.
+A project leaves its integration tests out of `test` in the same way: `"args": "\"src/**/!(*.integration).test.ts\""`. Other flags for one project: a time limit of 10 s, `--experimental-test-module-mocks`, `--test-force-exit`, `--env-file`.
 
 Do not override the `command`. A command in a project file is a new copy of the target.
 
@@ -451,7 +443,7 @@ A `scripts.test` in a `package.json` replaces the inferred target. Nx runs it wi
 
 ### Prerequisites of the test area
 
-- Nx 24.0.6 or later. In Nx 23.2.1, a target default with its own `command` replaces the command of a plugin (`nx/dist/src/project-graph/utils/project-configuration/target-defaults.js:201-229`). Nx 23.1.0 does not do this. text2sql uses 23.1.0 today.
+- Nx 24.0.6 or later. In Nx 23.2.1, a target default with its own `command` replaces the command of a plugin (`nx/dist/src/project-graph/utils/project-configuration/target-defaults.js:201-229`). Nx 23.1.0 does not do this.
 - Delete the `command` of `targetDefaults.test` in `nx.json`. If you keep it, it replaces the command of the plugin.
 - Write each extra dependency with `"..."`, so that `^build` stays. For example, factory writes `["...", "^sdk"]`.
 - If the tests of a project use its own built output, add `build`: `targetDefaults.test.dependsOn: ["...", "build"]`. zukhruf, deepagents, elt and context-compiler need this. For example, the tests of `@zukhruf/nx` resolve `@zukhruf/nx/format` to `dist`. Nx skips a dependency on a target that the project does not have, so this is safe for a project with no `build`.
@@ -469,28 +461,20 @@ A `scripts.test` in a `package.json` replaces the inferred target. Nx runs it wi
 | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | zukhruf          | `targetDefaults.test` with filters `tag:test:node` and `tag:test:docker`; `dependsOn` `["build", "^build"]`; `--test-force-exit` for each project | 30 tagged projects; `dependsOn` `["...", "build"]`; no `flags`; from 2026-11-19 only the `test:docker` projects (mutex, testing) force-exit and keep their own global setup; since c187492e (#7229) no project has the tag, a global setup or `--test-force-exit`, as each suite exits by itself; from 03ae010f to 7da1ff6f, `targetDefaults.test` set `cache: true` and the inputs `["default", "^default", { "runtime": "node --version" }]`, and from 03315e21 also `{ "env": "DOCKER_CONTEXT" }` and `{ "env": "DOCKER_HOST" }`; since 7da1ff6f the plugin gives the cache and the inputs, with the platform and the CPU type (ADR 0023) |
 | factory          | 2 targets: `api` with Docker arguments; `foundation` with its tests in `tests/`                                                                   | delete `apps/factory/api/src/testing/docker-global-setup.ts`; `dependsOn` `["...", "^sdk"]`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| whatisgoingon    | 1 target                                                                                                                                          | 1                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | deepagents       | 11 tagged projects, 3 Docker projects, 4 demo scripts                                                                                             | delete `tools/src/docker-global-setup.ts`; `dependsOn` `["...", "build"]`; module mocks in `flags` or in the `args` of a project; the 4 demo scripts and the Docker context script stay                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | elt              | 55 commands in the projects, 8 with the global setup                                                                                              | delete `docker-global-setup.ts`; `dependsOn` `["...", "build"]`; no override, because no test file reads a path from the working directory                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | context-compiler | 17 targets; the `plugin` project has a no-op `test` that depends on `server:test`                                                                 | 5 connector targets that test nothing go; `dependsOn` `["...", "build"]`; the desktop e2e files stay as an override; if `plugin` owns no test file, the plugin gives it nothing and its own `test` in `project.json` stays; the test target runs in the project root, so 9 test files of `cli`, `desktop` and `server` find the workspace root from `import.meta.dirname`                                                                                                                                                                                                                                                                    |
-| text2sql         | about 24 commands in the projects, and 13 projects on the shared default; Nx 23.1.0                                                               | update Nx; delete `packages/adapters/src/testing/docker-global-setup.ts` and `apps/desktop/backend/src/testing/docker-global-setup.ts`; 6 targets that test nothing go; `.agents` and `.claude` get a target; the backends set `--test-timeout=120000` in `args`; the daemon keeps `["image"]` or uses `"..."`                                                                                                                                                                                                                                                                                                                               |
 
 ### Who uses the test area
 
-| Consumer         | How                                               | Record                      |
-| ---------------- | ------------------------------------------------- | --------------------------- |
-| zukhruf          | `nx.json` lists the plugin by path                | #3328                       |
-| factory          | `nx.json` lists `@zukhruf/nx/test`                | #3363                       |
-| whatisgoingon    | `nx.json` lists `@zukhruf/nx/test`                | #3364                       |
-| deepagents       | `nx.json` lists `@zukhruf/nx/test`                | #3365                       |
-| elt              | `nx.json` lists `@zukhruf/nx/test`                | #3366                       |
-| context-compiler | `nx.json` lists `@zukhruf/nx/test`                | #3367                       |
-| text2sql         | `nx.json` lists `@zukhruf/nx/test`                | #3368                       |
-| semantic-layer   | `nx.json` lists `@zukhruf/nx/test`                | #8758 (datahub)             |
-| offers-evals     | `nx.json` lists `@zukhruf/nx/test`                | offers-evals commit 7fd9864 |
-| meddit           | `preset` writes `@zukhruf/nx/test` into `nx.json` | #4606                       |
-| tokenshare       | `nx.json` lists `@zukhruf/nx/test`                | tokenshare 4b60742          |
-| testrig          | `preset` writes `@zukhruf/nx/test` into `nx.json` | testrig a413707             |
+| Consumer         | How                                               | Record          |
+| ---------------- | ------------------------------------------------- | --------------- |
+| zukhruf          | `nx.json` lists the plugin by path                | #3328           |
+| factory          | `nx.json` lists `@zukhruf/nx/test`                | #3363           |
+| deepagents       | `nx.json` lists `@zukhruf/nx/test`                | #3365           |
+| elt              | `nx.json` lists `@zukhruf/nx/test`                | #3366           |
+| context-compiler | `nx.json` lists `@zukhruf/nx/test`                | #3367           |
+| testrig          | `preset` writes `@zukhruf/nx/test` into `nx.json` | testrig a413707 |
 
 The umbrella item is #3328.
 
@@ -624,7 +608,7 @@ Some configs load a package that is not in the edges of `@zukhruf/eslint`. Add i
 
 `targetDefaults` comes after the plugins. Without `"..."`, its `inputs` replace the inputs of both plugins. A probe on Nx 23.2.1 (2026-10-30) showed both results.
 
-The package above is an example from the audit: 3 project configs of text2sql load `eslint-plugin-no-barrel-files`.
+The package above is an example from the audit: 3 project configs of one repo load `eslint-plugin-no-barrel-files`.
 
 `@zukhruf/eslint` has the plugins of `@zukhruf/eslint/react` as dependencies. Thus they are lockfile edges of `@zukhruf/eslint`, and the plugin hashes them. Do not add them in `targetDefaults`. Import `@zukhruf/eslint/react` in each React project config. Do not use `nx.configs['flat/react']`: `@nx/eslint-plugin` does not declare the packages that it loads (`@nx/eslint-plugin/dist/src/flat-configs/react-base.js:4` and `react-jsx.js:4-6`), so they are not lockfile edges.
 
@@ -638,7 +622,7 @@ A local file that the root ESLint config imports is also an input of the workspa
 - Keep the other keys of `targetDefaults.lint`, for example the `options.command`, `env` and `parallelism` of deepagents.
 - `targetDefaults.lint` must not have `dependsOn` or a top-level `command`. Nx deletes the `lint` of the plugin on a project with no ESLint only when the target has no `executor`, no `command` and no `dependsOn` (`nx/dist/src/project-graph/utils/project-configuration/target-normalization.js:202-214`). With `dependsOn`, each project with no ESLint gets an `nx:noop` `lint` that runs the dependencies. With a top-level `command`, each such project gets a `lint` that runs the command. `options.command` is safe: Nx does not read it as a top-level `command` (`target-merging.js:15-33`).
 - A `lint` target in a `project.json` with its own `executor` or `command` replaces the inputs of both plugins (`target-merging.js:443-457`). Delete such a target, or write its `inputs` with `"..."`.
-- A project with no ESLint config gets no `lint` from `@nx/eslint/plugin`. If its `project.json` has its own `lint`, `"..."` keeps nothing, and the plugin inputs do not reach it. Such a target writes all its inputs: `default`, `^default`, the root ESLint config and `{ "externalDependencies": ["@zukhruf/eslint"] }`. text2sql's `apps/desktop/electron` is an example (#3389). An uncached target does not need them.
+- A project with no ESLint config gets no `lint` from `@nx/eslint/plugin`. If its `project.json` has its own `lint`, `"..."` keeps nothing, and the plugin inputs do not reach it. Such a target writes all its inputs: `default`, `^default`, the root ESLint config and `{ "externalDependencies": ["@zukhruf/eslint"] }`. An uncached target does not need them.
 
 ### Migrate a workspace to the lint area
 
@@ -649,34 +633,26 @@ A local file that the root ESLint config imports is also an input of the workspa
 5. If the configs load a package that is not in the edges of `@zukhruf/eslint`, add `["...", { "externalDependencies": [...] }]` (see [Add a lint package of the workspace](#add-a-lint-package-of-the-workspace)).
 6. Compare `nx show target inputs <project>:lint --json` before and after, for one project of each kind. Each package of the old list must be in `external`.
 
-| Workspace        | Packages in the hand list today | After the migration                                                                                                                                                                                                   |
-| ---------------- | ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| zukhruf          | 13, and `packages/eslint/src`   | no list; `@zukhruf/eslint` is a package of the workspace                                                                                                                                                              |
-| factory          | 14                              | the 5 React project configs import `@zukhruf/eslint/react`, not `nx.configs['flat/react']`; `tools/eslint-rules` goes from the list, because `@nx/eslint/plugin` gives it                                             |
-| whatisgoingon    | 15                              | the same as factory, with 2 React project configs                                                                                                                                                                     |
-| deepagents       | 9                               | the 4 React project configs import `@zukhruf/eslint/react`; `tsconfig.base.json` goes when the tsconfig chain gives it; `options.command`, `env` and `parallelism` stay                                               |
-| text2sql         | 7                               | the 21 React project configs import `@zukhruf/eslint/react`; `eslint-plugin-no-barrel-files` (3 project configs load it) goes in `targetDefaults` with `"..."`; Nx updates from 23.1.0 first; `options.command` stays |
-| elt              | 7                               | no project config; the root config gives `@zukhruf/eslint/react` to `apps/web`                                                                                                                                        |
-| context-compiler | 5                               | no project config; the root config gives `@zukhruf/eslint/react` to `apps/desktop/src/renderer`; that project lists `eslint-node-test` and `eslint-plugin-regexp` in the `externalDependencies` of its lint inputs    |
+| Workspace        | Packages in the hand list today | After the migration                                                                                                                                                                                                |
+| ---------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| zukhruf          | 13, and `packages/eslint/src`   | no list; `@zukhruf/eslint` is a package of the workspace                                                                                                                                                           |
+| factory          | 14                              | the 5 React project configs import `@zukhruf/eslint/react`, not `nx.configs['flat/react']`; `tools/eslint-rules` goes from the list, because `@nx/eslint/plugin` gives it                                          |
+| deepagents       | 9                               | the 4 React project configs import `@zukhruf/eslint/react`; `tsconfig.base.json` goes when the tsconfig chain gives it; `options.command`, `env` and `parallelism` stay                                            |
+| elt              | 7                               | no project config; the root config gives `@zukhruf/eslint/react` to `apps/web`                                                                                                                                     |
+| context-compiler | 5                               | no project config; the root config gives `@zukhruf/eslint/react` to `apps/desktop/src/renderer`; that project lists `eslint-node-test` and `eslint-plugin-regexp` in the `externalDependencies` of its lint inputs |
 
-The lockfile measured the edges on 2026-10-30. For factory, whatisgoingon, deepagents and text2sql, each package of the hand list is in the edges of `@zukhruf/eslint`, except the React plugins. They are dependencies of `@zukhruf/eslint` now (#3751), so they are edges in each workspace, and no workspace declares them.
+The lockfile measured the edges on 2026-10-30. In each of the four workspaces measured, each package of the hand list is in the edges of `@zukhruf/eslint`, except the React plugins. They are dependencies of `@zukhruf/eslint` now (#3751), so they are edges in each workspace, and no workspace declares them.
 
 ### Who uses the lint area
 
-| Consumer         | How                                               | Record                      |
-| ---------------- | ------------------------------------------------- | --------------------------- |
-| zukhruf          | `nx.json` lists the plugin by path                | #3335                       |
-| factory          | `nx.json` lists `@zukhruf/nx/lint`                | #3386                       |
-| whatisgoingon    | `nx.json` lists `@zukhruf/nx/lint`                | #3387                       |
-| deepagents       | `nx.json` lists `@zukhruf/nx/lint`                | #3388                       |
-| text2sql         | `nx.json` lists `@zukhruf/nx/lint`                | #3389                       |
-| elt              | `nx.json` lists `@zukhruf/nx/lint`                | #3390                       |
-| context-compiler | `nx.json` lists `@zukhruf/nx/lint`                | #3391                       |
-| semantic-layer   | `nx.json` lists `@zukhruf/nx/lint`                | #8758 (datahub)             |
-| offers-evals     | `nx.json` lists `@zukhruf/nx/lint`                | offers-evals commit 7fd9864 |
-| meddit           | `preset` writes `@zukhruf/nx/lint` into `nx.json` | #4606                       |
-| tokenshare       | `nx.json` lists `@zukhruf/nx/lint`                | tokenshare 4b60742          |
-| testrig          | `preset` writes `@zukhruf/nx/lint` into `nx.json` | testrig a413707             |
+| Consumer         | How                                               | Record          |
+| ---------------- | ------------------------------------------------- | --------------- |
+| zukhruf          | `nx.json` lists the plugin by path                | #3335           |
+| factory          | `nx.json` lists `@zukhruf/nx/lint`                | #3386           |
+| deepagents       | `nx.json` lists `@zukhruf/nx/lint`                | #3388           |
+| elt              | `nx.json` lists `@zukhruf/nx/lint`                | #3390           |
+| context-compiler | `nx.json` lists `@zukhruf/nx/lint`                | #3391           |
+| testrig          | `preset` writes `@zukhruf/nx/lint` into `nx.json` | testrig a413707 |
 
 The umbrella item is #3335.
 
@@ -748,7 +724,7 @@ Each report holds the public declarations that its entry exports, and a note for
 
 > Status: shipped (#3339).
 
-Five projects in two workspaces run OpenTofu through Nx: the `infra` project of whatisgoingon, and four projects of text2sql (`v2-terraform`, `authx-terraform`, `desktop-terraform`, `diagnostics-terraform`). Each one copies the same targets and the same freshness script. The `opentofu` area is an Nx inference plugin. It gives the OpenTofu targets to each project that has environments. You list the plugin one time in `nx.json`. You do not copy the targets or the script.
+Five projects in two workspaces run OpenTofu through Nx. Each one copies the same targets and the same freshness script. The `opentofu` area is an Nx inference plugin. It gives the OpenTofu targets to each project that has environments. You list the plugin one time in `nx.json`. You do not copy the targets or the script.
 
 ### Use the opentofu area
 
@@ -802,7 +778,7 @@ A task dependency runs with the same configuration. Thus `preview -c staging` ru
 - `format` writes. `format:check` and `typecheck` only read, as for each check ([ADR 0002](./docs/adr/0002-a-check-never-writes.md)).
 - The inputs of `format:check` and `typecheck` are `{projectRoot}/src/**/*.tf`, `{projectRoot}/src/**/*.hcl` and the output of `tofu version`. When a `.tf` file under `src/` of the project reads the `compose.yml` of the workspace root by a relative path, as the `main.tf` of the [dokploy generator](#dokploy-generator) does, `typecheck` also has `{workspaceRoot}/compose.yml`, so a change of only that file makes the project affected and reaches the deploy. A project that does not read it does not have it. The provider lock file `.terraform.lock.hcl` is an `*.hcl` file. A new release of OpenTofu thus runs the checks again.
 - `typecheck` needs no secret. `init -backend=false` reads no state, and `validate` reads no variable value. CI can run it with no secret.
-- `typecheck` sets `TF_DATA_DIR=.terraform/validate`. Its `init` with no backend thus does not replace the working directory of the real `init`. text2sql already does this in its 4 projects.
+- `typecheck` sets `TF_DATA_DIR=.terraform/validate`. Its `init` with no backend thus does not replace the working directory of the real `init`.
 - `typecheck` reads the provider lock file and does not write it (`-lockfile=readonly`). When a provider is added or its version changes, `typecheck` stops: "Provider dependency changes detected". Run `nx run <project>:init`, which writes the lock file, and commit the lock file. A new hash for another platform does not stop it: OpenTofu suppresses only that write.
 - `typecheck` checks each environment. `-c` does not select one.
 - `init`, `preview`, `show` and `output` need the state passphrase (see [Give the secrets](#give-the-secrets)).
@@ -870,27 +846,11 @@ A target in the `project.json` of a project replaces the inferred target, or mer
 6. Run `nx run <project>:typecheck`. If it stops with "Provider dependency changes detected", run `nx run <project>:init` and commit the lock file.
 7. Compare `nx show project <project> --json` before and after.
 
-| Workspace     | Projects                                                                        | Changes                                                                                                                                                  |
-| ------------- | ------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| whatisgoingon | `infra`                                                                         | `TF_VAR_dokploy_api_key` in `infra/.env`; `preview` no longer runs `typecheck` first, because `plan` validates the configuration                         |
-| text2sql      | `v2-terraform`, `authx-terraform`, `desktop-terraform`, `diagnostics-terraform` | `init` no longer depends on `typecheck`; the compose files of v2 and authx move into the project roots; authx keeps its 2 environments as configurations |
-
-### Who uses the opentofu area
-
-| Consumer      | How                                                                                   | Record |
-| ------------- | ------------------------------------------------------------------------------------- | ------ |
-| whatisgoingon | `nx.json` lists `@zukhruf/nx/opentofu`, for `infra`                                   | #4612  |
-| text2sql      | `nx.json` lists `@zukhruf/nx/opentofu`, for its 4 OpenTofu projects                   | #4613  |
-| meddit        | the [dokploy generator](#dokploy-generator) lists `@zukhruf/nx/opentofu` in `nx.json` | #4608  |
-| tokenshare    | the [dokploy generator](#dokploy-generator) lists `@zukhruf/nx/opentofu` in `nx.json` | #8333  |
-
-The backlog item of the area is #3339.
-
 ## prisma
 
 > Status: shipped (#3339).
 
-Six projects in two workspaces run Prisma through Nx: `@factory/db` of factory, and five projects of text2sql (`v2-db`, `authx-db`, `desktop-db`, `db` and `@workspace/amail`). Each one copies a cached `generate` target, and five also copy the migrate targets. The `prisma` area is an Nx inference plugin. It gives the Prisma targets to each project with a `prisma.config.ts`. You list the plugin one time in `nx.json`.
+Six projects in two workspaces run Prisma through Nx. Each one copies a cached `generate` target, and five also copy the migrate targets. The `prisma` area is an Nx inference plugin. It gives the Prisma targets to each project with a `prisma.config.ts`. You list the plugin one time in `nx.json`.
 
 ### Use the prisma area
 
@@ -910,7 +870,7 @@ You need Nx 24.0.6 or later, and `prisma` and `@prisma/client` in the lockfile. 
 }
 ```
 
-Keep the entries that are already in the lists. Nx skips a `dependsOn` on a target that the project does not have, so a project with no Prisma is not changed. `migrate:check` of a Postgres schema needs Docker and `@zukhruf/testing` (see [Check the migrations](#check-the-migrations)). The plugin does not change `typecheck` or `build`. Those targets belong to other plugins, as for `format:check` ([ADR 0001](./docs/adr/0001-inferred-targets-not-copied-defaults.md)). The `typecheck:generate` tag of text2sql is then not necessary. See [ADR 0008](./docs/adr/0008-prisma-targets-from-prisma-config-with-outputs-from-the-schema.md).
+Keep the entries that are already in the lists. Nx skips a `dependsOn` on a target that the project does not have, so a project with no Prisma is not changed. `migrate:check` of a Postgres schema needs Docker and `@zukhruf/testing` (see [Check the migrations](#check-the-migrations)). The plugin does not change `typecheck` or `build`. Those targets belong to other plugins, as for `format:check` ([ADR 0001](./docs/adr/0001-inferred-targets-not-copied-defaults.md)). A `typecheck:generate` tag is then not necessary. See [ADR 0008](./docs/adr/0008-prisma-targets-from-prisma-config-with-outputs-from-the-schema.md).
 
 ### Signature of the prisma area
 
@@ -946,7 +906,7 @@ Each target runs in `{projectRoot}`.
 - Prisma reads the connection string. `prisma.config.ts` reads it from the environment, and Nx loads the `.env` file of the project root for each task.
 - With a `.env.schema` in the project root, `migrate`, `deploy`, `reset` and `pull` run `prisma` through [Varlock](https://varlock.dev), for example `varlock run -- prisma migrate deploy`. The schema names `CONNECTION_STRING`, and Varlock stops the target and names the key when a required one is missing. Install `varlock` in the workspace. Nx does not list a file that Git ignores, so a `.gitignore` with `.env*` needs the line `!.env.schema`; without it the commands have no prefix. A schema in another folder does not count. `generate`, `migrate:check` and `migrate:create` need no secret and never use Varlock.
 
-text2sql also has a target `prisma` that runs the Prisma CLI with the arguments that you give. It stays in each project that wants it.
+A project can also have its own target `prisma`, which runs the Prisma CLI with the arguments that you give. The plugin does not give it.
 
 ### Check the migrations
 
@@ -973,19 +933,15 @@ npx nx run @acme/db:migrate:check
 4. Delete the `typecheck:generate` tag and its `targetDefaults` filter.
 5. Compare `nx show project <project> --json` before and after.
 
-| Workspace | Projects                                      | Changes                                                                                                                       |
-| --------- | --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| factory   | `@factory/db`                                 | the project gets `reset` and `pull`; `build` gets `generate` from `targetDefaults`                                            |
-| text2sql  | `v2-db`, `authx-db`, `desktop-db`, `db`       | `migrate` depends on `generate`, not on `build`; `desktop-db` gets `deploy`; `bundle` keeps its own `dependsOn` on `generate` |
-| text2sql  | `@workspace/amail` (`tools/playground/amail`) | it has a `prisma.config.ts`, so it gets the targets too; its `generate` in `package.json` goes; the output is `prisma/client` |
+| Workspace | Projects      | Changes                                                                            |
+| --------- | ------------- | ---------------------------------------------------------------------------------- |
+| factory   | `@factory/db` | the project gets `reset` and `pull`; `build` gets `generate` from `targetDefaults` |
 
 ### Who uses the prisma area
 
-| Consumer | How                                                                               | Record |
-| -------- | --------------------------------------------------------------------------------- | ------ |
-| text2sql | `nx.json` lists `@zukhruf/nx/prisma`                                              | #4613  |
-| meddit   | the [prisma generator](#prisma-generator) lists `@zukhruf/nx/prisma` in `nx.json` | #4607  |
-| factory  | not yet: its `nx.json` does not list `@zukhruf/nx/prisma`                         | #4611  |
+| Consumer | How                                                       | Record |
+| -------- | --------------------------------------------------------- | ------ |
+| factory  | not yet: its `nx.json` does not list `@zukhruf/nx/prisma` | #4611  |
 
 The backlog item of the area is #3339.
 
@@ -1274,11 +1230,11 @@ The file also sets `pluginsConfig["@nx/js"].projectsAffectedByDependencyUpdates`
 
 Do not set `affected.legacy: true` in a workspace that extends the file. The Nx 24 migration `enable-legacy-affected` writes that key, so remove it. With both settings, `nx affected` misses the tests of most projects when only a tool such as eslint changes ([ADR 0031](./docs/adr/0031-the-npm-release-generator-writes-the-ci-and-the-npm-release-of-a-library-repo.md)).
 
-zukhruf ([nx.json](../../nx.json)), deepagents, tokenshare and testrig (the last two through the npm-release generator, tokenshare 09498ff and testrig 851baf3) extend the file. Their release workflows run zukhruf's `nx-release-version` action, which passes the same git switches, and the `preVersionCommand` builds the `tag:npm:public` packages before the versions change; zukhruf's `release-tag` action then makes the tag `release/<version>` on the pushed commit (root ADR 0008, #4985).
+zukhruf ([nx.json](../../nx.json)), deepagents and testrig (the last through the npm-release generator, testrig 851baf3) extend the file. Their release workflows run zukhruf's `nx-release-version` action, which passes the same git switches, and the `preVersionCommand` builds the `tag:npm:public` packages before the versions change; zukhruf's `release-tag` action then makes the tag `release/<version>` on the pushed commit (root ADR 0008, #4985).
 
 ## generators
 
-The root files of a workspace are the same in each repo: `package.json`, `nx.json`, the tsconfig files, `.npmrc`, the Git hooks and more (see [monorepo standard](#monorepo-standard)). factory writes them with the `workspace` generator of its private package `@factory/foundation`. Other repos copy them by hand: 3 to 7 copies of each file. meddit is the third repo that starts from the standard, so the generator moves here (#3259).
+The root files of a workspace are the same in each repo: `package.json`, `nx.json`, the tsconfig files, `.npmrc`, the Git hooks and more (see [monorepo standard](#monorepo-standard)). Without a generator, each repo copies them by hand: 3 to 7 copies of each file. So the generator moves here (#3259).
 
 The package gives two Nx generators:
 
@@ -1300,11 +1256,11 @@ The name is the folder name, and the scope of the workspace. `acme` gives the fo
 Give `.` as the name, in the folder of the repo:
 
 ```sh
-cd ~/Desktop/mo/meddit
+cd ~/acme
 npx create-nx-workspace@latest . --preset=@zukhruf/nx --pm=npm --nxCloud=skip --aiAgents=none --license=MIT --copyrightHolder=<holder> --repository=https://github.com/<owner>/<repo>
 ```
 
-This is the path for meddit, which has only `.git`. Nx 24 supports it, and no step deletes the folder or `.git`:
+This is the path for a repo that has only `.git`. Nx 24 supports it, and no step deletes the folder or `.git`:
 
 - `.` gives the name of the current folder, and the parent folder as the working folder (`create-nx-workspace/dist/bin/create-nx-workspace.js:612-617`, 24.0.6). The folder must exist, so the "directory exists" check does not apply (`:646-660`).
 - `nx new` then gets `skipEmptyDirCheck`, so it writes into a folder that is not empty (`create-nx-workspace/dist/src/create-empty-workspace.js:31-37`; the check is at `@nx/workspace/dist/src/generators/new/new.js:68-73`).
@@ -1533,7 +1489,7 @@ The `Tree` keeps a file mode, but it has no links:
 
 - **They do not write CI, deploy or infra files.** The `dokploy` generator writes them for a deployed backend (#4603), and `npm-release` writes the CI and the npm release of a library repo (#7081).
 - **They do not write a NodeNext base.** The base is the one for bundled apps. A Node library gets what Node needs in its own tsconfig from the `library` generator ([ADR 0028](./docs/adr/0028-the-library-generator-writes-a-node-package-whose-own-tsconfig-adds-what-node-needs.md)), as `@nx/js` does; the base stays as it is.
-- **They do not change an ESLint config that is already there.** factory splices the configs of `@zukhruf/eslint` into an existing `eslint.config.mjs`. No consumer needs that now: the generator writes the file in a new repo, and factory and whatisgoingon already have their config.
+- **They do not change an ESLint config that is already there.** They do not splice the configs of `@zukhruf/eslint` into an existing `eslint.config.mjs`. No consumer needs that now: the generator writes the file in a new repo, and the older repos already have their config.
 - **They do not commit.** create-nx-workspace commits only in a new folder. In an existing repo, you make the first commit.
 - **They do not delete a file or a folder** that the standard does not own. Only `preset` deletes, and only what `nx new` and `nx g` wrote a moment before: keys of `package.json`, `apps/.gitkeep` and `libs/.gitkeep`.
 
@@ -1574,21 +1530,16 @@ npx nx run nx:e2e:image
 
 ### Who uses the generators
 
-| Consumer       | How                                                   | Record          |
-| -------------- | ----------------------------------------------------- | --------------- |
-| meddit         | `preset`, `node-app`, `react-app`, `pair`             | #4606           |
-| meddit         | `prisma`                                              | #4607           |
-| meddit         | `dokploy`                                             | #4608           |
-| tokenshare     | `dokploy`, `npm-release`                              | #8333           |
-| factory        | `init`, `node-app`, `react-app`, `pair`, `ui-package` | #4611           |
-| semantic-layer | `preset`, `node-app`                                  | #8758 (datahub) |
-| testrig        | `preset`, `npm-release`                               | #9618           |
+| Consumer | How                                                   | Record |
+| -------- | ----------------------------------------------------- | ------ |
+| factory  | `init`, `node-app`, `react-app`, `pair`, `ui-package` | #4611  |
+| testrig  | `preset`, `npm-release`                               | #9618  |
 
 The decisions are in [ADR 0009](./docs/adr/0009-a-preset-and-an-init-generator-start-a-repo-from-nothing.md). The backlog item of the generators is #3337.
 
 ## app generators
 
-Four generators add the projects of the standard: a backend, a web app, the pair of the two, and a UI package. factory wrote them in its private package `@factory/foundation`; whatisgoingon, text2sql and deepagents hold copies. meddit is the third repo of the same kinds, so they move here (#3338). Each runs [`init`](#add-the-standard-to-an-nx-workspace) first.
+Four generators add the projects of the standard: a backend, a web app, the pair of the two, and a UI package. Several repos held copies of them, so they move here (#3338). Each runs [`init`](#add-the-standard-to-an-nx-workspace) first.
 
 ### Add a backend, a web app and their pair
 
@@ -2196,7 +2147,7 @@ It runs `init` first. A second run changes nothing, and a config or a stub that 
 
 ## prisma generator
 
-`prisma` writes a Postgres db package on Prisma 7 and `@prisma/adapter-pg`, and can connect a node-app to it. text2sql holds 5 copies of the package and factory 1, and meddit is the next one, so the shape moves here (#4604). The Prisma targets come from the [prisma area](#prisma). The generator writes only `up` and `down`, for [the Postgres of `compose.yml`](#the-services-of-the-database) ([ADR 0043](./docs/adr/0043-one-compose-file-is-the-stack-of-a-workspace-and-an-environment-is-a-configuration-of-it.md), decision 10).
+`prisma` writes a Postgres db package on Prisma 7 and `@prisma/adapter-pg`, and can connect a node-app to it. The repos held six copies of the package, so the shape moves here (#4604). The Prisma targets come from the [prisma area](#prisma). The generator writes only `up` and `down`, for [the Postgres of `compose.yml`](#the-services-of-the-database) ([ADR 0043](./docs/adr/0043-one-compose-file-is-the-stack-of-a-workspace-and-an-environment-is-a-configuration-of-it.md), decision 10).
 
 ### Add a db package
 
@@ -2301,7 +2252,7 @@ Write each migration with `npx nx run @acme/db:migrate:create --name <name>`, th
 | `apps/api has no src/server.ts with the line …, so it is not a node-app. Run …`                              | `--backend` names a project that `node-app` did not write                                                                                                                                                                                                                                                                                |
 | `The build target of apps/backend has the executor …, so the generator does not know …`                      | `--backend` names a backend whose `build` has no executor, or one that `node-app` never writes. The message names the way out, `node-app apps/backend --bundler=…`                                                                                                                                                                       |
 | `The database "Evidence" is not a lowercase name that starts with a letter …`                                | `--database` has another character than `a-z`, `0-9`, `_` and `-`, does not start with a letter, or is longer than the 63 bytes of a Postgres identifier                                                                                                                                                                                 |
-| `packages/db already has the database "meddit" on the local Postgres, and the up …`                          | a new db package, with no `--database` or with a name that is taken, would get the database of another one. Give it its own with `--database`                                                                                                                                                                                            |
+| `packages/db already has the database "acme" on the local Postgres, and the up …`                            | a new db package, with no `--database` or with a name that is taken, would get the database of another one. Give it its own with `--database`                                                                                                                                                                                            |
 | `packages/db has a prisma.config.ts and no package.json, so a new db package would …`                        | the run would write a new db package over the files of one. Give the folder a `package.json` with the name that the message gives, or give another directory                                                                                                                                                                             |
 | `compose.yml runs the Postgres of the workspace on port 5435, and --port is 5440. …`                         | the workspace has one server for all db packages. Leave out `--port`                                                                                                                                                                                                                                                                     |
 | `The service "database" of compose.yml has no ports entry such as …`                                         | the service has no `ports`, and the run makes a new db package, so it needs the port of the server. Give the service an entry `'127.0.0.1:<port>:5432'`                                                                                                                                                                                  |
@@ -2320,7 +2271,7 @@ The decisions are in [ADR 0012](./docs/adr/0012-the-prisma-generator-writes-a-po
 
 ## auth generator
 
-`auth` adds better-auth to a node-app and to the db package that the prisma generator wired into it. meddit needs sign-in, and text2sql, thing and blackboard each set better-auth up by hand (#4719).
+`auth` adds better-auth to a node-app and to the db package that the prisma generator wired into it. Before it, each host set better-auth up by hand (#4719).
 
 ### Add sign-in to a backend
 
@@ -2441,7 +2392,7 @@ The decisions are in [ADR 0014](./docs/adr/0014-the-auth-generator-adds-better-a
 
 ## dokploy generator
 
-`dokploy` writes the GitOps delivery of a node-app on Dokploy: an OpenTofu project in `infra/` whose `main.tf` calls zukhruf's [`dokploy-stack` module](./opentofu/dokploy-stack/README.md) to store the root `compose.yml` in Dokploy with the env of production, and the workflows that build the images, apply the stack and roll it out. It writes no compose file of its own ([ADR 0043](./docs/adr/0043-one-compose-file-is-the-stack-of-a-workspace-and-an-environment-is-a-configuration-of-it.md)). text2sql (v2, authx) and whatisgoingon hold copies, and meddit is the third repo, so the shape moves here (#4603). The workflows call zukhruf's kit at `@main`: the reusable `tofu-apply.yml`, and the `dokploy-deploy` and `wait-for-health` actions. The module call follows `main` too.
+`dokploy` writes the GitOps delivery of a node-app on Dokploy: an OpenTofu project in `infra/` whose `main.tf` calls zukhruf's [`dokploy-stack` module](./opentofu/dokploy-stack/README.md) to store the root `compose.yml` in Dokploy with the env of production, and the workflows that build the images, apply the stack and roll it out. It writes no compose file of its own ([ADR 0043](./docs/adr/0043-one-compose-file-is-the-stack-of-a-workspace-and-an-environment-is-a-configuration-of-it.md)). Two repos held copies and a third one needed it, so the shape moves here (#4603). The workflows call zukhruf's kit at `@main`: the reusable `tofu-apply.yml`, and the `dokploy-deploy` and `wait-for-health` actions. The module call follows `main` too.
 
 It needs [the service of the app](#the-service-of-a-backend) in `compose.yml`, and with `--database` [the services of the database](#the-services-of-the-database), so run `node-app` and `prisma` first.
 
@@ -2494,7 +2445,7 @@ npx nx run @acme/infra:typecheck
 With Postgres, a Prisma package, a private GHCR and a DNS name:
 
 ```sh
-npx nx g @zukhruf/nx:dokploy --api apps/backend --owner Phi-Science \
+npx nx g @zukhruf/nx:dokploy --api apps/backend --owner acme \
   --database packages/db --registryUser <github-user> --host app.example.com
 ```
 

@@ -1,6 +1,6 @@
 # Errors go to a Sentry-protocol tracker as issues only, until evlog has the option
 
-Superseded on 2026-12-24 (semantic-layer #9836) by [ADR 0012](./0012-errors-reach-a-sentry-protocol-tracker-through-evlogs-own-sender-given-the-errors-only.md): the package has no Sentry drain; a host gives evlog's own sender only its errors.
+Superseded on 2026-12-24 (#9836) by [ADR 0012](./0012-errors-reach-a-sentry-protocol-tracker-through-evlogs-own-sender-given-the-errors-only.md): the package has no Sentry drain; a host gives evlog's own sender only its errors.
 
 Status: Proposed 2026-12-21.
 

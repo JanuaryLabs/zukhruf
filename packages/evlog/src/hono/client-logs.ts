@@ -31,7 +31,7 @@ const LEVELS: readonly LogLevel[] = [
 // (runtime/server/routes/_evlog/ingest.post.mjs).
 const ISO_8601 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
 
-// text2sql's renderer-log route bounds its body the same way.
+// A host's renderer-log route bounds its body the same way.
 const MAX_BODY_BYTES = 256 * 1024;
 
 // Events from the app's own pages, on the contract of evlog's Nuxt ingest

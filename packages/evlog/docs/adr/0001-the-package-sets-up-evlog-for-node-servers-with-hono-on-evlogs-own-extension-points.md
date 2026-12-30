@@ -25,7 +25,7 @@ The preset of `@zukhruf/nx` keeps the app-owned wiring (the service name, the en
 
 ## Consequences
 
-- datahub and gi-backend keep their Winston and Logtail logging (Ezz, 2026-12-17). Their good parts are in this design: Sentry issues without 4xx through evlog's sentry adapter, and a flush before `process.exit()`.
+- A server that has its own logging setup can keep it (Ezz, 2026-12-17). The good parts of the setups that stay are in this design: Sentry issues without 4xx through evlog's sentry adapter, and a flush before `process.exit()`.
 - The Hono servers with no structured logging (serverize, ipay, iworked, bid, pm, thing, impact-hub) are out of scope for now.
 - Each consumer has a migration item that waits for this package (#6701, #6702, #6703, #6704, #6707, #6713, #6714, #6715, meddit #9017, semantic-layer #9018, agent-plugin #9019).
 

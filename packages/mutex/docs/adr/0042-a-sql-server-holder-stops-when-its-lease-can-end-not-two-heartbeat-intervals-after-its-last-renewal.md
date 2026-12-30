@@ -35,7 +35,7 @@ A `SqlServerStore` holder stops when no renewal succeeded within `leaseDuration`
 
 ## Considered Options
 
-- **Keep two intervals and give the test subjects a longer interval.** The subject's 500 ms is what a waiter of the contract tests waits between two tries, so a longer interval makes every wait in the contract slower. And a production holder (datahub's 10 s interval and 30 s lease) would still give up 10 s before its lease could end.
+- **Keep two intervals and give the test subjects a longer interval.** The subject's 500 ms is what a waiter of the contract tests waits between two tries, so a longer interval makes every wait in the contract slower. And a holder with a 10 s interval and a 30 s lease would still give up 10 s before its lease could end.
 - **A separate `renewDeadline` option, as client-go has.** client-go needs it because its waiters count on their own clocks. Here the server's clock decides, so a third duration would only let a caller set a deadline that throws away part of the lease.
 - **Stop at a fraction of the lease (ZooKeeper's 2/3) or with Redlock's drift allowance of 1 % plus 2 ms.** ZooKeeper's fraction is a connection timeout after which the client looks for another server, not the end of the session. The send-time count already leaves the one-way latency of the statement as a margin, which over a link is far larger than a clock-rate drift of a few parts per million.
 

@@ -8,7 +8,7 @@ Status: Accepted 2026-12-17 (backlog #6717).
 
 Decision-makers: Ezz on the OTLP sink in the first release ("Join now", 2026-12-17); the zukhruf session of 2026-12-17 on the rest, from the host survey and evlog's adapters.
 
-The servers send events to a file (Meddit, text2sql, the template, claude-pool), an OTLP collector (Meddit, text2sql), Better Stack (semantic-layer; datahub and gi-backend through Logtail), Sentry-protocol error trackers (semantic-layer, datahub, impact-hub) and Google Cloud Logging (virtual-care). evlog 2.40.1 ships adapters for all of them except Cloud Logging (`dist/adapters/`). Each app wraps its adapter in `createDrainPipeline` itself; some report a dropped batch and some drop it silently. Meddit writes a dropped OTLP batch into its file, and flushes OTLP before the file (`apps/backend/src/logging.ts:136-169, 270-274`). Meddit projects an event to an allow-list before it leaves, because a Postgres message can echo a patient's value (`logging.ts:86-126`).
+The servers send events to a file, an OTLP collector, Better Stack, Sentry-protocol error trackers and Google Cloud Logging. evlog 2.40.1 ships adapters for all of them except Cloud Logging (`dist/adapters/`). Each app wraps its adapter in `createDrainPipeline` itself; some report a dropped batch and some drop it silently. One host writes a dropped OTLP batch into its file, and flushes OTLP before the file. One host projects an event to an allow-list before it leaves, because a database message can echo a value of a row.
 
 ## Decision
 

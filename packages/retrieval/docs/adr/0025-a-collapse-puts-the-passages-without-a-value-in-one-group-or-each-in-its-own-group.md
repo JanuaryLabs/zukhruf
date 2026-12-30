@@ -4,7 +4,7 @@ Status: Accepted 2026-11-28 (backlog #6399).
 
 Decision-makers: the zukhruf subagent of the Meddit session that built #6399, from the sources below. Ezz approved filing the gap on 2026-11-28 ("file it").
 
-`Collapse` keeps the first `size` passages of each value of its field. The amendment of 2026-11-23 of [ADR 0008](./0008-a-search-is-composed-of-retrievers-that-wrap-retrievers-and-a-list-of-postprocessors.md) put the passages without a value (absent or null) in one group. A list fused from sources where only some passages carry the field then loses the others: Meddit's live check of PMC (meddit #5387, 5b0440b) gave one paper 4 of 10 fused places under one DOI, and a `Collapse({ field: 'metadata.doi' })` over that list would keep one FDA label section of all, since label sections and older PubMed records have no DOI. Not a bug: `Collapse` does what its doc says. The option was missing.
+`Collapse` keeps the first `size` passages of each value of its field. The amendment of 2026-11-23 of [ADR 0008](./0008-a-search-is-composed-of-retrievers-that-wrap-retrievers-and-a-list-of-postprocessors.md) put the passages without a value (absent or null) in one group. A list fused from sources where only some passages carry the field then loses the others: for example, in a list fused from papers and from records with no DOI, a `Collapse({ field: 'metadata.doi' })` would keep one of all the records with no DOI (#5387). Not a bug: `Collapse` does what its doc says. The option was missing.
 
 ## Decision
 

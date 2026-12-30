@@ -160,7 +160,7 @@ function joined(
 /**
  * Each term as an FTS5 phrase, with a `"` in it doubled, so no term of the
  * query is FTS5 syntax: `-`, `:`, `*`, `NEAR` and `OR` stay words
- * (sqlite.org/fts5.html §3), as text2sql's `toFtsQuery` quotes them (#5410).
+ * (sqlite.org/fts5.html §3) (#5410).
  */
 const ftsPhrases = (terms: readonly string[]): string[] =>
   terms.map((term) => `"${term.replaceAll('"', '""')}"`);

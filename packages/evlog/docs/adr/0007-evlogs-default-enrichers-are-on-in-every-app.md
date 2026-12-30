@@ -6,7 +6,7 @@ Status: Accepted 2026-12-17 (backlog #6717).
 
 Decision-makers: Ezz ("On everywhere", 2026-12-17).
 
-evlog's `createDefaultEnrichers()` (`evlog/enrichers`) adds the user agent, the request and response sizes, the trace context of an incoming `traceparent` header, and geo data from platform headers. virtual-care, education and cold-ambulance turn them on (`app.ts:38-43` in the last two). Meddit holds health data, so the question was whether it gets the user agent and geo data too.
+evlog's `createDefaultEnrichers()` (`evlog/enrichers`) adds the user agent, the request and response sizes, the trace context of an incoming `traceparent` header, and geo data from platform headers. Some apps turn them on by themselves, so the question was whether every app gets the user agent and geo data.
 
 ## Decision
 

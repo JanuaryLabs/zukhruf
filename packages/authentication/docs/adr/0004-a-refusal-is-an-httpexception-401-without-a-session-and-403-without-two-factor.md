@@ -6,7 +6,7 @@ Status: accepted by Ezz on 2026-11-19.
 
 The copies throw `new HTTPException(401, { message: 'Authentication required', cause: { code: 'api/unauthenticated', detail } })` (thing, pm, iworked, text2sql v1). An `@zukhruf/nx:node-app` backend answers every `HTTPException` in its `onError` with `{ error: message, cause }` and its status. `@hono/auth-js`, `hono/jwt`, `hono/basic-auth` and `hono/bearer-auth` also throw `HTTPException(401)`. A cookie session sends no `WWW-Authenticate` header, as in `@hono/auth-js`.
 
-Meddit requires two-factor for every user (Ezz, 2026-11-19). better-auth's two-factor plugin deletes the session of a password sign-in by a user who turned two-factor on, until the code is entered. So "signed in, code not entered yet" has no session, and is a 401. The one state left is a signed-in user who never turned two-factor on (`user.twoFactorEnabled` is false). ASP.NET answers a failed policy with `Forbid` (403), Clerk answers a failed reverification with 403, and better-auth answers a session that is not fresh with 403.
+A host can require two-factor for every user. better-auth's two-factor plugin deletes the session of a password sign-in by a user who turned two-factor on, until the code is entered. So "signed in, code not entered yet" has no session, and is a 401. The one state left is a signed-in user who never turned two-factor on (`user.twoFactorEnabled` is false). ASP.NET answers a failed policy with `Forbid` (403), Clerk answers a failed reverification with 403, and better-auth answers a session that is not fresh with 403.
 
 ## Decision
 

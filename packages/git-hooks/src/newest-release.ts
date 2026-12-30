@@ -78,7 +78,7 @@ class InstallError extends Error {
 
   // npm's CDN answered 404 for a tarball of a version that the packument
   // already lists: for some seconds after a publish it serves the packument
-  // first. On 2026-12-13 littlebit got E404 for
+  // first. On 2026-12-13 a repo got E404 for
   // @zukhruf/sqlite-open-0.8.493.tgz, served 30 s later (#8090), so the next
   // push takes the release.
   get stillReaching(): boolean {

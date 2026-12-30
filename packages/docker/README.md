@@ -694,7 +694,7 @@ A server can refuse the channel to the engine socket. Tailscale SSH allows a soc
 
 With npm's `strict-allow-scripts`, add `"ssh2": false` and `"cpu-features": false` to `allowScripts`.
 
-A bundler, such as esbuild or electron-vite, must keep `cpu-features` external. ssh2 requires it inside a `try`/`catch`, and its `.node` binding cannot go into a bundle. When it is external and not installed, ssh2 runs without it, as in the text2sql desktop app (`apps/desktop/electron/electron.vite.config.ts`).
+A bundler, such as esbuild or electron-vite, must keep `cpu-features` external. ssh2 requires it inside a `try`/`catch`, and its `.node` binding cannot go into a bundle. When it is external and not installed, ssh2 runs without it, for example in an Electron app.
 
 ### Give flags to ssh
 
@@ -1472,13 +1472,8 @@ The package leads. Each repository below changes to fit it, with no adapter. Eac
 | Repository                               | Change                                                                                                                                                                        | Backlog      |
 | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------ |
 | `@zukhruf/testing/docker`                | Done: rebuilt on the package. `reuse()` is `DockerOwner.reuse()` of `@zukhruf/docker-reaper`, which uses `createOrGet()`. Handles are owned or found.                         | #2752        |
-| text2sql finders                         | Done: `Docker.contexts()`, `containers.list()` and `find()`, `ConnectionFailedError` in place of the fixed sockets                                                            | #2754        |
-| text2sql daemon tests                    | Done: `@zukhruf/testing/docker` in place of the CLI by hand                                                                                                                   | #2755        |
-| text2sql desktop tests                   | Done: `images.inspect()`, `pull()`, `save()`                                                                                                                                  | #2756        |
-| text2sql artifacts volume adapter        | `writeFiles()`, `readFile()` and `stat()` in place of base64 through exec                                                                                                     | #2757        |
 | `@deepagents/context` sandbox            | Done: `createOrGet()` for named sandboxes, the files API in place of base64 in arguments, container processes in place of two streams, status codes in place of stderr checks | #2760        |
 | `@deepagents/toolbox`, `convert-to-gguf` | Done: `find()` and `exec()`, `containers.run()`                                                                                                                               | #2761        |
 | sdk-it `e2e/docker.ts`                   | Done: removal                                                                                                                                                                 | #2764        |
-| finetuning                               | Done: `create()`, `port()`, `logs()`; test cleanup through `@zukhruf/testing`. `docker image prune` stays on the CLI until #4056                                              | #2765        |
 | april                                    | Done: `createOrGet()`, and `watch()` for the health of the container: the stream opens before the start, and one `inspect()` sees a change that came before it                | #2766, #6139 |
 | serverize                                | Networks, `images.load()`, `pull()` and `push()` with `auth`, `writeFiles()`, `followLogs()`                                                                                  | #2769        |

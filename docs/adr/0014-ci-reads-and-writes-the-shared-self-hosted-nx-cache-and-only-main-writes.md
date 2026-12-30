@@ -27,7 +27,7 @@ zukhruf's CI reads and writes the results of Nx tasks in one shared self-hosted 
 
 ## Considered Options
 
-- **Nx Cloud.** It charges 500 credits for each CI run, also when every task hits the cache. At about 2,100 CI runs a month across the repos, that is about $600 a month on the Team plan without the open-source plan (#6676); the private meddit alone, which the open-source plan does not cover, runs about 593 a month, about $165-205 (#5684). It also ties a client's setup to an account that only Ezz owns (#6676).
+- **Nx Cloud.** It charges 500 credits for each CI run, also when every task hits the cache, so its price follows the number of runs and not the work that they do (#6676). The open-source plan does not cover a private repo (#5684). It also ties the setup of a host to an account that only Ezz owns (#6676).
 - **The `@nx/s3-cache`, `@nx/gcs-cache`, `@nx/azure-cache` and `@nx/shared-fs-cache` packages.** Nx deprecated them on 2026-05-21 after [CVE-2025-36852](https://nx.dev/blog/cve-2025-36852-critical-cache-poisoning-vulnerability-creep) ("CREEP", Cache Race-condition Exploit Enables Poisoning: in a cache on a bucket, "any contributor with pull request privileges" can put a result that a production build replays). They have a commercial EULA and a peer range below Nx 23, and `shared-fs` returns no cache outside CI (#6676).
 - **nxcite/nx-cache-server.** thilak-rao/remotecache won for one container with storage on disk, eviction that it does itself, and a write that never overwrites (#6676).
 - **The Actions cache of `~/.nx` for each job.** It missed on each task that the test split moved to another machine, it competed for the 10 GB of the repo, and other repos and the Mac could not read it (the context above).

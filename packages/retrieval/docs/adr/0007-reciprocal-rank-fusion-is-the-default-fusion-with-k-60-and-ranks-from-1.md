@@ -39,7 +39,7 @@ Two score fusions also exist: min-max scaling (Weaviate `relativeScoreFusion`, t
 
 ## Consequences
 
-- `@zukhruf/mteb`'s `HybridSearch` (`fuseRrf`, `rsf`, `dbsf`) and datahub's staff search (#3426) are the other two places of fusion (strike 3, #5399, #5400). mteb keeps its MTEB port.
+- `@zukhruf/mteb`'s `HybridSearch` (`fuseRrf`, `rsf`, `dbsf`) and the search of a private repo (#3426) are the other two places of fusion (strike 3, #5399, #5400). mteb keeps its MTEB port.
 
 ## Amendment 2026-11-23, proposed
 

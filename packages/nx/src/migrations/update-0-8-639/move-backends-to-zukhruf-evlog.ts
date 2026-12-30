@@ -153,8 +153,8 @@ const serverEdits: Edits = [
  * listener without the variable. A workspace that jumped to one of those
  * releases from below 0.8.639, with an untouched logging.ts, never runs it
  * again: it prints each Node warning twice and loses none. No migration is
- * added for it, because no known workspace is in that state (meddit, factory
- * and semantic-layer were checked on 2026-12-25). The fix by hand is two
+ * added for it, because no known workspace is in that state (the known ones
+ * were checked on 2026-12-25). The fix by hand is two
  * lines: "NODE_NO_WARNINGS": "1" in options.env of the serve target, and
  * ENV NODE_NO_WARNINGS=1 in the last stage of the Dockerfile.
  */

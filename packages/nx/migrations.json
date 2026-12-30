@@ -445,7 +445,7 @@
       "implementation": "./dist/migrations/remove-error-text-from-spans/remove-error-text-from-spans.js"
     },
     "opentelemetry-3-2-0-in-project-manifests": {
-      "description": "The packages of OpenTelemetry move to the SDK 3.2.0 line, with the API at 1.10.0, in each project's package.json that declares them, with the root package.json (#12019 of semantic-layer).",
+      "description": "The packages of OpenTelemetry move to the SDK 3.2.0 line, with the API at 1.10.0, in each project's package.json that declares them, with the root package.json (#12019).",
       "implementation": "./dist/migrations/update-0-8-70/move-peers-in-project-manifests.js"
     },
     "opentelemetry-3-2-0-open-api-range": {

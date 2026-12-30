@@ -2,7 +2,7 @@
 
 Superseded in part on 2026-12-29 (#11950): three more gaps of evlog 2.41.0 are worked around. It writes an event with `JSON.stringify`, which throws on a `bigint`, so `serverPreset()` writes each one as its decimal string in `redact.transform`. It redacts an event before it enriches it, so the preset redacts what the default enrichers add. It gives a `log.fork()` event to the plugins only when the middleware options have an `enrich` or a `drain`, so `requestLogging()` gives them an `enrich` that does nothing when the config has none ([ADR 0004](./0004-request-logging-is-one-middleware-that-reads-the-request-through-hono-context-storage.md)). Ezz ruled on the same day that no pull request or issue goes to evlog: the package uses evlog as it is designed, documents each workaround, and removes it when evlog has the fix (backlog #9041).
 
-Superseded in part on 2026-12-24 (semantic-layer #9836) for the fourth gap, evlog's Sentry adapter. The package no longer works around it ([ADR 0012](./0012-errors-reach-a-sentry-protocol-tracker-through-evlogs-own-sender-given-the-errors-only.md)).
+Superseded in part on 2026-12-24 (#9836) for the fourth gap, evlog's Sentry adapter. The package no longer works around it ([ADR 0012](./0012-errors-reach-a-sentry-protocol-tracker-through-evlogs-own-sender-given-the-errors-only.md)).
 
 Superseded in part on 2026-12-21 for a fourth gap. evlog's Sentry adapter cannot send issues without sending every event as a log too, so `createSentryIssuesDrain()` of `@zukhruf/evlog/sentry` sends them alone ([ADR 0011](./0011-errors-go-to-a-sentry-protocol-tracker-as-issues-only-until-evlog-has-the-option.md)).
 
@@ -20,7 +20,7 @@ evlog 2.40.1 has no extension point for three needs of the servers:
 
 1. **Fields on every event.** `initLogger` keeps only 5 `env` fields (`service`, `environment`, `version`, `commitHash`, `region`; `audit-*.mjs:769-780`), and a bare event runs no plugin (`audit-*.mjs:872-913`). text2sql needs a `component` field on every event (`packages/logging/src/index.ts:260-274`). pino has `base` for this (`pino.d.ts:635`).
 2. **The keys of a Node error.** The serializer keeps a fixed list of keys (`serialize-error-*.mjs:5-16`), so `errno`, `syscall`, `path`, `exitCode`, `signalName`, `command` and the members of an `AggregateError` are lost. An enricher never sees the original error (`EnrichContext`, `audit-*.d.mts:382-396`). text2sql keeps them with its own code (`index.ts:125-168`). pino-std-serializers copies each own key (`lib/err.js:24-37`).
-3. **Google Cloud Logging.** evlog has no adapter for it. virtual-care writes one (`gcp-drain.ts:20-114`).
+3. **Google Cloud Logging.** evlog has no adapter for it. A host writes its own.
 
 ## Decision
 

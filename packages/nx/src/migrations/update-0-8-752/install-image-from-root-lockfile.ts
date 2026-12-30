@@ -17,7 +17,7 @@ const name = 'install-image-from-root-lockfile';
 
 /**
  * #10017. It searches for the Dockerfile and not for sdk-it.config.ts, because
- * Meddit dropped its generated client and kept the Dockerfile. One that lost a
+ * a host can drop its generated client and keep the Dockerfile. One that lost a
  * text of node-app stays as a whole, with a next step (ADR 0017 decision 5).
  */
 export default async function installImageFromRootLockfile(

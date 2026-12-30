@@ -6,7 +6,7 @@ Decision-makers: Ezz chose option A on 2026-11-24 in the elt session elt-7c: at 
 
 A change watcher gives each read `check.signal`, which aborts when the check passes its `timeout` ([ADR 0008](./0008-a-change-watcher-reads-gauges.md)). The watcher waited for each read through `untilAborted`, which rejects with `signal.reason` at the abort. That reason is the `DOMException` of `timeout`, "The operation was aborted due to timeout", whose name is `TimeoutError` ([ADR 0006](./0006-a-timeout-is-a-signal-on-the-clock-that-the-caller-gives.md)). A read that stops at the abort rejects a moment later, and its error can tell what the read was doing, for example `Error('timed out in open after 200 ms', { cause: reason })`. The watcher dropped that error. This is error masking: the error of the deadline hides the error of the work.
 
-datahub #5380 found it. The change checks of the Central connection on Azure SQL time out in bursts, and elt records only "The operation was aborted due to timeout" for each watched stream, so nobody can tell which step of the check took the time. A probe on `@zukhruf/async` 0.8.100 gave a gauge that listens for the abort and rejects at once with its own error. The outcome was still the `TimeoutError`.
+A host found it (#5380). When the reads of a change check time out in bursts, elt records only "The operation was aborted due to timeout" for each watched stream, so nobody can tell which step of the check took the time. A probe on `@zukhruf/async` 0.8.100 gave a gauge that listens for the abort and rejects at once with its own error. The outcome was still the `TimeoutError`.
 
 The leading clients keep the step in the error of a timeout:
 

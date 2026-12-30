@@ -10,8 +10,8 @@ Decision-makers: Ezz, on extracting the journal into a zukhruf package now, at t
 
 A run that dies at item 280 of 300 runs all 300 again when it keeps nothing. Three places keep the finished items of a list so that a rerun skips them:
 
-1. meddit `apps/backend/evals/evidence-search/src/build/record-depths.ts`: `--partial` appends one JSON line for each recorded search (`appendFile`, line 568) and a rerun skips the ids that it holds (lines 142-153). A torn last line throws at the next run, and a new line after it glues to it.
-2. meddit `record-cost-cuts.ts`, a copy of the same file (lines 121-127, 516).
+1. A private repo, a script of an eval: `--partial` appends one JSON line for each recorded search and a rerun skips the ids that it holds. A torn last line throws at the next run, and a new line after it glues to it.
+2. Another script of that repo, with a copy of the same code.
 3. capricious, the run stage of `@capricious/cli`, which keeps each answered query of a paid run (#8429).
 
 That is strike 3 of the Rule of Three (root [ADR 0001](../../../../docs/adr/0001-zukhruf-is-a-layered-standard-library.md), rule 2). The design comes from the leaders, not from the copies:

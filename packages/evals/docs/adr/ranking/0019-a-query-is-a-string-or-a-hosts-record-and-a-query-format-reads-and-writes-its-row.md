@@ -14,7 +14,7 @@ Amended 2026-12-27 (#11270) for decision 6: the message starts with the file and
 
 Decision-makers: Ezz, on 2026-12-14 (#8168): "Topics becomes generic over a query record (a plain string-like default), so a host's structured query (Meddit's bundle) travels to its system with no side file." The zukhruf session of #8168, on the shape, from the sources below.
 
-`Topics` held each query as a string, and every layout read only `text` from a row of `queries.jsonl` (ranking ADR 0008, rule 2). A host whose query holds more than its text, such as Meddit's evidence search, whose query is a question with its keywords and a PubMed search, kept the other fields in a side file and joined them back by the question's text.
+`Topics` held each query as a string, and every layout read only `text` from a row of `queries.jsonl` (ranking ADR 0008, rule 2). A host whose query holds more than its text, such as a question with its keywords and the search string of one source, kept the other fields in a side file and joined them back by the question's text.
 
 | Leader            | The query record                                                                                                                   | What reads it                                                | Source                                                            |
 | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ | ----------------------------------------------------------------- |

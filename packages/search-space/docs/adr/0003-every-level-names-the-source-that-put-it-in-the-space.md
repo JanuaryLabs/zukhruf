@@ -6,7 +6,7 @@ Decision-makers: Ezz.
 
 ## Context
 
-Ezz, 2026-12-07: "use GIGO" — garbage in, garbage out: an experiment over guessed levels finds the best guess. His rule for evals (memory standards-not-inventions-in-evals) asks that every part come from a named source. datahub's chunk-size eval already wrote a source beside each setting, in a comment (`proposal-chunks/run.ts:16-21`).
+Ezz, 2026-12-07: "use GIGO" — garbage in, garbage out: an experiment over guessed levels finds the best guess. His rule for evals (memory standards-not-inventions-in-evals) asks that every part come from a named source. The eval of a private repo already wrote a source beside each setting, in a comment.
 
 No leading tool records why a value is in its space.
 

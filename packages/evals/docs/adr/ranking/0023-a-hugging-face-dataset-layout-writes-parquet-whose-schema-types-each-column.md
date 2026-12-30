@@ -44,7 +44,7 @@ The probe wrote each file with hyparquet-writer 0.18.10 and loaded it with datas
 
 ## Consequences
 
-- `QueryFormat` is a breaking change: every host format replaces `features` with `fields`. agent-backlog `apps/eval/search/src/search/lookup-query.ts:29`, agent-backlog `apps/eval/dataset/src/dataset/cards.ts:14-107` (its `withFeatures` calls) and meddit `apps/backend/evals/evidence-search/src/search/evidence-topic.ts:33` (keywords, a `LIST` of UTF8 strings) move.
+- `QueryFormat` is a breaking change: every host format replaces `features` with `fields`. agent-backlog `apps/eval/search/src/search/lookup-query.ts:29`, agent-backlog `apps/eval/dataset/src/dataset/cards.ts:14-107` (its `withFeatures` calls) and the format of a private host (a `LIST` of UTF8 strings) move.
 - A repository that an older write built names `.jsonl` files in its configs, so a new write into it is a `RangeError`; read it, and write it into a new folder.
 - hyparquet-writer moves from the devDependencies of `@zukhruf/evals` to its dependencies, and `SchemaElement` of hyparquet is in the public type of `QueryFormat`.
 

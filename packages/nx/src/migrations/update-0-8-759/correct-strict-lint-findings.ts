@@ -101,7 +101,7 @@ const edits: Edit[] = [
 /**
  * #10109. The strict rules of @zukhruf/eslint refuse seven lines that node-app,
  * auth and prisma wrote. Each is found by the file that holds it, because
- * Meddit has no sdk-it.config.ts (ADR 0017 decision 5).
+ * a host can have no sdk-it.config.ts (ADR 0017 decision 5).
  */
 export default async function correctStrictLintFindings(
   tree: Tree,

@@ -28,7 +28,7 @@ The rule is an enricher, so it runs only inside evlog's request pipeline and ins
 ## Considered Options
 
 - **`warn` for every 4xx (blackboard).** A returned 4xx, such as a 404 for a missing record, is a normal answer.
-- **`error` for a thrown 4xx (factory, datahub).** It pages on-call for a client's mistake.
+- **`error` for a thrown 4xx.** It pages on-call for a client's mistake.
 - **Remove the error of a 4xx (text2sql `hono.ts:90-92`).** The event loses the cause that tells which check refused the request.
 
 ## Consequences

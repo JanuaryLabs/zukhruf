@@ -10,7 +10,7 @@ Superseded in part on 2026-11-24 (#5478) for the detail of an election. `LeaderE
 
 Status: Accepted 2026-11-24 (backlog #5472). For the convention, the owner chose "Accept (Recommended)". For a shared helper, he chose "Inline now, file the helper (Recommended)": each site writes the call inline, and the helper waits for his go as backlog #5474.
 
-A package of zukhruf emits a process warning when work that no caller waits for fails: a give-back, a background acquire, a removal of a lost claim. Today 12 of the 14 `process.emitWarning(` calls in `packages/*/src` pass the raw failure and nothing else. A `'warning'` listener then gets `name: 'Error'`, the code of the failure (or none) and the message of the failure. It cannot tell the warning from one of Node or of another package, and it does not know the key, the session or the job. datahub forwards process warnings to Better Stack (datahub 751fa362, its #5408 switch). A failed acquire of a `LeaderSelector` showed there as `[process] A warning` with only the store's message, `SQL Server 127.0.0.1:1/WarehouseLocal cannot be reached.`, and no selector and no key.
+A package of zukhruf emits a process warning when work that no caller waits for fails: a give-back, a background acquire, a removal of a lost claim. Today 12 of the 14 `process.emitWarning(` calls in `packages/*/src` pass the raw failure and nothing else. A `'warning'` listener then gets `name: 'Error'`, the code of the failure (or none) and the message of the failure. It cannot tell the warning from one of Node or of another package, and it does not know the key, the session or the job. A host that forwards process warnings to its log service saw a failed acquire of a `LeaderSelector` as `[process] A warning` with only the store's message, that the server cannot be reached, and no selector and no key.
 
 ### What Node gives
 
@@ -146,7 +146,7 @@ The callers of pool's `warn`:
 
 ## Consequences
 
-- A host can sort, count and silence zukhruf's warnings by `name` and `code`, and a log line names the subject and the failure. datahub's Better Stack entry for the case above shows `LeaderSelectorWarning`, the code, the key and the store's message.
+- A host can sort, count and silence zukhruf's warnings by `name` and `code`, and a log line names the subject and the failure. The log entry of a host for the case above shows `LeaderSelectorWarning`, the code, the key and the store's message.
 - Some sites do not hold their subject today. `LeaderSelector` keeps only a closure of its source, so it must keep the key's `name`. `giveBack` gets the key from `#acquire`. `#reportSendItError` gets the schedule from `#onSendIt`. pool's `warn` takes a message, a code and a detail from each caller.
 - The tests that compare the arguments of a mocked `emitWarning` change: `packages/mutex/src/leader-selector/leader-selector.test.ts:304`, `packages/mutex/src/mutex/acquire-modes.test.ts:234` and `:270`, `packages/election/src/leader-election.test.ts:177`, `:207` and `:237`, and also `packages/ssh/src/client-ref.test.ts:969`, which read the failure itself. Backlog #5472 asks for one test per package through a real `'warning'` listener.
 - A warning of a failure repeats at each failure, for example at each retry of a `LeaderSelector`. Node's advice to warn "only once per process" ([process.html#avoiding-duplicate-warnings](https://nodejs.org/api/process.html#avoiding-duplicate-warnings)) fits a deprecation, which both deprecation sites already follow, and not a failure that a host must see each time.

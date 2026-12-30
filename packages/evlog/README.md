@@ -107,7 +107,7 @@ A thrown 4xx and a returned 4xx after a logged error look the same to the rule: 
 
 ## Enrich each request
 
-`serverPreset()` registers evlog's default enrichers as the plugin `default-enrichers` (`createDefaultEnrichers()` of `evlog/enrichers`): the user agent, the request and response sizes, the trace context of an incoming `traceparent` header, and the geo data of platform headers. They are on in every app, Meddit included (Ezz, 2026-12-17; [ADR 0007](./docs/adr/0007-evlogs-default-enrichers-are-on-in-every-app.md)). They are a plugin, not the `enrich` option, because `toLoggerConfig()` keeps `plugins` and drops `enrich`. evlog redacts an event before it enriches it, so the preset redacts what these enrichers add: a secret in the raw `User-Agent` header or in `tracestate` is masked. The browser, system and device that evlog reads from the user agent stay as they are.
+`serverPreset()` registers evlog's default enrichers as the plugin `default-enrichers` (`createDefaultEnrichers()` of `evlog/enrichers`): the user agent, the request and response sizes, the trace context of an incoming `traceparent` header, and the geo data of platform headers. They are on in every app (Ezz, 2026-12-17; [ADR 0007](./docs/adr/0007-evlogs-default-enrichers-are-on-in-every-app.md)). They are a plugin, not the `enrich` option, because `toLoggerConfig()` keeps `plugins` and drops `enrich`. evlog redacts an event before it enriches it, so the preset redacts what these enrichers add: a secret in the raw `User-Agent` header or in `tracestate` is masked. The browser, system and device that evlog reads from the user agent stay as they are.
 
 ## Redact secrets
 
@@ -328,23 +328,15 @@ The package uses evlog as it is designed. It works around a gap only where evlog
 
 ## Who uses it
 
-| Consumer               | How                                                                                                                                            | Record               |
-| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | -------------------- |
-| `@zukhruf/nx` node-app | The generated `logging.ts` and `app.ts` import the package instead of writing ~130 lines, and `instrumentation.ts` imports `removeErrorText()` | #6701, #11901        |
-| semantic-layer server  | `serverPreset()`, `requestLogging()`, an OTLP `RemoteSink` over `createOTLPDrain()`, a Sentry-protocol `RemoteSink`, `removeErrorText()`       | semantic-layer #9836 |
+| Consumer               | How                                                                                                                                            | Record        |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
+| `@zukhruf/nx` node-app | The generated `logging.ts` and `app.ts` import the package instead of writing ~130 lines, and `instrumentation.ts` imports `removeErrorText()` | #6701, #11901 |
 
-These apps have an open item to move to the package, and do not import it yet:
+This app has an open item to move to the package, and does not import it yet:
 
-| App                                | What it will use                                                            | Item                  |
-| ---------------------------------- | --------------------------------------------------------------------------- | --------------------- |
-| Meddit backend                     | An OTLP `RemoteSink`, `traceContext()`, `nameAuthOperation()`               | meddit #9017          |
-| text2sql (`@stdlib/logging`)       | `eventFields()`, an OTLP `RemoteSink`, `clientLogs()`, `betterAuthLogger()` | text2sql #6707, #4435 |
-| virtual-care                       | `createCloudLoggingDrain()`, `clientLogs()`                                 | virtual-care #6713    |
-| factory, blackboard, whatisgoingon | `serverPreset()`, `requestLogging()`                                        | #6702, #6704, #6703   |
-| education, cold-ambulance          | `serverPreset()`, `requestLogging()`, `withWideEvent()`                     | #6714, #6715          |
-| agent-plugin claude-pool           | `serverPreset()`, with evlog's own file drain                               | agent-plugin #9019    |
-
-datahub and gi-backend keep their Winston and Logtail logging (Ezz, 2026-12-17).
+| App                      | What it will use                              | Item               |
+| ------------------------ | --------------------------------------------- | ------------------ |
+| agent-plugin claude-pool | `serverPreset()`, with evlog's own file drain | agent-plugin #9019 |
 
 ## The same concepts in other systems
 

@@ -4,7 +4,7 @@ Status: Accepted 2026-12-14 (backlog #8323).
 
 Decision-makers: Ezz decided on 2026-12-14 (session f0b4426b): build `emptyResponseMiddleware()` in this package, with no options; a call that ends with no content part and the finish reason `error` or `other` gives a retryable `APICallError`; `stop`, `length`, `content-filter` and `tool-calls` pass; `fallbackMiddleware` does not change, and the middleware goes inside each fallback model. The zukhruf session that built it chose, from the sources below, which parts are content, the fields of the error, and the rule for a stream that already gave an `error` part.
 
-Meddit saw it on 2026-12-14 (#8319): the final chat step of a turn, `deepseek-v4.1-flash` through OpenRouter on the provider Cloudflare, cost $0 and gave no text. `@openrouter/ai-sdk-provider` maps a finish reason it does not know, or none, to `other`. The AI SDK ended the loop with `stoppedBy: 'model'`, since a step with no tool call ends it whatever its text, and the turn ended completed and blank.
+A host met it (#8319): the final step of a chat turn through OpenRouter cost $0 and gave no text. `@openrouter/ai-sdk-provider` maps a finish reason it does not know, or none, to `other`. The AI SDK ended the loop with `stoppedBy: 'model'`, since a step with no tool call ends it whatever its text, and the turn ended completed and blank.
 
 Two leaders call such a response a failure of the provider:
 

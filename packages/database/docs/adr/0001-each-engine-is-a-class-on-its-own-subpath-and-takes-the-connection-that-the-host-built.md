@@ -8,7 +8,7 @@ Status: Accepted 2026-12-17 (#9063).
 
 Decision-makers: Ezz accepted the package and its name on 2026-12-17 (root ADR 0016). This record is the design of the session a9043e99, for his review.
 
-A store must run on SQLite, Postgres and SQL Server, and a host must load only the driver library of the engine it uses: on 2026-12-17 meddit's production start failed because a root entry loaded `mssql` that it did not use (#8919).
+A store must run on SQLite, Postgres and SQL Server, and a host must load only the driver library of the engine it uses: a root entry that loads `mssql` stops the start of a host that does not use it (#8919).
 
 ## Decision
 

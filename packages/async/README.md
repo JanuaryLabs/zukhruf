@@ -714,7 +714,7 @@ The service does not acquire anything again. To run work while this process hold
 
 ## Run works with a limit, and stop them all at the first failure, with an error group
 
-A caller runs many works, at most a number of them at once: for example 8 calls to a model, one for each article of a feed. When one work fails, the caller wants the other works to stop, no new work to start, and the failure. Written by hand, this takes N workers on one cursor, an `AbortController` and `Promise.all`, and a copy can forget the stop: after one worker of finetuning's collector failed, the others kept taking jobs (#4540).
+A caller runs many works, at most a number of them at once: for example 8 calls to a model, one for each article of a feed. When one work fails, the caller wants the other works to stop, no new work to start, and the failure. Written by hand, this takes N workers on one cursor, an `AbortController` and `Promise.all`, and a copy can forget the stop: after one worker of a collector failed, the others kept taking jobs (#4540).
 
 An error group does it, after Go's `errgroup` with `WithContext` and `SetLimit`. `ErrGroup.run(options, body)` runs `body(group)`. The body starts works with `group.go(work)`. Each work gets the group's signal.
 

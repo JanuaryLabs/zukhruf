@@ -223,7 +223,7 @@ export const authStackEnv = `# better-auth signs the session cookies with the se
 /** The secret of better-auth in production, next to the main.tf of the dokploy generator. */
 export const authTf = `# BETTER_AUTH_SECRET of the env of module "stack" in main.tf. better-auth signs
 # the session cookies and encrypts its stored data with it, so a new value signs
-# every user out and leaves that data unreadable (text2sql #398): the secret is
+# every user out and leaves that data unreadable (#398): the secret is
 # never replaced.
 resource "random_password" "better_auth" {
   length  = 64

@@ -283,7 +283,6 @@ The package is designed for its domain. Each program below moves onto it and dro
 | `@eltjs/embedding`             | `unitVector` in `src/embedding.ts` (#4118)                         | `UnitVector`, `sqlite.toSql`                   |
 | Context Compiler               | through `@zukhruf/embeddings`                                      | the same                                       |
 | `@zukhruf/relevance-filtering` | a hand-written cosine in `src/similarity-scorer.ts`                | `UnitVector`, `dot`                            |
-| datahub                        | none                                                               | `sqlserver.toSql`, `sqlType`                   |
 
 The cache that embeds only new text is `embeddingCacheMiddleware` of its own package, `@zukhruf/model-middleware` ([ADR 0008](./docs/adr/0008-the-embedding-cache-decorates-the-model-and-lives-outside-this-package.md)).
 

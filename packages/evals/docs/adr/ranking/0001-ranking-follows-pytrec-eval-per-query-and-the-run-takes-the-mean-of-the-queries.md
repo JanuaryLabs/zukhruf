@@ -18,7 +18,7 @@ Amended 2026-12-25 (#10865): a refusal of what a file holds is a `RefusedDataErr
 
 Decision-makers: Ezz, on the paper of the API (`~/.claude/plans/5420-ranking-paper.md`, "Yes, build it", 2026-11-30) and on the consumers that move now (relevance-filtering only); the session that built it (b50c7ffa), on the rest from the sources of the leaders and the measurements below.
 
-Ranked-list measures were written by hand in four places: `@zukhruf/mteb`'s port of pytrec_eval (`src/dependencies/pytrec-eval.ts`, with 44 golden cases), relevance-filtering's `eval/ranking.ts` (average precision), memory-retrieval-eval's `src/score.ts` (subtopic recall, another kind of measure) and datahub's proposal-chunks `score.ts` (nDCG@10, recall@10 and MRR@10). datahub #5893 and agent-plugin #6566 wait for one home. Core ADR 0001 announced `./ranking` for this.
+Ranked-list measures were written by hand in four places: `@zukhruf/mteb`'s port of pytrec_eval (`src/dependencies/pytrec-eval.ts`, with 44 golden cases), relevance-filtering's `eval/ranking.ts` (average precision), memory-retrieval-eval's `src/score.ts` (subtopic recall, another kind of measure) and the eval of a private repo (nDCG@10, recall@10 and MRR@10). That repo and agent-plugin (#6566) wait for one home. Core ADR 0001 announced `./ranking` for this.
 
 Every MTEB and BEIR number that the consumers compare with comes from pytrec_eval 0.5.11, which runs the measures of trec_eval (the 2016 commit de6a29f8, scores as C floats). trec_eval 10.0 (2026-06-17) stores the scores as doubles; it becomes the reference when pytrec_eval moves to it. One reference has one arithmetic, so the package has no Strategy for it now (Rule of Three).
 

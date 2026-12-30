@@ -87,10 +87,10 @@ process.stdout.write(JSON.stringify({ items: items.filter((item) => wanted.inclu
   };
 }
 
-const meddit = {
+const acme = {
   id: 8123,
-  repositoryName: 'meddit',
-  gitCommonDirectory: '/work/meddit/.git',
+  repositoryName: 'acme',
+  gitCommonDirectory: '/work/acme/.git',
 };
 const elt = {
   id: 8124,
@@ -101,13 +101,13 @@ const elt = {
 const asked =
   'this commit changes the public API of @probe/fs (packages/fs/etc/fs.api.md).';
 const ask =
-  'File an item in each repo that uses it and name them in a trailer: Consumers: meddit#8123, elt#8124. A package that no repo uses yet, or a change that no consumer reads (a new export), needs no item: say so in the trailer: Consumers: none';
+  'File an item in each repo that uses it and name them in a trailer: Consumers: acme#8123, elt#8124. A package that no repo uses yet, or a change that no consumer reads (a new export), needs no item: say so in the trailer: Consumers: none';
 
 test('a commit that changes the API report of a published package and has no Consumers trailer is stopped, and the hook names the package and its report', async () => {
   // Arrange
   await using top = await new TemporaryFiles().directory('git-hooks-');
   const repo = await workspace(top.path);
-  await repo.backlog([meddit, elt]);
+  await repo.backlog([acme, elt]);
 
   // Act
   const outcomes = await repo.commit('feat(fs): files can be moved', {
@@ -127,7 +127,7 @@ test('a commit that deletes the API report of a published package and has no Con
   // Arrange
   await using top = await new TemporaryFiles().directory('git-hooks-');
   const repo = await workspace(top.path);
-  await repo.backlog([meddit, elt]);
+  await repo.backlog([acme, elt]);
 
   // Act
   const outcomes = await repo.commit('feat(fs)!: the package has no API', {
@@ -147,7 +147,7 @@ test('a commit that changes the API report with the trailer Consumers: none pass
   // Arrange
   await using top = await new TemporaryFiles().directory('git-hooks-');
   const repo = await workspace(top.path);
-  await repo.backlog([meddit, elt]);
+  await repo.backlog([acme, elt]);
 
   // Act
   const outcomes = await repo.commit(
@@ -165,11 +165,11 @@ test('a commit that changes the API report and names an item of each consumer in
   // Arrange
   await using top = await new TemporaryFiles().directory('git-hooks-');
   const repo = await workspace(top.path);
-  await repo.backlog([meddit, elt]);
+  await repo.backlog([acme, elt]);
 
   // Act
   const outcomes = await repo.commit(
-    'feat(fs): files can be moved\n\nConsumers: meddit#8123, elt#8124',
+    'feat(fs): files can be moved\n\nConsumers: acme#8123, elt#8124',
     { changed: ['packages/fs/etc/fs.api.md'] },
   );
 
@@ -187,11 +187,11 @@ test('a trailer that names an id agent-backlog does not have is refused, and the
   // Arrange
   await using top = await new TemporaryFiles().directory('git-hooks-');
   const repo = await workspace(top.path);
-  await repo.backlog([meddit, elt]);
+  await repo.backlog([acme, elt]);
 
   // Act
   const outcomes = await repo.commit(
-    'feat(fs): files can be moved\n\nConsumers: meddit#8123, elt#9999',
+    'feat(fs): files can be moved\n\nConsumers: acme#8123, elt#9999',
     { changed: ['packages/fs/etc/fs.api.md'] },
   );
 
@@ -209,7 +209,7 @@ test('a trailer that names an item of the repo of the commit is refused, as a co
   await using top = await new TemporaryFiles().directory('git-hooks-');
   const repo = await workspace(top.path);
   await repo.backlog([
-    meddit,
+    acme,
     {
       id: 8368,
       repositoryName: 'probe',
@@ -219,7 +219,7 @@ test('a trailer that names an item of the repo of the commit is refused, as a co
 
   // Act
   const outcomes = await repo.commit(
-    'feat(fs): files can be moved\n\nConsumers: meddit#8123, probe#8368',
+    'feat(fs): files can be moved\n\nConsumers: acme#8123, probe#8368',
     { changed: ['packages/fs/etc/fs.api.md'] },
   );
 
@@ -236,11 +236,11 @@ test('a trailer whose repo name is not the repo of the item is refused, and the 
   // Arrange
   await using top = await new TemporaryFiles().directory('git-hooks-');
   const repo = await workspace(top.path);
-  await repo.backlog([meddit, elt]);
+  await repo.backlog([acme, elt]);
 
   // Act
   const outcomes = await repo.commit(
-    'feat(fs): files can be moved\n\nConsumers: meddit#8124',
+    'feat(fs): files can be moved\n\nConsumers: acme#8124',
     { changed: ['packages/fs/etc/fs.api.md'] },
   );
 
@@ -248,7 +248,7 @@ test('a trailer whose repo name is not the repo of the item is refused, and the 
   assert.deepEqual(outcomes, [
     {
       kind: 'fail',
-      message: `${asked} The trailer names meddit#8124, whose item is in elt, not in meddit. ${ask}`,
+      message: `${asked} The trailer names acme#8124, whose item is in elt, not in acme. ${ask}`,
     },
   ]);
 });
@@ -257,11 +257,11 @@ test('a trailer entry that is not <repo>#<id> is refused', async () => {
   // Arrange
   await using top = await new TemporaryFiles().directory('git-hooks-');
   const repo = await workspace(top.path);
-  await repo.backlog([meddit, elt]);
+  await repo.backlog([acme, elt]);
 
   // Act
   const outcomes = await repo.commit(
-    'feat(fs): files can be moved\n\nConsumers: meddit#8123, elt 8124',
+    'feat(fs): files can be moved\n\nConsumers: acme#8123, elt 8124',
     { changed: ['packages/fs/etc/fs.api.md'] },
   );
 
@@ -281,7 +281,7 @@ test('with no agent-backlog on the PATH, a commit that changes the API report an
 
   // Act
   const outcomes = await repo.commit(
-    'feat(fs): files can be moved\n\nConsumers: meddit#8123, elt#8124',
+    'feat(fs): files can be moved\n\nConsumers: acme#8123, elt#8124',
     { changed: ['packages/fs/etc/fs.api.md'] },
   );
 
@@ -290,7 +290,7 @@ test('with no agent-backlog on the PATH, a commit that changes the API report an
     {
       kind: 'pass',
       message:
-        'the Consumers trailer names meddit#8123, elt#8124; no agent-backlog is on the PATH, so its items are not checked',
+        'the Consumers trailer names acme#8123, elt#8124; no agent-backlog is on the PATH, so its items are not checked',
     },
   ]);
 });
@@ -302,7 +302,7 @@ test('with no agent-backlog on the PATH, a trailer entry that is not <repo>#<id>
 
   // Act
   const outcomes = await repo.commit(
-    'feat(fs): files can be moved\n\nConsumers: meddit#8123, elt 8124',
+    'feat(fs): files can be moved\n\nConsumers: acme#8123, elt 8124',
     { changed: ['packages/fs/etc/fs.api.md'] },
   );
 
@@ -319,7 +319,7 @@ test('a snapshot whose folder is gone before agent-backlog starts is an error th
   // Arrange
   await using top = await new TemporaryFiles().directory('git-hooks-');
   const repo = await workspace(top.path);
-  await repo.backlog([meddit, elt]);
+  await repo.backlog([acme, elt]);
   const report = 'packages/fs/etc/fs.api.md';
   await appendFile(join(repo.root, report), '\n');
   const staged = await hookedGit(['add', report], {
@@ -330,7 +330,7 @@ test('a snapshot whose folder is gone before agent-backlog starts is an error th
   const file = join(top.path, 'message');
   await writeFile(
     file,
-    'feat(fs): files can be moved\n\nConsumers: meddit#8123, elt#8124\n',
+    'feat(fs): files can be moved\n\nConsumers: acme#8123, elt#8124\n',
   );
   // nx reads the snapshot with packages first; the folder goes when the step
   // then asks for the snapshot where it runs agent-backlog.
