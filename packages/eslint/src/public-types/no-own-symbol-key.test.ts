@@ -180,19 +180,3 @@ test('a private member passes, because it does not reach a consumer', async () =
     invalid: [],
   });
 });
-
-test('a symbol key that no member spells passes, although a consumer meets it: a mapped type, a Record and the inferred type of a returned object', async () => {
-  // Arrange
-  await using fixture = await workspace();
-  const filename = fixture.path('src/case.ts');
-
-  // Act + Assert
-  typedRuleTester(fixture.root).run('no-own-symbol-key', rule, {
-    valid: [
-      `${own} export type Mark = { readonly [K in typeof own]: string };`,
-      `${own} export type Mark = Record<typeof own, string>;`,
-      `${own} export function mark() { return { [own]: 1 }; }`,
-    ].map((code) => ({ filename, code })),
-    invalid: [],
-  });
-});

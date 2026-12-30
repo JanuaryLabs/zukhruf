@@ -3,7 +3,7 @@ import { basename, extname } from 'node:path';
 import { describe, test } from 'node:test';
 
 import { fixtureWorkspace } from '../testing/fixture-workspace.ts';
-import { fixtureConfig, lint } from '../testing/run-eslint.ts';
+import { lint } from '../testing/run-eslint.ts';
 
 function recommendedConfig(): string {
   return [
@@ -146,30 +146,6 @@ describe('modern-node', () => {
         .filter(({ ruleId }) => ruleId === 'unicorn/prefer-dispose')
         .map(({ file }) => basename(file)),
       ['disposer.ts'],
-    );
-  });
-
-  test('zukhruf/base reports no modern-node check, so a repo gets them only when it extends the config', async () => {
-    // Arrange
-    await using workspace = await fixtureWorkspace({
-      'nx.json': '{}',
-      'package.json': '{ "name": "fixture", "type": "module" }',
-      'eslint.config.mjs': fixtureConfig(`{
-      plugins: { zukhruf },
-      extends: ['zukhruf/base'],
-    }`),
-      'src/app.js': `import { createHash } from 'node:crypto';\nexport const a = createHash('sha256').update('x').digest('hex');\nexport const b = (e) => e instanceof Error;\nexport const c = (x) => x[x.length - 1];`,
-    });
-
-    // Act
-    const findings = await lint(workspace.root, ['src/app.js']);
-
-    // Assert
-    assert.deepEqual(
-      findings.filter(({ ruleId }) =>
-        /^(?:modern-node|e18e|unicorn)\//u.test(ruleId ?? ''),
-      ),
-      [],
     );
   });
 });

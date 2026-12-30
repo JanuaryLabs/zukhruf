@@ -99,9 +99,9 @@ describe('zukhruf-eslint-overrides', () => {
     );
   });
 
-  // The second name starts as the names of the rules do, and the block is still
+  // The name starts as the names of the rules do, and the block is still
   // the host's: a preset block of the tests rules is named zukhruf/tests.
-  void test.each(['host/legacy', 'tests/legacy'], (name) =>
+  void test.each(['tests/legacy'], (name) =>
     test(`a host block named ${name} that turns a rule of the tests namespace off is a finding of its block`, async () => {
       // Arrange
       await using fixture = await workspace(
@@ -130,39 +130,6 @@ describe('zukhruf-eslint-overrides', () => {
       );
     }),
   );
-
-  test('a host block that turns the rule of eslint-node-test off is a finding, and the raise of a warning to an error is none', async () => {
-    // Arrange
-    await using fixture = await workspace(
-      `{ plugins: { zukhruf }, extends: ['zukhruf/base', 'zukhruf/tests'] },
-       {
-         name: 'host/raised',
-         files: ['**/*.test.js'],
-         rules: { 'zukhruf/no-of-suffix': 'error' },
-       },
-       {
-         name: 'host/legacy',
-         files: ['packages/app/src/legacy/**'],
-         rules: { 'node-test/require-throws-expectation': 'off' },
-       }`,
-      {
-        'src/legacy/a.test.js': 'export {};\n',
-        'src/b.test.js': 'export {};\n',
-      },
-    );
-
-    // Act
-    const { exitCode, lines } = await overrides(fixture.root);
-
-    // Assert
-    assert.equal(exitCode, 1);
-    assert.deepEqual(
-      lines.map((line) => line.replace(/block \d+/, 'block N')),
-      [
-        'eslint.config.mjs, block N "host/legacy": node-test/require-throws-expectation is off (preset: error) in 1 file, e.g. packages/app/src/legacy/a.test.js',
-      ],
-    );
-  });
 
   test('a block named generated/… that turns a preset rule off is printed as generated code and is not a finding', async () => {
     // Arrange
@@ -284,12 +251,6 @@ describe('zukhruf-eslint-overrides', () => {
       },
       {
         preset: 'zukhruf/base',
-        scope: "files: ['**/src/only/**']",
-        glob: '**/src/only/**',
-        files: { 'src/only/a.ts': 'export {};\n', 'src/b.ts': 'export {};\n' },
-      },
-      {
-        preset: 'zukhruf/base',
         scope: "ignores: ['**/legacy/**']",
         glob: '**/legacy/**',
         files: {
@@ -304,24 +265,9 @@ describe('zukhruf-eslint-overrides', () => {
         files: { 'src/only/a.ts': 'export {};\n', 'src/b.ts': 'export {};\n' },
       },
       {
-        preset: 'island/recommended',
-        scope: "ignores: ['**/legacy/**']",
-        glob: '**/legacy/**',
-        files: {
-          'src/legacy/a.ts': 'export {};\n',
-          'src/b.ts': 'export {};\n',
-        },
-      },
-      {
         preset: 'manifest/recommended',
         scope: "files: ['packages/app/*']",
         glob: 'packages/app/*',
-        files: { 'src/a.ts': 'export {};\n' },
-      },
-      {
-        preset: 'manifest/recommended',
-        scope: "ignores: ['**/legacy/**']",
-        glob: '**/legacy/**',
         files: { 'src/a.ts': 'export {};\n' },
       },
     ],

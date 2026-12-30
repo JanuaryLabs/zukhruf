@@ -1,5 +1,7 @@
 # An assertion on an error names the error, with a rule of eslint-node-test, a warning until the repos name theirs
 
+Tests changed on 2026-12-30 (#11984): `config.test.ts` holds only `assert.throws` with no expected error, in a test file and in shipped source. The cases of `assert.rejects` and of a call that names its error are deleted, and so is the severity of the rule, which `src/strict-rules.test.ts` holds. `overrides.test.ts` no longer turns the rule off or raises a warning.
+
 Superseded in part on 2026-12-25 (#3751, #7487, #10188) for the required peer. `eslint-node-test` is a dependency of the package, as `eslint-plugin-import-x` is, so a repo with `legacy-peer-deps=true` does not add it ([ADR 0036](./0036-the-lint-plugins-and-parsers-are-dependencies-and-the-host-owns-seven-peers.md)).
 
 Superseded in part on 2026-12-24 (#9839) for the number of rules. `tests` turns on the recommended rules of the plugin, without four of them ([ADR 0034](./0034-the-presets-take-the-strict-community-sets-as-errors-without-the-rules-of-an-off-list-that-only-gets-shorter.md)).

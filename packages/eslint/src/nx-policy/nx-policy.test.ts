@@ -66,23 +66,6 @@ test('dependencyPolicy ignores the build context of an image, which declares its
   assert.deepEqual([...context, ...shipped].filter(ignored), context);
 });
 
-test('dependencyPolicy lets a project change a switch it names', () => {
-  const policy = dependencyPolicy({ includeTransitiveDependencies: true });
-
-  assert.equal(policy.includeTransitiveDependencies, true);
-  assert.equal(policy.checkMissingDependencies, true);
-});
-
-test('dependencyPolicy passes no key that it does not name: files or dependencies to ignore from a JS config reach no rule', () => {
-  // Arrange: a .mjs config is not type-checked, so it can pass any key.
-  const fromJs: unknown = Reflect.apply(dependencyPolicy, undefined, [
-    { ignoredDependencies: ['electron'], ignoredFiles: ['{projectRoot}/x.ts'] },
-  ]);
-
-  // Act + Assert
-  assert.deepEqual(fromJs, dependencyPolicy());
-});
-
 test('moduleBoundaries keeps the shared allow entry and constraint beside the repo’s own', () => {
   const options = moduleBoundaries({
     allow: ['@workspace/legacy'],

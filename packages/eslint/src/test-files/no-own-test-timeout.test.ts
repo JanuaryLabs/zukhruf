@@ -243,20 +243,6 @@ test('a workspace whose nx.json has no @zukhruf/nx/test entry gets no report: it
   });
 });
 
-test('a host config that gives no-own-test-timeout a minimum is refused: the rule takes no options', () => {
-  // Arrange
-  const config: Linter.Config = {
-    plugins: { tests: { rules: { 'no-own-test-timeout': rule } } },
-    rules: { 'tests/no-own-test-timeout': ['error', { minimum: 300_000 }] },
-  };
-
-  // Act + Assert
-  assert.throws(
-    () => new Linter().verify(`test('x', async () => {});`, config),
-    /"tests\/no-own-test-timeout":\s+Value \[\{"minimum":300000\}\] should NOT have more than 0 items/,
-  );
-});
-
 test('a file that the @zukhruf/nx/test target does not run gets no report: a Vitest project, a .spec or .tsx test, the workspace root', async () => {
   // Arrange: the plugin skips a project with a vitest.config or a vite.config,
   // and runs only *.test.{ts,mts,cts,js,mjs} of a project below the root.

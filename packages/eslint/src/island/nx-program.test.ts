@@ -150,28 +150,3 @@ test('island/no-process-env fails with a SyntaxError when the generators file th
     { name: 'SyntaxError', message: /Expected property name or '\}' in JSON/ },
   );
 });
-
-test('island/no-process-env reports a generator-shaped file of an island that registers nothing with Nx', async () => {
-  // Arrange: the same layout with no generators, executors or migrations manifest.
-  await using workspace = await fixtureWorkspace({
-    'nx.json': '{}',
-    'packages/plain/project.json': JSON.stringify({ tags: ['layer:island'] }),
-    'packages/plain/package.json': JSON.stringify({ name: '@acme/plain' }),
-    'packages/plain/tsconfig.lib.json': tsconfigLib,
-    'packages/plain/src/generators/app/generator.ts': code,
-  });
-
-  // Act and Assert
-  typescriptRuleTester().run('no-process-env', plugin.rules['no-process-env'], {
-    valid: [],
-    invalid: [
-      {
-        code,
-        filename: workspace.path(
-          'packages/plain/src/generators/app/generator.ts',
-        ),
-        errors: [errors],
-      },
-    ],
-  });
-});

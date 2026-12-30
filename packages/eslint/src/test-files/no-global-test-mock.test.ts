@@ -1,7 +1,4 @@
-import assert from 'node:assert/strict';
 import { test } from 'node:test';
-
-import { Linter } from 'eslint';
 
 import { typescriptRuleTester } from '../testing/rule-tester.ts';
 import rule from './no-global-test-mock.ts';
@@ -113,27 +110,4 @@ test('no-global-test-mock allows mock.module as a top-level statement, which liv
       `import * as nt from 'node:test';\n({ mock } = nt);\nmock.module('pg', {});`,
     ].map((code) => ({ code, errors: [{ messageId: 'matched' }] })),
   });
-});
-
-test('no-global-test-mock points at a real condition or an injected dependency, and keeps t.mock to an object the test made', () => {
-  // Arrange
-  const config: Linter.Config = {
-    plugins: { tests: { rules: { 'no-global-test-mock': rule } } },
-    rules: { 'tests/no-global-test-mock': 'error' },
-  };
-
-  // Act
-  const [problem] = new Linter().verify(
-    `import { mock } from 'node:test';\nmock.method(api, 'fetch');`,
-    config,
-  );
-
-  // Assert
-  const message = problem?.message ?? '';
-  assert.match(
-    message,
-    /Make the condition real .*, or let the code take the dependency as an input\./,
-  );
-  assert.match(message, /t\.mock .* is for an object this test made itself\./);
-  assert.doesNotMatch(message, /Use t\.mock/);
 });

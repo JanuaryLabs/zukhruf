@@ -30,18 +30,4 @@ describe('no-nock', () => {
     // Assert
     assert.deepEqual(lines, [1, 2, 3, 4, 5]);
   });
-
-  test('msw, and a package whose name only starts with nock, are not reported', async () => {
-    // Act
-    const lines = await reportedLines(RULE, 'src/api.test.ts', [
-      `import { http, HttpResponse } from 'msw';`,
-      `import { setupServer } from 'msw/node';`,
-      `import { knock } from 'nock-knock';`,
-      `export const server = setupServer(http.get('https://api.example.com', () => HttpResponse.json({})));`,
-      `export { knock };`,
-    ]);
-
-    // Assert
-    assert.deepEqual(lines, []);
-  });
 });

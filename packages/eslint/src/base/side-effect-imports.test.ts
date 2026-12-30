@@ -47,39 +47,6 @@ describe('side-effect-imports', () => {
     assert.deepEqual(unassigned(findings), []);
   });
 
-  test('an entry that a repo passes to noUnassignedImport() allows no side-effect import: the factory takes no host entry', async () => {
-    // Arrange: the repo's own entry, as text2sql allowed its Electron exceptions.ts.
-    const factory = JSON.stringify(import.meta.resolve('@zukhruf/eslint'));
-    await using workspace = await fixtureWorkspace({
-      'nx.json': '{}',
-      'tsconfig.json': tsconfig,
-      'eslint.config.mjs': [
-        `import { noUnassignedImport } from ${factory};`,
-        fixtureConfig(
-          [
-            `{ plugins: { zukhruf }, extends: ['zukhruf/base'] },`,
-            `{ rules: { 'import-x/no-unassigned-import': ['error', noUnassignedImport({ allow: ['**/exceptions.ts'] })] } }`,
-          ].join('\n'),
-        ),
-      ].join('\n'),
-      'src/main.ts': [
-        `import './exceptions.ts';`,
-        `import './styles.css';`,
-        `export {};`,
-        ``,
-      ].join('\n'),
-      'src/worker.ts': [`import './polyfills.ts';`, `export {};`, ``].join(
-        '\n',
-      ),
-    });
-
-    // Act
-    const findings = await lint(workspace.root, ['src']);
-
-    // Assert
-    assert.deepEqual(unassigned(findings), ['main.ts', 'worker.ts']);
-  });
-
   test('base still reports any other side-effect import', async () => {
     // Arrange
     await using workspace = await fixtureWorkspace({

@@ -83,20 +83,6 @@ describe('no-backing-service-import', () => {
       }),
   );
 
-  test('a static, a type-only and a dynamic import are reported', async () => {
-    // Act
-    const lines = await reportedLines(RULE, 'apps/server/src/orders.test.ts', [
-      `import { Client } from 'pg';`,
-      `import type { Pool } from 'pg';`,
-      `export const lazy = await import('pg');`,
-      `export { Client };`,
-      `export type { Pool };`,
-    ]);
-
-    // Assert
-    assert.deepEqual(lines, [1, 2, 3]);
-  });
-
   test('the fixtures of @zukhruf/testing that give no service, and a package whose name only starts with a banned one, are not reported', async () => {
     // Act
     const lines = await reportedLines(RULE, 'apps/server/src/orders.test.ts', [

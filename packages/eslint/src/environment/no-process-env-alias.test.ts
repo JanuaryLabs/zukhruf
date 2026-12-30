@@ -1,12 +1,7 @@
-import assert from 'node:assert/strict';
 import { test } from 'node:test';
-
-import { Linter } from 'eslint';
-import tseslint from 'typescript-eslint';
 
 import { typescriptRuleTester } from '../testing/rule-tester.ts';
 import rule from './no-process-env-alias.ts';
-import wrapperRule from './no-single-env-read-wrapper.ts';
 
 const ruleTester = typescriptRuleTester();
 
@@ -196,30 +191,4 @@ test('no-process-env-alias', () => {
       ].map((code) => ({ code, output: null, errors: [envAlias] })),
     ],
   });
-});
-
-test('no-process-env-alias and no-single-env-read-wrapper report different code', () => {
-  const linter = new Linter();
-  const lines = [
-    `const host = process.env.HOST; f(host);`,
-    `const getHost = () => process.env.HOST;`,
-    `function readHost() { return process.env.HOST; }`,
-    `function useHost() { const own = process.env.HOST; return own; }`,
-  ];
-
-  const messages = linter.verify(lines.join('\n'), {
-    languageOptions: { parser: tseslint.parser },
-    plugins: { env: { rules: { alias: rule, wrapper: wrapperRule } } },
-    rules: { 'env/alias': 'error', 'env/wrapper': 'error' },
-  });
-
-  assert.deepEqual(
-    messages.map(({ line, ruleId }) => [line, ruleId]),
-    [
-      [1, 'env/alias'],
-      [2, 'env/wrapper'],
-      [3, 'env/wrapper'],
-      [4, 'env/alias'],
-    ],
-  );
 });

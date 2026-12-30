@@ -1,5 +1,7 @@
 # no-runtime-ddl reports DDL text and the apply of a declaration in library code
 
+Tests changed on 2026-12-30 (#11984): `no-runtime-ddl.test.ts` no longer holds the former install shapes as invalid cases. The tests of an apply in other library code, and of the apply inside `@zukhruf/database`, stay.
+
 Amended on 2026-12-18 (#9184): the install exemption of the 2026-12-07 amendment below is gone. [Root ADR 0016](../../../../docs/adr/0016-a-store-is-one-class-for-each-concept-over-a-database-that-the-host-builds-once.md) makes the `@zukhruf/database` that a store takes provision its declaration, so no library exports an `install` that applies one, and an `apply()` inside an exported `install` is reported as in any other function. `src/island/no-runtime-ddl.test.ts` holds each former install shape as an invalid case.
 
 Amended on 2026-12-07 (#3530) for the disable comment that the decision below shows: `zukhruf/base` turns inline config off (`linterOptions.noInlineConfig`), so ESLint ignores such a comment and reports the rule again. The install entry point needs none, as the amendment that follows says.

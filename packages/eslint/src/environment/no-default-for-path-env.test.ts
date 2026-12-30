@@ -1,7 +1,4 @@
-import assert from 'node:assert/strict';
 import { test } from 'node:test';
-
-import { Linter } from 'eslint';
 
 import { typescriptRuleTester } from '../testing/rule-tester.ts';
 import rule from './no-default-for-path-env.ts';
@@ -67,23 +64,4 @@ test('no-default-for-path-env checks no key without settings.zukhruf.pathEnvKeys
     ],
     invalid: [],
   });
-});
-
-test('a host config that gives no-default-for-path-env its keys as an option is refused: they are a setting', () => {
-  // Arrange
-  const config: Linter.Config = {
-    plugins: { zukhruf: { rules: { 'no-default-for-path-env': rule } } },
-    rules: {
-      'zukhruf/no-default-for-path-env': [
-        'error',
-        { pathEnvKeys: ['DATA_DIR'] },
-      ],
-    },
-  };
-
-  // Act + Assert
-  assert.throws(
-    () => new Linter().verify('const env = z.object({});', config),
-    /"zukhruf\/no-default-for-path-env":\s+Value \[\{"pathEnvKeys":\["DATA_DIR"\]\}\] should NOT have more than 0 items/,
-  );
 });

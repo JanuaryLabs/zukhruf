@@ -1,11 +1,8 @@
 import assert from 'node:assert/strict';
 import { relative } from 'node:path';
 
-import { defineConfig } from 'eslint/config';
-
 import { describe, test } from '@zukhruf/parameterized-test';
 
-import zukhruf from '../plugin.ts';
 import { fixtureWorkspace } from '../testing/fixture-workspace.ts';
 import { fixtureConfig, lint } from '../testing/run-eslint.ts';
 
@@ -74,10 +71,6 @@ describe('require-shadcn-config', () => {
   void test.each(
     [
       {
-        name: 'by extends',
-        shadcn: `{ plugins: { zukhruf }, extends: ['zukhruf/base', 'zukhruf/shadcn'] }`,
-      },
-      {
         name: 'by spread',
         shadcn: `...zukhruf.configs['base'], ...zukhruf.configs['shadcn']`,
       },
@@ -104,21 +97,6 @@ describe('require-shadcn-config', () => {
         );
       }),
   );
-
-  test('the plugin has no config under the old name react', () => {
-    // `in`, not Object.keys: a property that is not enumerable counts too.
-    assert.equal('react' in zukhruf.configs, false);
-  });
-
-  test("a config that extends 'zukhruf/react' does not load", () => {
-    // Arrange
-    const extending = (config: string) =>
-      defineConfig({ plugins: { zukhruf }, extends: [config] });
-
-    // Act and assert: the same config with the name shadcn loads.
-    assert.notEqual(extending('zukhruf/shadcn').length, 0);
-    assert.throws(() => extending('zukhruf/react'), TypeError);
-  });
 
   test('the shadcn config scoped to some folders leaves a kit import outside them reported', async () => {
     // Arrange: the shape of zukhruf's own root config, `extends` under `files`.

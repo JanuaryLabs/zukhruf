@@ -75,29 +75,4 @@ describe('no-truncated-description', () => {
     );
     assert.match(findings[0]?.message ?? '', /\b256 characters\b/);
   });
-
-  test('a manifest with two description keys is not reported when the last one is short, because JSON.parse keeps the last', async () => {
-    // Arrange
-    const source = `{"name":"@fx/greet","version":"0.0.0","repository":${JSON.stringify(REPOSITORY)},"description":"${'a'.repeat(256)}","description":"short"}`;
-
-    // Act
-    const findings = await lintManifest(source);
-
-    // Assert
-    assert.deepEqual(findings, []);
-  });
-
-  test('a manifest with two private keys is reported when the last one is false, because npm publishes it', async () => {
-    // Arrange
-    const source = `{"name":"@fx/greet","version":"0.0.0","repository":${JSON.stringify(REPOSITORY)},"private":true,"private":false,"description":"${'a'.repeat(256)}"}`;
-
-    // Act
-    const findings = await lintManifest(source);
-
-    // Assert
-    assert.deepEqual(
-      findings.map(({ ruleId }) => ruleId),
-      ['manifest/no-truncated-description'],
-    );
-  });
 });

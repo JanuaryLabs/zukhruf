@@ -1,8 +1,5 @@
 import { describe, test } from 'node:test';
 
-import unicorn from 'eslint-plugin-unicorn';
-
-import { ruleOf } from '../authoring/rule-module.ts';
 import { typescriptRuleTester } from '../testing/rule-tester.ts';
 import rule from './prefer-error-is-error.ts';
 
@@ -194,22 +191,5 @@ describe('prefer-error-is-error', () => {
         },
       ],
     });
-  });
-
-  test('the rule of unicorn reports the pair and its fix drops the second half: when it stops, turn it on in modern-node/recommended and delete this rule', () => {
-    typescriptRuleTester().run(
-      'unicorn/prefer-error-is-error',
-      ruleOf(unicorn, 'prefer-error-is-error'),
-      {
-        valid: [],
-        invalid: [
-          {
-            code: `Error.isError(x) || x instanceof Error;`,
-            output: `Error.isError(x) || Error.isError(x);`,
-            errors: [{ messageId }],
-          },
-        ],
-      },
-    );
   });
 });

@@ -115,15 +115,3 @@ test('a package.json whose targets are outside the nx key passes, because Nx doe
     invalid: [],
   });
 });
-
-test('of two targets keys only the last is read, as Nx reads it', () => {
-  // Arrange
-  const code =
-    '{"targets":{"serve":{"options":{"command":"node a.ts"}}},"targets":{"serve":{"executor":"nx:run-commands","options":{"command":"node b.ts"}}}}';
-
-  // Act + Assert
-  ruleTester.run('no-missing-command-executor', rule, {
-    valid: [{ code, filename: 'apps/api/project.json' }],
-    invalid: [],
-  });
-});

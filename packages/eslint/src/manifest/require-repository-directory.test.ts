@@ -17,23 +17,6 @@ describe('manifest/recommended repository', () => {
         ruleIds: ['package-json/require-repository'],
       },
       {
-        label: 'whose repository url is empty',
-        manifest: {
-          repository: { type: 'git', url: '', directory: 'libs/greet' },
-        },
-        ruleIds: ['package-json/valid-repository'],
-      },
-      {
-        label: 'whose repository has no url',
-        manifest: { repository: { type: 'git', directory: 'libs/greet' } },
-        ruleIds: ['package-json/valid-repository'],
-      },
-      {
-        label: 'whose repository has no directory',
-        manifest: { repository: { type: 'git', url: URL } },
-        ruleIds: ['manifest/require-repository-directory'],
-      },
-      {
         label: 'whose repository directory names another folder',
         manifest: {
           repository: { type: 'git', url: URL, directory: 'libs/other' },

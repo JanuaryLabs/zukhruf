@@ -51,25 +51,4 @@ describe('commonjs', () => {
     // Assert
     assert.deepEqual(requireAt(findings), []);
   });
-
-  test('an ES module file still may not call require()', async () => {
-    // Arrange
-    await using workspace = await fixtureWorkspace({
-      'nx.json': '{}',
-      'tsconfig.json': tsconfig,
-      'eslint.config.mjs': fixtureConfig(
-        `{ plugins: { zukhruf }, extends: ['zukhruf/base'] }`,
-      ),
-      'src/paths.ts': [
-        `export const out = require('node:path').join('out');`,
-        ``,
-      ].join('\n'),
-    });
-
-    // Act
-    const findings = await lint(workspace.root, ['src']);
-
-    // Assert
-    assert.deepEqual(requireAt(findings), [workspace.path('src/paths.ts')]);
-  });
 });

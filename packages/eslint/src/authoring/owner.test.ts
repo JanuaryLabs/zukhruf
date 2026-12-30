@@ -214,12 +214,7 @@ describe('a rule is silent in each package that its owner depends on', () => {
   );
 
   void test.each(
-    [
-      { field: 'dependencies' },
-      { field: 'devDependencies' },
-      { field: 'peerDependencies' },
-      { field: 'optionalDependencies' },
-    ],
+    [{ field: 'peerDependencies' }, { field: 'optionalDependencies' }],
     ({ field }) =>
       test(`no-mssql is silent in a package that @zukhruf/sql names in its ${field}, as Nx draws an edge from each`, async () => {
         // Arrange

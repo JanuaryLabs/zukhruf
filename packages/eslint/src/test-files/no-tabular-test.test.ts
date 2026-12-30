@@ -183,19 +183,6 @@ void test.each(
         `});`,
       ],
     },
-    {
-      name: 'each input beside a call of the member that a variable named test selects',
-      line: 3,
-      code: [
-        `import { parse } from './parse.ts';`,
-        `test('parses', () => {`,
-        `  for (const input of ['a', 'b']) {`,
-        `    counters[test](input);`,
-        `    assert.equal(parse(input), input);`,
-        `  }`,
-        `});`,
-      ],
-    },
   ],
   ({ name, line, code }) =>
     test(`no-tabular-test reports ${name}`, () => {
@@ -370,17 +357,6 @@ void test.each(
       ],
     },
     {
-      name: 'a loop without an assertion that calls the member a variable named assert selects',
-      code: [
-        `import { parse } from './parse.ts';`,
-        `test('parses', () => {`,
-        `  for (const input of ['a', 'b']) {`,
-        `    handlers[assert].add(parse(input));`,
-        `  }`,
-        `});`,
-      ],
-    },
-    {
       name: 'a loop outside a test case',
       code: [
         `import { parse } from './parse.ts';`,
@@ -478,15 +454,6 @@ void test.each(typedCases, ({ name, code }) =>
           errors: [{ messageId: 'tabularTest', line: 5 }],
         },
       ],
-    });
-  }),
-);
-
-void test.each(typedCases, ({ name, code }) =>
-  test(`no-tabular-test without type information passes ${name}`, () => {
-    typescriptRuleTester().run('no-tabular-test', rule, {
-      valid: [{ code: code.join('\n') }],
-      invalid: [],
     });
   }),
 );

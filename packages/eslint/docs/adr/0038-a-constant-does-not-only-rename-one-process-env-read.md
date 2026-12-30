@@ -1,5 +1,7 @@
 # A constant does not only rename one process.env read
 
+Tests changed on 2026-12-30 (#11984): `no-process-env-alias.test.ts` no longer proves that the two rules report different code. The cases with their fixed text stay.
+
 Status: Accepted 2026-12-28 (backlog #11894).
 
 Decision-makers: Ezz, on 2026-12-28, on `const port = Number.parseInt(process.env.PORT, 10); const hostname = process.env.HOST;` in a `server.ts`: "why those are reassigned and validated again?", and then "find all such instances and fix them at once". The zukhruf session of that day decided the name, the exceptions and the fix.

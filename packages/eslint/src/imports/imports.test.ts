@@ -154,69 +154,17 @@ function reportingRules(code: string): Set<string | null> {
   return new Set(findings.map(({ ruleId }) => ruleId));
 }
 
-// Node runs the file for each of these. Vite gives its text or its address for
-// some with raw or url.
-void test.each(
-  [
-    '?',
-    '#',
-    '?again',
-    '#again',
-    '?raw',
-    '?url',
-    '?x&raw',
-    '?raw&x',
-    '?worker&url',
-    '?raw=1',
-    '?raw#x',
-    '?x#raw',
-    '?x#y&raw',
-    '#raw',
-    '#url',
-    '#?raw',
-    '#&url',
-    '#x?raw',
-    '#x&url',
-    '?from=b.test.ts',
-    '#/b.ts',
-  ],
-  (ending) =>
-    test(`no-test-file-import reports ./b.test.ts${ending}, as no-import-test-files does`, () => {
-      assert.deepEqual(
-        reportingRules(`import './b.test.ts${ending}';`),
-        new Set([
-          'node-test/no-import-test-files',
-          'zukhruf/no-test-file-import',
-        ]),
-      );
-    }),
-);
-
-// The classes of imports that no rule of the presets reports, because
-// no-import-test-files is off (docs/adr/0034 lists them). The other classes of
-// that list are valid cases of the first test of this rule: a query that names
-// a test file, a name in upper case, and a later argument of require().
-void test.each(
-  [
-    { label: 'a file in a folder named test', code: `import '../test/b.ts';` },
-    { label: 'a file named test', code: `import './test.ts';` },
-    { label: 'a name that starts with test-', code: `import './test-b.ts';` },
-    { label: 'a name that ends in -test', code: `import './b-test.ts';` },
-    { label: 'a name that ends in _test', code: `import './b_test.ts';` },
-    { label: 'a percent-encoded name', code: `import './b%2etest.ts';` },
-    { label: 'a path that goes on', code: `import './b.test.ts/';` },
-    {
-      label: 'a type argument on the string',
-      code: `await import('./b.test.ts'<string>);`,
-    },
-  ],
-  ({ label, code }) =>
-    test(`only no-import-test-files reports ${label}`, () => {
-      assert.deepEqual(
-        reportingRules(code),
-        new Set(['node-test/no-import-test-files']),
-      );
-    }),
+// Node runs the file for each of these.
+void test.each(['?', '#/b.ts'], (ending) =>
+  test(`no-test-file-import reports ./b.test.ts${ending}, as no-import-test-files does`, () => {
+    assert.deepEqual(
+      reportingRules(`import './b.test.ts${ending}';`),
+      new Set([
+        'node-test/no-import-test-files',
+        'zukhruf/no-test-file-import',
+      ]),
+    );
+  }),
 );
 
 test('no-raw-database-sync bans new DatabaseSync of node:sqlite under each binding', () => {

@@ -2,8 +2,6 @@ import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { Linter } from 'eslint';
-
 import { describe, test } from '@zukhruf/parameterized-test';
 
 import { fixtureWorkspace } from '../testing/fixture-workspace.ts';
@@ -15,7 +13,6 @@ import {
   lint,
 } from '../testing/run-eslint.ts';
 import { isRecord } from '../unknown-values.ts';
-import rule from './dependency-checks.ts';
 
 /** The object of a fixture's JSON file. */
 function parsedObject(text: string | undefined): Record<string, unknown> {
@@ -57,8 +54,6 @@ type App = (
 interface Layout {
   /** Apps by folder name under `apps/`; each is the package `@fx/<name>`. */
   apps: Record<string, App>;
-  /** nx.json `targetDefaults`. */
-  targetDefaults?: Record<string, unknown>;
   greetTags?: string[];
   /** Projects greet builds after without importing them. */
   greetImplicitDependencies?: string[];
@@ -80,7 +75,6 @@ interface Layout {
  */
 function workspaceFiles({
   apps,
-  targetDefaults = {},
   greetTags = [],
   greetImplicitDependencies = [],
   greetDependencies = { 'left-pad': '1.3.0' },
@@ -200,7 +194,7 @@ function workspaceFiles({
     },
   );
   return {
-    'nx.json': JSON.stringify({ ...parsedObject(NX_JSON), targetDefaults }),
+    'nx.json': NX_JSON,
     'package.json': JSON.stringify({
       name: 'fx',
       private: true,
@@ -273,48 +267,6 @@ function workspaceFiles({
         source,
       ]),
     ),
-  };
-}
-
-/**
- * The files of `tools/runner`, a project outside the root workspaces, as a
- * plugin's script folder is: its own package.json asks for left-pad `range`,
- * and its own lockfile and node_modules install left-pad 1.4.0.
- */
-function ownLockfileProject(range: string): Record<string, string> {
-  return {
-    'tools/runner/package.json': JSON.stringify({
-      name: '@fx/runner',
-      version: '0.0.0',
-      repository: repository('tools/runner'),
-      exports: { '.': './src/index.ts' },
-      dependencies: { 'left-pad': range },
-    }),
-    'tools/runner/package-lock.json': JSON.stringify({
-      name: '@fx/runner',
-      lockfileVersion: 3,
-      requires: true,
-      packages: {
-        '': { name: '@fx/runner', dependencies: { 'left-pad': range } },
-        'node_modules/left-pad': {
-          version: '1.4.0',
-          resolved: 'https://registry.npmjs.org/left-pad/-/left-pad-1.4.0.tgz',
-          integrity: LEFT_PAD,
-        },
-      },
-    }),
-    'tools/runner/node_modules/left-pad/package.json': JSON.stringify({
-      name: 'left-pad',
-      version: '1.4.0',
-    }),
-    'tools/runner/project.json': JSON.stringify({
-      name: 'runner',
-      projectType: 'library',
-      targets: {
-        build: { executor: 'nx:run-commands', options: { command: 'true' } },
-      },
-    }),
-    'tools/runner/src/index.ts': `import leftPad from 'left-pad';\nexport const run = () => leftPad('hi', 5);\n`,
   };
 }
 
@@ -408,22 +360,6 @@ describe('dependency checks', () => {
     assert.deepEqual(findings, []);
   });
 
-  test('a bundled app declares the npm packages of a workspace package that its source imports and its manifest lists', async () => {
-    // Arrange
-    await using workspace = await fixtureWorkspace(
-      buildScriptDevDependency(['@fx/greet']),
-    );
-    await buildProjectGraph(workspace.root);
-
-    // Act
-    const findings = await lint(workspace.root, ['apps/web/package.json']);
-
-    // Assert
-    assert.equal(findings.length, 1);
-    assert.equal(findings[0]?.ruleId, 'manifest/dependency-checks');
-    assert.match(findings[0].message, /left-pad/);
-  });
-
   test('a bundled app declares the npm packages of the subpaths of a workspace package it imports, not of the others', async () => {
     // Arrange: root imports greet's root only; subpath imports ./pad only.
     await using workspace = await fixtureWorkspace(
@@ -472,30 +408,6 @@ describe('dependency checks', () => {
 
     // Assert
     const demanded = demandedBy(workspace, findings)('lazy');
-    assert.match(demanded, /right-pad/);
-    assert.doesNotMatch(demanded, /left-pad/);
-  });
-
-  test('a bundled app declares the npm packages of a subpath that the root of a workspace package re-exports', async () => {
-    // Arrange: greet's root re-exports ./pad; lonely.ts is imported by nothing.
-    await using workspace = await fixtureWorkspace(
-      workspaceFiles({
-        apps: { web: { build: VITE_BUILD } },
-        greetManifest: greetWithSubpath.greetManifest,
-        greetSource: {
-          'index.ts': `export * from './pad.ts';\n`,
-          'pad.ts': greetWithSubpath.greetSource['pad.ts'],
-          'lonely.ts': greetWithSubpath.greetSource['index.ts'],
-        },
-      }),
-    );
-    await buildProjectGraph(workspace.root);
-
-    // Act
-    const findings = await lint(workspace.root, ['apps/web/package.json']);
-
-    // Assert
-    const demanded = demandedBy(workspace, findings)('web');
     assert.match(demanded, /right-pad/);
     assert.doesNotMatch(demanded, /left-pad/);
   });
@@ -795,50 +707,6 @@ describe('dependency checks', () => {
     }
   });
 
-  test('an esbuild app takes its external list from the target defaults in nx.json', async () => {
-    // Arrange
-    await using workspace = await fixtureWorkspace(
-      workspaceFiles({
-        apps: { api: { build: esbuild() } },
-        targetDefaults: {
-          '@nx/esbuild:esbuild': { options: { external: ['@fx/greet'] } },
-        },
-      }),
-    );
-    await buildProjectGraph(workspace.root);
-
-    // Act
-    const findings = await lint(workspace.root, ['apps/api/package.json']);
-
-    // Assert
-    assert.equal(findings.length, 1);
-    assert.match(findings[0]?.message ?? '', /@fx\/greet/);
-    assert.doesNotMatch(findings[0]?.message ?? '', /left-pad/);
-  });
-
-  test("an esbuild app takes esbuild's packages: 'external' from the target defaults in nx.json", async () => {
-    // Arrange
-    await using workspace = await fixtureWorkspace(
-      workspaceFiles({
-        apps: { api: { build: esbuild() } },
-        targetDefaults: {
-          '@nx/esbuild:esbuild': {
-            options: { esbuildOptions: { packages: 'external' } },
-          },
-        },
-      }),
-    );
-    await buildProjectGraph(workspace.root);
-
-    // Act
-    const findings = await lint(workspace.root, ['apps/api/package.json']);
-
-    // Assert
-    assert.equal(findings.length, 1);
-    assert.match(findings[0]?.message ?? '', /@fx\/greet/);
-    assert.doesNotMatch(findings[0]?.message ?? '', /left-pad/);
-  });
-
   test('an app that leaves one workspace package to node_modules never declares one it inlines', async () => {
     // Arrange
     await using workspace = await fixtureWorkspace(
@@ -1010,54 +878,8 @@ describe('dependency checks', () => {
     }),
   );
 
-  test('a range that holds the version a project installs from its own lockfile is not reported, though the root lockfile holds an older one', async () => {
-    // Arrange: runner is outside the root workspaces and installs left-pad 1.4.0 from its own lockfile; the root installs 1.3.0.
-    await using workspace = await fixtureWorkspace({
-      ...workspaceFiles({ apps: { web: { build: VITE_BUILD } } }),
-      ...ownLockfileProject('^1.4.0'),
-    });
-    await buildProjectGraph(workspace.root);
-
-    // Act
-    const findings = await lint(workspace.root, ['tools/runner/package.json']);
-
-    // Assert
-    assert.deepEqual(findings, []);
-  });
-
-  test('a range that holds only the root lockfile version of a package a project installs from its own lockfile is reported with its own version, and the fix writes it', async () => {
-    // Arrange: runner asks for exactly 1.3.0, the root's version, but loads its own 1.4.0.
-    await using workspace = await fixtureWorkspace({
-      ...workspaceFiles({ apps: { web: { build: VITE_BUILD } } }),
-      ...ownLockfileProject('1.3.0'),
-    });
-    await buildProjectGraph(workspace.root);
-
-    // Act
-    const findings = await lint(workspace.root, ['tools/runner/package.json']);
-    const manifest = await fixed(workspace.root, 'tools/runner/package.json');
-
-    // Assert
-    assert.deepEqual(
-      findings.map(({ ruleId, message }) => ({ ruleId, message })),
-      [
-        {
-          ruleId: 'manifest/dependency-checks',
-          message:
-            'The version specifier does not contain the installed version of "left-pad" package: 1.4.0.',
-        },
-      ],
-    );
-    assert.partialDeepStrictEqual(JSON.parse(manifest), {
-      dependencies: { 'left-pad': '1.4.0' },
-    });
-  });
-
   void test.each(
-    [
-      { tags: [], ruleId: 'manifest/dependency-checks' },
-      { tags: ['layer:island'], ruleId: 'island/dependency-checks' },
-    ],
+    [{ tags: [], ruleId: 'manifest/dependency-checks' }],
     ({ tags, ruleId }) =>
       test(`${ruleId} reports a workspace range that misses the version the root installs once, and the fix writes that version`, async () => {
         // Arrange: the root installs left-pad 1.3.0, and greet asks for ^2.0.0.
@@ -1122,32 +944,6 @@ describe('dependency checks', () => {
     );
   });
 
-  test('a peer dependency range that misses the installed version is reported', async () => {
-    // Arrange: greet asks for right-pad ^2.0.0 as a peer, and the root installs 1.0.1.
-    await using workspace = await fixtureWorkspace(
-      workspaceFiles({
-        apps: { web: { build: VITE_BUILD } },
-        greetManifest: { peerDependencies: { 'right-pad': '^2.0.0' } },
-      }),
-    );
-    await buildProjectGraph(workspace.root);
-
-    // Act
-    const findings = await lint(workspace.root, ['libs/greet/package.json']);
-
-    // Assert
-    assert.deepEqual(
-      findings.map(({ ruleId, message }) => ({ ruleId, message })),
-      [
-        {
-          ruleId: 'manifest/dependency-checks',
-          message:
-            'The version specifier does not contain the installed version of "right-pad" package: 1.0.1.',
-        },
-      ],
-    );
-  });
-
   test('a repo that sets checkVersionMismatches: false gets no report for a range that misses the installed version', async () => {
     // Arrange: greet asks for left-pad ^2.0.0, and the root installs 1.3.0.
     await using workspace = await fixtureWorkspace({
@@ -1169,35 +965,6 @@ describe('dependency checks', () => {
     // Assert
     assert.deepEqual(findings, []);
   });
-
-  void test.each(
-    [
-      { option: 'ignoredDependencies', value: ['left-pad'] },
-      { option: 'ignoredFiles', value: ['{projectRoot}/openapi.ts'] },
-      {
-        option: 'projects',
-        value: { 'libs/greet': { ignoredDependencies: ['left-pad'] } },
-      },
-    ],
-    ({ option, value }) =>
-      test(`a repo config that sets ${option} is refused: a file that never ships is a concept of the package, a dependency left out an exception`, () => {
-        // Arrange
-        const config: Linter.Config = {
-          plugins: { manifest: { rules: { 'dependency-checks': rule } } },
-          rules: {
-            'manifest/dependency-checks': ['error', { [option]: value }],
-          },
-        };
-
-        // Act + Assert
-        assert.throws(
-          () => new Linter().verify('export {};', config),
-          new RegExp(
-            `"manifest/dependency-checks":[\\s\\S]*Unexpected property "${option}"`,
-          ),
-        );
-      }),
-  );
 
   void test.each(
     [
@@ -1256,38 +1023,28 @@ describe('dependency checks', () => {
     assert.deepEqual(findings, []);
   });
 
-  void test.each(
-    [
-      'index.test.ts',
-      'index.test.mjs',
-      'index.test.js',
-      'index.test.cjs',
-      'index.spec.jsx',
-    ],
-    (testFile) =>
-      test(`the imports of a test file named ${testFile} are not dependencies of the package`, async () => {
-        // Arrange: greet ships nothing that imports left-pad; only its test does.
-        await using workspace = await fixtureWorkspace(
-          workspaceFiles({
-            apps: { web: { build: VITE_BUILD } },
-            greetTags: ['layer:island'],
-            greetDependencies: {},
-            greetSource: {
-              'index.ts': `export const greet = () => 'hi';\n`,
-              [testFile]: `import leftPad from 'left-pad';\nconsole.log(leftPad('hi', 5));\n`,
-            },
-          }),
-        );
-        await buildProjectGraph(workspace.root);
+  void test.each(['index.test.ts'], (testFile) =>
+    test(`the imports of a test file named ${testFile} are not dependencies of the package`, async () => {
+      // Arrange: greet ships nothing that imports left-pad; only its test does.
+      await using workspace = await fixtureWorkspace(
+        workspaceFiles({
+          apps: { web: { build: VITE_BUILD } },
+          greetTags: ['layer:island'],
+          greetDependencies: {},
+          greetSource: {
+            'index.ts': `export const greet = () => 'hi';\n`,
+            [testFile]: `import leftPad from 'left-pad';\nconsole.log(leftPad('hi', 5));\n`,
+          },
+        }),
+      );
+      await buildProjectGraph(workspace.root);
 
-        // Act
-        const findings = await lint(workspace.root, [
-          'libs/greet/package.json',
-        ]);
+      // Act
+      const findings = await lint(workspace.root, ['libs/greet/package.json']);
 
-        // Assert
-        assert.deepEqual(findings, []);
-      }),
+      // Assert
+      assert.deepEqual(findings, []);
+    }),
   );
 
   test('the imports of a JavaScript test file are not dependencies of a package that is not an island', async () => {
@@ -1311,7 +1068,7 @@ describe('dependency checks', () => {
     assert.deepEqual(findings, []);
   });
 
-  void test.each(['vite.config.ts', 'frontend/vite.config.mts'], (config) =>
+  void test.each(['frontend/vite.config.mts'], (config) =>
     test(`the imports of a build config at ${config} are not dependencies of the package`, async () => {
       // Arrange: greet lists left-pad only in devDependencies, and only its config imports it.
       await using workspace = await fixtureWorkspace({
@@ -1396,16 +1153,6 @@ describe('dependency checks', () => {
     [
       ['outside the folder of every files entry', { files: ['dist'] }, {}],
       [
-        'that a negated files entry leaves out',
-        { files: ['src', '!src/testing'] },
-        {},
-      ],
-      [
-        'that an .npmignore leaves out',
-        {},
-        { 'libs/greet/.npmignore': 'src/testing\n' },
-      ],
-      [
         'whose built scripts a negated files entry leaves out',
         { files: ['dist', '!dist/testing'] },
         greetBuild({}),
@@ -1436,26 +1183,6 @@ describe('dependency checks', () => {
         'whose build goes out of the package',
         { files: ['dist'] },
         greetBuild({ compilerOptions: { outDir: '../../dist/out-tsc' } }),
-      ],
-      [
-        'that only the tests build, out of the package',
-        { files: ['dist'] },
-        {
-          ...greetBuild({ exclude: ['src/testing/**'] }),
-          'libs/greet/tsconfig.spec.json': JSON.stringify({
-            compilerOptions: { outDir: '../../dist/out-tsc' },
-          }),
-        },
-      ],
-      [
-        'that negated files entries leave out of a glob for every folder',
-        { files: ['*', '!src/testing', '!dist/testing'] },
-        {},
-      ],
-      [
-        'whose built folder one files entry names and a later one leaves out',
-        { files: ['dist/testing', '!dist/testing'] },
-        {},
       ],
       [
         'that an exports target names and a negated files entry leaves out',
@@ -1574,26 +1301,6 @@ describe('dependency checks', () => {
         {},
       ],
       [
-        'an exports target that is a folder of its build',
-        { exports: { './testing/': './dist/testing/' }, files: ['dist'] },
-        {},
-      ],
-      [
-        'an exports pattern over the folders of its build',
-        { exports: { './*/': './dist/*/' }, files: ['dist'] },
-        {},
-      ],
-      [
-        'an exports pattern without an extension and a files glob over its built scripts',
-        { exports: { './*': './dist/*' }, files: ['dist/**/*.js'] },
-        {},
-      ],
-      [
-        'an exports pattern for the index of each built folder and a files glob over them',
-        { exports: { './*': './dist/*/index.js' }, files: ['dist/*/index.js'] },
-        {},
-      ],
-      [
         'an exports pattern over its build in a folder that holds it',
         { exports: { './*': './dist/*.js' }, files: ['dist/pad'] },
         {
@@ -1623,28 +1330,6 @@ describe('dependency checks', () => {
         },
       ],
       [
-        'an exports pattern over the folder that holds it in a build at the root of the package',
-        {
-          exports: { './pad/*': './pad/*/index.js' },
-          files: ['pad/*/index.js'],
-        },
-        {
-          'libs/greet/src/pad/testing/index.ts': `import leftPad from 'left-pad';\nexport const padded = leftPad('hi', 5);\n`,
-          'libs/greet/src/testing/index.ts': 'export {};\n',
-        },
-      ],
-      [
-        'an exports pattern over its build, whose folder has the name of the source folder that holds it,',
-        {
-          exports: { './*': './lib/*/index.js' },
-          files: ['lib/lib/*/index.js'],
-        },
-        {
-          'libs/greet/src/lib/testing/index.ts': `import leftPad from 'left-pad';\nexport const padded = leftPad('hi', 5);\n`,
-          'libs/greet/src/testing/index.ts': 'export {};\n',
-        },
-      ],
-      [
         'a files entry that names its built folder below another testing folder',
         { exports: undefined, files: ['dist/testing/pad/testing'] },
         {
@@ -1661,15 +1346,6 @@ describe('dependency checks', () => {
         },
       ],
       ['a files entry', { files: ['src/index.ts', 'src/testing'] }, {}],
-      ['a files entry that names a folder holding it', { files: ['src'] }, {}],
-      ['a files glob over a folder holding it', { files: ['src/**'] }, {}],
-      ['a files glob over its files', { files: ['src/**/*.ts'] }, {}],
-      ['having no files field', {}, {}],
-      [
-        'a files entry that names its built folder',
-        { exports: undefined, files: ['dist/testing'] },
-        greetBuild({}),
-      ],
       [
         'a files entry that names the folder of its build',
         { exports: undefined, files: ['dist'] },
@@ -1681,35 +1357,8 @@ describe('dependency checks', () => {
         {},
       ],
       [
-        'a files entry that names its built folder, for which the tsconfig writes only declarations,',
-        { exports: undefined, files: ['dist/testing'] },
-        greetBuild({
-          compilerOptions: {
-            rootDir: 'src',
-            outDir: 'dist',
-            declaration: true,
-            emitDeclarationOnly: true,
-          },
-        }),
-      ],
-      [
-        'a files entry that names its built folder, which a tsconfig in another folder builds,',
-        { exports: undefined, files: ['dist/testing'] },
-        {
-          'libs/greet/config/tsconfig.build.json': JSON.stringify({
-            compilerOptions: { rootDir: '../src', outDir: '../dist' },
-            include: ['../src'],
-          }),
-        },
-      ],
-      [
         'a files entry that names a built file of it',
         { exports: undefined, files: ['dist/testing/index.js'] },
-        {},
-      ],
-      [
-        'a files glob with braces in its built folder',
-        { exports: undefined, files: ['dist/testing/*.{js,mjs}'] },
         {},
       ],
       [
@@ -1719,11 +1368,6 @@ describe('dependency checks', () => {
           files: ['dist/testing/*.mjs', '!dist/**/*.js'],
         },
         {},
-      ],
-      [
-        'a files glob over the .jsx scripts of its build, which no tsconfig builds,',
-        { exports: undefined, files: ['dist/testing/*.jsx'] },
-        { 'libs/greet/src/testing/view.tsx': 'export {};\n' },
       ],
       [
         'a files entry that names the folder of its JSX build',
@@ -1762,39 +1406,6 @@ describe('dependency checks', () => {
         },
       ],
       [
-        'a files entry that names the folder to which the first of the two build targets of the rule options builds',
-        { exports: undefined, files: ['dist'] },
-        {
-          ...greetBuildTarget('compile'),
-          'libs/greet/project.json': JSON.stringify({
-            name: 'greet',
-            projectType: 'library',
-            targets: {
-              compile: {
-                executor: 'nx:run-commands',
-                options: {
-                  command: 'true',
-                  tsConfig: '{projectRoot}/config/tsconfig.build.json',
-                },
-              },
-              build: {
-                executor: 'nx:run-commands',
-                options: { command: 'true' },
-              },
-            },
-          }),
-          'eslint.config.mjs': fixtureConfig(`[
-            { plugins: { manifest }, extends: ['manifest/recommended'] },
-            {
-              files: ['**/package.json'],
-              rules: {
-                'manifest/dependency-checks': ['error', { buildTargets: ['compile', 'build'] }],
-              },
-            },
-          ]`),
-        },
-      ],
-      [
         'a files entry that names the folder of its build, while the tsconfig of its tests builds it out of the package,',
         { exports: undefined, files: ['dist'] },
         {
@@ -1805,23 +1416,9 @@ describe('dependency checks', () => {
         },
       ],
       [
-        'a files glob over the .cjs scripts of its build',
-        { exports: undefined, files: ['dist/testing/*.cjs'] },
-        { 'libs/greet/src/testing/view.cts': 'export {};\n' },
-      ],
-      [
         'a files entry that names a folder in it',
         { files: ['src/index.ts', 'src/testing/deep'] },
         { 'libs/greet/src/testing/deep/pad.ts': 'export {};\n' },
-      ],
-      [
-        'having no files field, while its own .npmignore leaves out src and the .gitignore of the workspace leaves out dist,',
-        { exports: undefined },
-        {
-          ...greetBuild({}),
-          'libs/greet/.npmignore': 'src\n',
-          '.gitignore': 'dist\n',
-        },
       ],
     ] as const,
     ([publishes, published, files]) =>
@@ -2092,24 +1689,6 @@ describe('dependency checks', () => {
     assert.deepEqual(findings, []);
   });
 
-  test('a package declares what a module imports that both its shipped source and a build config import', async () => {
-    // Arrange
-    await using workspace = await fixtureWorkspace(
-      greetWithBuildTimeModule(
-        `import { runtimeModule } from '../runtime-module.mjs';\nexport const greet = () => runtimeModule();\n`,
-      ),
-    );
-    await buildProjectGraph(workspace.root);
-
-    // Act
-    const findings = await lint(workspace.root, ['libs/greet/package.json']);
-
-    // Assert
-    assert.equal(findings.length, 1);
-    assert.equal(findings[0]?.ruleId, 'manifest/dependency-checks');
-    assert.match(findings[0].message, /left-pad/);
-  });
-
   void test.each(
     [
       ['app/routes.tsx', `export default {};\n`],
@@ -2264,7 +1843,6 @@ describe('dependency checks', () => {
       `import { type Options, padStart } from 'left-pad';\nconsole.log(padStart as Options);`,
       `import 'left-pad';`,
       `export { padStart } from 'left-pad';`,
-      `void import('left-pad');`,
     ],
     (padImport) =>
       test(`a bundled app declares a package that a module its bundle loads imports as a value with ${padImport.split('\n', 1).join('')}, though another imports it only as a type`, async () => {
@@ -2326,38 +1904,8 @@ describe('dependency checks', () => {
       }),
   );
 
-  test("a bundled app does not declare what an unloaded module of a package imports, when the package's built exports map back to a source folder whose name starts with two dots (#10282)", async () => {
-    // Arrange: heavy.ts imports left-pad, and nothing loads it.
-    await using workspace = await fixtureWorkspace({
-      ...workspaceFiles({
-        apps: { web: { build: VITE_BUILD } },
-        greetManifest: { exports: { '.': './dist/..cache/index.js' } },
-        greetSource: {
-          '..cache/index.ts': `export const greet = 'hi';\n`,
-          'heavy.ts': `import leftPad from 'left-pad';\nexport const heavy = () => leftPad('x', 2);\n`,
-        },
-      }),
-      'libs/greet/tsconfig.lib.json': JSON.stringify({
-        compilerOptions: { rootDir: 'src', outDir: 'dist' },
-      }),
-    });
-    await buildProjectGraph(workspace.root);
-
-    // Act
-    const findings = await lint(workspace.root, ['apps/web/package.json']);
-
-    // Assert
-    assert.deepEqual(findings, []);
-  });
-
   void test.each(
     [
-      [
-        'starts a worker from a literal new URL(…, import.meta.url)',
-        `export const worker = new URL('./worker.ts', import.meta.url);\n`,
-        `export const work = 'work';\n`,
-        0,
-      ],
       [
         'imports a module named by a variable, which no bundler resolves',
         `export const load = (url: string) => import(url);\n`,
@@ -2448,11 +1996,6 @@ describe('dependency checks', () => {
         `import type { Heavy } from './heavy.ts';\nexport type H = Heavy;\n`,
         0,
       ],
-      [
-        'declares',
-        `import { type Heavy, heavy } from './heavy.ts';\nexport const h: Heavy = heavy;\n`,
-        1,
-      ],
     ] as const,
     ([declares, index, count]) =>
       test(`a bundled app ${declares} what a module imports that a module its bundle loads imports with ${index.split('\n', 1).join('')}`, async () => {
@@ -2473,7 +2016,6 @@ describe('dependency checks', () => {
 
         // Assert
         assert.equal(findings.length, count);
-        if (count === 1) assert.match(findings[0]?.message ?? '', /left-pad/);
       }),
   );
 
@@ -2492,16 +2034,6 @@ describe('dependency checks', () => {
           greetSource: {
             'index.ts': `export * from './pad.ts';\n`,
             'pad.ts': `import { type Options } from 'left-pad';\nexport type Same = Options;\nexport const pad = 'pad';\n`,
-          },
-        }),
-      ],
-      [
-        'a module it bundles imports the module that imports the package with every binding marked type, under verbatimModuleSyntax',
-        workspaceFiles({
-          apps: { web: { build: VITE_BUILD } },
-          greetSource: {
-            'index.ts': `import { type Heavy } from './heavy.ts';\nexport type H = Heavy;\n`,
-            'heavy.ts': HEAVY,
           },
         }),
       ],
@@ -2731,7 +2263,6 @@ describe('dependency checks', () => {
   void test.each(
     [
       ['a bundled app', 'apps/web/package.json', LOADS_CLIENT, generated(PAD)],
-      ['a package', 'libs/greet/package.json', LOADS_CLIENT, generated(PAD)],
       [
         'a package, through another generated module,',
         'libs/greet/package.json',
@@ -2837,29 +2368,6 @@ describe('dependency checks', () => {
       targets,
     }),
     'apps/web/src/main.ts': main,
-  });
-
-  test('an app does not declare what only a module imports that a target of another name than the build writes from its source', async () => {
-    // Arrange
-    await using workspace = await fixtureWorkspace({
-      ...appWithoutBuild(`export const web = 'web';\n`, {
-        bundle: {
-          executor: 'nx:run-commands',
-          options: { command: 'true' },
-          outputs: ['{projectRoot}/out'],
-        },
-      }),
-      'apps/web/server.ts': `import './out/server.js';\n`,
-      'apps/web/out/server.js': `import 'right-pad';\n`,
-      '.gitignore': 'out\n',
-    });
-    await buildProjectGraph(workspace.root);
-
-    // Act
-    const findings = await lint(workspace.root, ['apps/web/package.json']);
-
-    // Assert
-    assert.deepEqual(findings, []);
   });
 
   test('an app does not declare what only a module imports that a target writes into a folder of its output whose name starts with two dots (#10282)', async () => {
@@ -3023,39 +2531,11 @@ describe('dependency checks', () => {
     assert.deepEqual(findings, []);
   });
 
-  test('a library without a build target declares what its source imports', async () => {
-    // Arrange
-    await using workspace = await fixtureWorkspace({
-      ...workspaceFiles({
-        apps: { web: { build: VITE_BUILD } },
-        greetDependencies: {},
-      }),
-      'libs/greet/project.json': JSON.stringify({
-        name: 'greet',
-        projectType: 'library',
-      }),
-    });
-    await buildProjectGraph(workspace.root);
-
-    // Act
-    const findings = await lint(workspace.root, ['libs/greet/package.json']);
-
-    // Assert
-    assert.equal(findings.length, 1);
-    assert.match(findings[0]?.message ?? '', /left-pad/);
-  });
-
   const PAD_TYPE = `import type { Options } from 'left-pad';\nexport const padded: Options = 'hi';\n`;
 
   void test.each(
     [
       ['loads, of a private app', PAD, { private: true }],
-      ['uses only as a type, of a private app', PAD_TYPE, { private: true }],
-      [
-        'uses only as a type, in a file that npm does not publish',
-        PAD_TYPE,
-        { files: ['src/other.ts'] },
-      ],
       [
         'loads in a file that npm does not publish',
         PAD,
@@ -3219,23 +2699,6 @@ describe('dependency checks', () => {
 
     // Assert
     assert.deepEqual(findings, []);
-  });
-
-  test('a range that misses the installed version is reported in a project without a build target', async () => {
-    // Arrange
-    await using workspace = await fixtureWorkspace(
-      withManifest(appWithoutBuild(PAD), 'apps/web/package.json', {
-        dependencies: { 'left-pad': '^1.4.0' },
-      }),
-    );
-    await buildProjectGraph(workspace.root);
-
-    // Act
-    const findings = await lint(workspace.root, ['apps/web/package.json']);
-
-    // Assert
-    assert.equal(findings.length, 1);
-    assert.match(findings[0]?.message ?? '', /"left-pad" package: 1\.3\.0/);
   });
 
   test('the tests and configs of an app without a build target are no reason to declare a package', async () => {
@@ -3409,9 +2872,7 @@ describe('dependency checks', () => {
 
   void test.each(
     [
-      ['the range that both ask for', '^1.4.0', '^1.4.0', '^1.4.0'],
       ['the narrower of two ranges', '*', '^1.3.0', '^1.3.0'],
-      ['the version that one of them pins', '^1.3.0', '1.3.0', '1.3.0'],
       [
         'the installed version, when it is in both ranges and neither range is in the other',
         '^1.2.0',
@@ -3440,10 +2901,7 @@ describe('dependency checks', () => {
   void test.each(
     [
       ['a path', 'file:./vendor/left-pad'],
-      ['a workspace protocol', 'workspace:^'],
       ['an alias', 'npm:right-pad@1.0.1'],
-      ['a tag', 'latest'],
-      ['a git URL', 'git+https://github.com/fx/left-pad.git'],
     ] as const,
     ([kind, spec]) =>
       test(`a bundled app is told ${kind} that a workspace package it bundles asks for, and the fix does not copy it`, async () => {

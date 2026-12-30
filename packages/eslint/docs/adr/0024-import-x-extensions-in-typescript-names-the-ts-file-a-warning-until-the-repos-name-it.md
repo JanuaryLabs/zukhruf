@@ -1,5 +1,7 @@
 # import-x/extensions in TypeScript names the .ts file, a warning until the repos name it
 
+Tests changed on 2026-12-30 (#11984): the test that reads the two reports of `./a.js` and `./b.js` and the severity is deleted. The test of `--fix` still rewrites both imports, and the other three tests stay.
+
 Superseded in part on 2026-12-23 for the severity. The TypeScript block of `import-x/extensions` is an error in `base`, also for a repo that does not name the `.ts` file yet ([ADR 0031](./0031-every-rule-ships-as-an-error-and-two-stay-warnings-until-zukhruf-has-no-finding-of-theirs.md)).
 
 Status: Accepted 2026-12-18 (backlog #9314).

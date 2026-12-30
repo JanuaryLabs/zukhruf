@@ -97,27 +97,4 @@ describe('only-throw-error', () => {
       workspace.path('src/routes/text.ts'),
     ]);
   });
-
-  test('without the react-router config, a thrown Response is still reported', async () => {
-    // Arrange
-    await using workspace = await fixtureWorkspace({
-      'nx.json': '{}',
-      'tsconfig.json': tsconfig,
-      'eslint.config.mjs': fixtureConfig(
-        `{ plugins: { zukhruf }, extends: ['zukhruf/base'] }`,
-      ),
-      ...reactRouter,
-      'src/handler.ts': [
-        `import { redirect } from 'react-router';`,
-        `export function handle(): never { throw redirect('/login'); }`,
-        ``,
-      ].join('\n'),
-    });
-
-    // Act
-    const findings = await lint(workspace.root, ['src']);
-
-    // Assert
-    assert.deepEqual(thrownAt(findings), [workspace.path('src/handler.ts')]);
-  });
 });

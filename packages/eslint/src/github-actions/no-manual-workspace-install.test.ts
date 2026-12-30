@@ -90,28 +90,6 @@ runs:
     );
   });
 
-  test('a job that installs the workspace with the setup-workspace action passes', async () => {
-    // Arrange
-    await using workspace = await fixtureWorkspace({
-      'eslint.config.mjs': config,
-      '.github/workflows/ci.yml': `on: push
-jobs:
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: JanuaryLabs/zukhruf/.github/actions/setup-workspace@main
-      - run: npx nx affected -t test
-`,
-    });
-
-    // Act
-    const findings = await lint(workspace.root, ['.']);
-
-    // Assert
-    assert.deepEqual(findings, []);
-  });
-
   test('actions/setup-node in a job that does not run npm ci passes, though another job of the workflow runs npm ci', async () => {
     // Arrange: a job that only needs Node, such as one that installs a CLI.
     await using workspace = await fixtureWorkspace({

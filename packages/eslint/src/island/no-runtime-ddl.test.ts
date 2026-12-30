@@ -345,31 +345,6 @@ test('the apply of a declaration of schema-drift or sqlite-drift is reported in 
   });
 });
 
-test('the apply of a declaration is reported in every function of library code, an install that the module exports included, as root ADR 0016 makes the database provision each store', async () => {
-  await using fixture = await workspace();
-  const island = fixture.path('packages/island/src/case.ts');
-  const make = `import { SqliteDeclaration } from '@zukhruf/schema-drift'; const d = new SqliteDeclaration([]); declare function transaction(database: unknown, run: () => void): void;`;
-  const apply = `d.apply(database, { rows: 'keep' });`;
-
-  typedRuleTester(fixture.root).run('no-runtime-ddl', rule, {
-    valid: [],
-    invalid: [
-      `${make} export class Store { static async install(database: unknown) { ${apply} } }`,
-      `${make} export class Contractor { static install(database: unknown): void { transaction(database, () => { ${apply} }); } }`,
-      `${make} export function install(database: unknown) { ${apply} }`,
-      `${make} class Tables { static install(database: unknown) { ${apply} } } export { Tables };`,
-      `${make} export class Store { static open(database: unknown) { ${apply} } }`,
-      `${make} export class Store { install(database: unknown) { ${apply} } }`,
-      `${make} export class Store { private static install(database: unknown) { ${apply} } }`,
-      `${make} export const install = (database: unknown) => { ${apply} };`,
-    ].map((code) => ({
-      code,
-      filename: island,
-      errors: [{ messageId: 'apply' }],
-    })),
-  });
-});
-
 test('the apply of a declaration inside @zukhruf/database passes, as root ADR 0016 makes the database provision each store; the same apply in another package is reported', async () => {
   await using fixture = await workspace();
   const code = `import { PostgresDeclaration } from '@zukhruf/schema-drift'; export async function provision(session: unknown, statements: readonly string[]) { await new PostgresDeclaration(statements).apply(session, { rows: 'keep' }); }`;

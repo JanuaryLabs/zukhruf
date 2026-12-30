@@ -1,5 +1,7 @@
 # The rules of test code are the namespace tests, which the config zukhruf/tests registers
 
+Tests changed on 2026-12-30 (#11984): `config.test.ts` no longer holds the host config that names `zukhruf/tests` in `extends`, nor the check that the `zukhruf` plugin has none of the 18 rules. The host config that spreads `zukhruf.configs['tests']` stays, and `composition.test.ts` still takes `zukhruf/tests` by name. `overrides.test.ts` turns `tests/no-monkey-patch` off only in the block named `tests/legacy`.
+
 Amended on 2026-12-24: the namespace also holds two rules that report only in the tests of a server app. `zukhruf/tests` turns them on with the others, and each finds its scope from the linted file ([ADR 0033](./0033-the-black-box-tests-of-a-server-import-no-code-of-the-app-and-no-backing-service.md)).
 
 Status: Accepted 2026-12-23.

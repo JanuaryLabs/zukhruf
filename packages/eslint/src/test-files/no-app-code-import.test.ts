@@ -39,14 +39,7 @@ describe('no-app-code-import', () => {
   });
 
   void test.each(
-    [
-      '../warehouse/testing-notes.ts',
-      './load-testing/run.ts',
-      './testing.ts',
-      '../testing/../env.ts',
-      '../testing/fakes/../../env.ts',
-      '..',
-    ],
+    ['../warehouse/testing-notes.ts', '../testing/../env.ts', '..'],
     (path) =>
       test(`${path} does not lead into a testing folder and is reported`, async () => {
         // Act

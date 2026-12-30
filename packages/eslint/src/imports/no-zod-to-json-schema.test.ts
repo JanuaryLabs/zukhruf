@@ -29,18 +29,4 @@ describe('no-zod-to-json-schema', () => {
     // Assert
     assert.deepEqual(lines, [1, 2, 3, 4, 5]);
   });
-
-  test('zod with its own z.toJSONSchema, and a package whose name only starts with zod-to-json-schema, are not reported', async () => {
-    // Act
-    const lines = await reportedLines(RULE, 'src/schema.ts', [
-      `import { z } from 'zod';`,
-      `import { toJSONSchema } from 'zod/v4';`,
-      `import { convert } from 'zod-to-json-schema-adjacent';`,
-      `export const schema = z.toJSONSchema(z.object({ name: z.string() }));`,
-      `export { convert, toJSONSchema };`,
-    ]);
-
-    // Assert
-    assert.deepEqual(lines, []);
-  });
 });

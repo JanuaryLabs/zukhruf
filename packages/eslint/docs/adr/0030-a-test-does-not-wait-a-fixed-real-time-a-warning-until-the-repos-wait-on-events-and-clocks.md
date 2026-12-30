@@ -1,5 +1,7 @@
 # A test does not wait a fixed real time, a warning until the repos wait on events and clocks
 
+Tests changed on 2026-12-30 (#11984): `config.test.ts` no longer reads the severity of `tests/no-sleep`. `src/severity.test.ts` and `src/composition/config-ownership.test.ts` hold that no shipped config sets it to `warn`, and that exactly one config names it. A rule that the config sets to `off` is not caught.
+
 Superseded in part on 2026-12-23 for the severity: "at `warn`" in the decision, the option "`error` in `tests` now", and the first two consequences. `tests/no-sleep` is an error in `tests`, its message no longer says that it is a warning, and the entry in zukhruf's `eslint.config.mjs` is gone ([ADR 0031](./0031-every-rule-ships-as-an-error-and-two-stay-warnings-until-zukhruf-has-no-finding-of-theirs.md)).
 
 Status: Accepted 2026-12-23.

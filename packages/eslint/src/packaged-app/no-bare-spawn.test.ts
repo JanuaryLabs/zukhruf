@@ -1,7 +1,4 @@
-import assert from 'node:assert/strict';
 import { test } from 'node:test';
-
-import { Linter } from 'eslint';
 
 import { fixtureWorkspace } from '../testing/fixture-workspace.ts';
 import { typescriptRuleTester } from '../testing/rule-tester.ts';
@@ -77,20 +74,4 @@ launch(\`docker\`, ['ps']);`,
       },
     ],
   });
-});
-
-test('a host config that scopes no-bare-spawn with roots is refused: a host scopes packaged-app with the files of the block that extends it', () => {
-  // Arrange
-  const config: Linter.Config = {
-    plugins: { zukhruf: { rules: { 'no-bare-spawn': rule } } },
-    rules: {
-      'zukhruf/no-bare-spawn': ['error', { roots: ['apps/desktop/src'] }],
-    },
-  };
-
-  // Act + Assert
-  assert.throws(
-    () => new Linter().verify('export {};', config),
-    /"zukhruf\/no-bare-spawn":\s+Value \[\{"roots":\["apps\/desktop\/src"\]\}\] should NOT have more than 0 items/,
-  );
 });

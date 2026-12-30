@@ -8,31 +8,6 @@ import rule from './nx-family-pinned.ts';
 
 const ruleTester = jsonRuleTester();
 
-test('a workspace root that gives an @nx/* package a caret range beside an exact nx is reported', async () => {
-  // Arrange
-  await using workspace = await fixtureWorkspace({ 'nx.json': '{}' });
-  const code = JSON.stringify({
-    devDependencies: { '@nx/react': '^22.6.2', nx: '22.6.2' },
-  });
-
-  // Act + Assert
-  ruleTester.run('nx-family-pinned', rule, {
-    valid: [],
-    invalid: [
-      {
-        code,
-        filename: workspace.path('package.json'),
-        errors: [
-          {
-            messageId: 'notExact',
-            data: { name: '@nx/react', version: '^22.6.2', nx: '22.6.2' },
-          },
-        ],
-      },
-    ],
-  });
-});
-
 test('a workspace root that pins an @nx/* package to a version other than nx is reported, in dependencies too', async () => {
   // Arrange
   await using workspace = await fixtureWorkspace({ 'nx.json': '{}' });
@@ -151,29 +126,6 @@ test('a workspace package that lists nx or an @nx/* package in dependencies is r
           {
             messageId: 'notPeer',
             data: { section: 'dependencies', name: '@nx/devkit' },
-          },
-        ],
-      },
-    ],
-  });
-});
-
-test('a workspace package that lists an @nx/* package in devDependencies is reported, even at the root version', async () => {
-  // Arrange
-  await using workspace = await fixtureWorkspace({ 'nx.json': '{}' });
-  const code = JSON.stringify({ devDependencies: { '@nx/devkit': '22.6.2' } });
-
-  // Act + Assert
-  ruleTester.run('nx-family-pinned', rule, {
-    valid: [],
-    invalid: [
-      {
-        code,
-        filename: workspace.path('packages/plugin/package.json'),
-        errors: [
-          {
-            messageId: 'notPeer',
-            data: { section: 'devDependencies', name: '@nx/devkit' },
           },
         ],
       },

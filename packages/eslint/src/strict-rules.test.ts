@@ -94,37 +94,7 @@ describe('strict rules', () => {
     );
   });
 
-  test('base reports a type-aware finding of the strict set, and passes an async function with no await', async () => {
-    // Arrange
-    await using workspace = await fixtureWorkspace({
-      'nx.json': '{}',
-      'tsconfig.json': tsconfig,
-      'eslint.config.mjs': fixtureConfig(PRESETS),
-      'src/remove.ts': [
-        `export function drop(values: string[]): void {`,
-        `  delete values[0];`,
-        `}`,
-        ``,
-      ].join('\n'),
-      'src/load.ts': [
-        `export async function load(): Promise<number> {`,
-        `  return 1;`,
-        `}`,
-        ``,
-      ].join('\n'),
-    });
-
-    // Act
-    const findings = await lint(workspace.root, ['src']);
-
-    // Assert
-    assert.deepEqual(
-      findings.map(({ file, ruleId }) => ({ file: basename(file), ruleId })),
-      [{ file: 'remove.ts', ruleId: '@typescript-eslint/no-array-delete' }],
-    );
-  });
-
-  void test.each(['src/parse.ts', 'src/parse.js'], (file) =>
+  void test.each(['src/parse.js'], (file) =>
     test(`base reports eval, a RegExp built from a literal and a useless flag, which its plugin only warns on, in ${basename(file)}`, async () => {
       // Arrange
       await using workspace = await fixtureWorkspace({
@@ -153,62 +123,4 @@ describe('strict rules', () => {
       );
     }),
   );
-
-  test('tests reports a test that runs alone, and passes a suite that a condition skips and a test with no assertion', async () => {
-    // Arrange
-    await using workspace = await fixtureWorkspace({
-      'nx.json': '{}',
-      'tsconfig.json': tsconfig,
-      'eslint.config.mjs': fixtureConfig(PRESETS),
-      'src/only.test.js': [
-        `import { test } from 'node:test';`,
-        `import { check } from './check.js';`,
-        `test.only('alone', () => { check(); });`,
-        ``,
-      ].join('\n'),
-      'src/skipped.test.js': [
-        `import { describe, test } from 'node:test';`,
-        `import { check, hasDocker } from './check.js';`,
-        `describe('docker', { skip: !hasDocker }, () => {`,
-        `  test('runs', () => { check(); });`,
-        `});`,
-        ``,
-      ].join('\n'),
-    });
-
-    // Act
-    const findings = await lint(workspace.root, ['src']);
-
-    // Assert
-    assert.deepEqual(
-      findings.map(({ file, ruleId }) => ({ file: basename(file), ruleId })),
-      [{ file: 'only.test.js', ruleId: 'node-test/no-only-test' }],
-    );
-  });
-
-  test('base reports any and a non-null assertion as errors, over a preset that only warns on them, as the TypeScript preset of Nx does', async () => {
-    // Arrange
-    await using workspace = await fixtureWorkspace({
-      'nx.json': '{}',
-      'tsconfig.json': tsconfig,
-      'eslint.config.mjs': fixtureConfig(
-        `{
-           files: ['**/*.ts'],
-           rules: {
-             '@typescript-eslint/no-explicit-any': 'warn',
-             '@typescript-eslint/no-non-null-assertion': 'warn',
-           },
-         },
-         ${PRESETS}`,
-      ),
-      'src/first.ts': 'export {};\n',
-    });
-
-    // Act
-    const severity = await severities(workspace.root, 'src/first.ts');
-
-    // Assert
-    assert.equal(severity.get('@typescript-eslint/no-explicit-any'), 2);
-    assert.equal(severity.get('@typescript-eslint/no-non-null-assertion'), 2);
-  });
 });

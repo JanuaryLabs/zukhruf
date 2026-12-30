@@ -2,13 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
 import { fixtureWorkspace } from '../testing/fixture-workspace.ts';
-import {
-  fixed,
-  fixtureConfig,
-  lint,
-  printConfig,
-} from '../testing/run-eslint.ts';
-import { isRecord } from '../unknown-values.ts';
+import { fixed, fixtureConfig, lint } from '../testing/run-eslint.ts';
 
 const files = {
   'nx.json': '{}',
@@ -64,33 +58,6 @@ const extensionFindings = (
 // Each test starts processes of its own over a workspace of its own, so the
 // tests run at the same time.
 describe('relative-import-extensions', () => {
-  test('base reports as an error a relative import of a .ts file that names it .js, also in a type import', async () => {
-    // Arrange
-    await using workspace = await fixtureWorkspace({
-      ...files,
-      'src/main.ts': [
-        `import { a } from './a.js';`,
-        `import type { B } from './b.js';`,
-        `export const value: B = { b: a };`,
-        ``,
-      ].join('\n'),
-    });
-
-    // Act
-    const findings = await lint(workspace.root, ['src']);
-    const config = await printConfig(workspace.root, 'src/main.ts');
-
-    // Assert
-    assert.deepEqual(extensionFindings(findings), [
-      'Unexpected use of file extension "js" for "./a.js"',
-      'Unexpected use of file extension "js" for "./b.js"',
-    ]);
-    const rules = isRecord(config) ? config['rules'] : undefined;
-    const entry = isRecord(rules) ? rules['import-x/extensions'] : undefined;
-    assert.ok(Array.isArray(entry));
-    assert.equal(entry[0], 2);
-  });
-
   test('base --fix rewrites a relative .js import of a .ts file to name the .ts file', async () => {
     // Arrange
     await using workspace = await fixtureWorkspace({

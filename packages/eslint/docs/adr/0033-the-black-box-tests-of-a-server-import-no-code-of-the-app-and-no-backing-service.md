@@ -1,5 +1,7 @@
 # The black-box tests of a server import no code of the app and no backing service, where a host puts the config
 
+Tests changed on 2026-12-30 (#11984): the two rule tests that the Confirmation names are in `src/test-files/`, not in `src/black-box-tests/`, and `config.test.ts` of that folder went with the config on 2026-12-24. `no-backing-service-import.test.ts` no longer holds each form of import: it reports each package of the list in one form. `no-app-code-import.test.ts` still holds each form.
+
 Superseded in part on 2026-12-24 for the by-place config. Ezz ruled that both rules are on everywhere, after he saw that text2sql, theagentlab, factory, elt and meddit must fix their tests first. `zukhruf/tests` turns the rules on, and the config `zukhruf/black-box-tests` and the set `blackBoxTestRules` are gone. No host gives a place, so each rule finds its scope from the linted file ([ADR 0002](./0002-scope-from-the-linted-file.md)):
 
 - **A test file outside a folder named `testing`.**

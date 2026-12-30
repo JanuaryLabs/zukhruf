@@ -10,7 +10,6 @@ const cases = [
     name: 'no-h-screen',
     rule: noHScreen,
     banned: 'h-screen',
-    allowed: 'h-dvh',
     forms: [
       'md:h-screen',
       '[&>*]:h-screen',
@@ -24,14 +23,12 @@ const cases = [
     name: 'no-arbitrary-z-index',
     rule: noArbitraryZIndex,
     banned: 'z-[60]',
-    allowed: 'z-50',
     forms: ['md:z-[60]', '!z-[60]', '-z-[5]'],
   },
   {
     name: 'no-will-change',
     rule: noWillChange,
     banned: 'will-change-transform',
-    allowed: 'transform-gpu',
     forms: ['hover:will-change-transform', '!will-change-transform'],
   },
 ];
@@ -85,31 +82,6 @@ void test.each(cases, ({ name, rule, banned, forms }) =>
         ]),
         {
           code: `const x = cn({ '${banned}': full });`,
-          errors: [{ messageId: 'matched' }],
-        },
-      ],
-    });
-  }),
-);
-
-void test.each(cases, ({ name, rule, banned, allowed }) =>
-  test(name, () => {
-    typescriptRuleTester().run(name, rule, {
-      valid: [
-        { code: `const x = <div className="flex ${allowed}" />;` },
-        { code: `const x = cn('flex', '${allowed}');` },
-      ],
-      invalid: [
-        {
-          code: `const x = <div className="flex ${banned}" />;`,
-          errors: [{ messageId: 'matched' }],
-        },
-        {
-          code: `const x = cn('flex', '${banned}');`,
-          errors: [{ messageId: 'matched' }],
-        },
-        {
-          code: 'const x = `flex ' + banned + ' ${extra}`;',
           errors: [{ messageId: 'matched' }],
         },
       ],

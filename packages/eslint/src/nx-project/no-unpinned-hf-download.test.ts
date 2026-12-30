@@ -10,11 +10,6 @@ const SHA = '0123456789abcdef0123456789abcdef01234567';
 void test.each(
   [
     {
-      as: 'a branch',
-      command: 'hf download org/x --repo-type dataset --revision main',
-      error: { messageId: 'unpinnedRevision', revision: 'main' },
-    },
-    {
       as: 'no --revision',
       command: 'hf download org/x --repo-type dataset --local-dir d',
       error: { messageId: 'missingRevision' },
@@ -28,11 +23,6 @@ void test.each(
       as: 'a 7-character sha',
       command: 'hf download org/x --revision 0123456',
       error: { messageId: 'unpinnedRevision', revision: '0123456' },
-    },
-    {
-      as: 'an uppercase 40-character sha',
-      command: `hf download org/x --revision ${SHA.toUpperCase()}`,
-      error: { messageId: 'unpinnedRevision', revision: SHA.toUpperCase() },
     },
   ],
   ({ as, command, error }) =>

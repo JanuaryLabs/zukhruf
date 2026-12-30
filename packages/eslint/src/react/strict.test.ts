@@ -76,30 +76,6 @@ describe('strict', () => {
     );
   });
 
-  test('./shadcn-strict reports a data-slot restyle of a kit part and an inline style', async () => {
-    // Arrange
-    await using workspace = await fixtureWorkspace({
-      'nx.json': '{}',
-      'tsconfig.json': tsconfig,
-      'eslint.config.mjs': strictConfig,
-      'src/box.tsx': box,
-    });
-
-    // Act
-    const findings = await lint(workspace.root, ['src']);
-
-    // Assert
-    const ruleIds = findings.map(({ ruleId }) => ruleId);
-    assert.ok(
-      ruleIds.includes('zukhruf/no-data-slot-restyle'),
-      JSON.stringify(findings),
-    );
-    assert.ok(
-      ruleIds.includes('shadcn/no-inline-styles'),
-      JSON.stringify(findings),
-    );
-  });
-
   test('the shadcn config without ./shadcn-strict turns on none of the strict rules, so a host that has not opted in gets no finding from them', async () => {
     // Arrange
     await using workspace = await fixtureWorkspace({

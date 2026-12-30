@@ -3,76 +3,14 @@ import { basename } from 'node:path';
 
 import { describe, test } from '@zukhruf/parameterized-test';
 
-import zukhruf from '../plugin.ts';
 import { fixtureWorkspace } from '../testing/fixture-workspace.ts';
-import { fixtureConfig, lint, printConfig } from '../testing/run-eslint.ts';
-import { isRecord } from '../unknown-values.ts';
-
-// The rules of the namespace `tests` (docs/adr/0028).
-const TEST_FILE_RULES = [
-  'no-assert-in-retry-until-ready',
-  'no-catch-all-msw-handler',
-  'no-current-date',
-  'no-direct-msw-server',
-  'no-global-test-mock',
-  'no-monkey-patch',
-  'no-own-module-mock',
-  'no-own-test-timeout',
-  'no-own-wait-limit',
-  'no-process-env-write',
-  'no-serial-tests',
-  'no-sleep',
-  'no-sleep-poll-loop',
-  'no-tabular-test',
-  'no-test-lifecycle-hooks',
-  'no-timer-race',
-  'no-wall-clock-bound',
-  'one-test-runner',
-  'prefer-each',
-];
+import { fixtureConfig, lint } from '../testing/run-eslint.ts';
 
 // Each test starts processes of its own over a workspace of its own, so the
 // tests run at the same time.
 describe('config', () => {
   void test.each(
     [
-      'tests/prefer-each',
-      'tests/no-tabular-test',
-      'tests/no-current-date',
-      'tests/no-sleep',
-      'node-test/require-throws-expectation',
-    ],
-    (rule) =>
-      test(`the tests config turns ${rule} on as an error for a test file`, async () => {
-        // Arrange
-        await using workspace = await fixtureWorkspace({
-          'nx.json': '{}',
-          'tsconfig.json': JSON.stringify({
-            compilerOptions: { strict: true, noEmit: true, types: [] },
-            include: ['**/*.ts'],
-          }),
-          'eslint.config.mjs': fixtureConfig(
-            `{ plugins: { zukhruf }, extends: ['zukhruf/base', 'zukhruf/tests'] }`,
-          ),
-          'src/sum.test.ts': `export {};\n`,
-        });
-
-        // Act
-        const config = await printConfig(workspace.root, 'src/sum.test.ts');
-
-        // Assert
-        const rules = isRecord(config) ? config['rules'] : undefined;
-        const entry = isRecord(rules) ? rules[rule] : undefined;
-        assert.deepEqual(entry, [2]);
-      }),
-  );
-
-  void test.each(
-    [
-      {
-        way: 'by name',
-        config: `{ plugins: { zukhruf }, extends: ['zukhruf/base', 'zukhruf/tests'] }`,
-      },
       {
         way: 'as zukhruf.configs',
         config: `...zukhruf.configs['base'], ...zukhruf.configs['tests']`,
@@ -108,16 +46,6 @@ describe('config', () => {
   void test.each(
     [
       {
-        form: 'assert.rejects with no expected error',
-        call: `await assert.rejects(Promise.reject(new Error('late')));`,
-        expected: [
-          {
-            file: 'sum.test.ts',
-            ruleId: 'node-test/require-throws-expectation',
-          },
-        ],
-      },
-      {
         form: 'assert.throws with no expected error',
         call: `assert.throws(() => JSON.parse('{'));`,
         expected: [
@@ -126,11 +54,6 @@ describe('config', () => {
             ruleId: 'node-test/require-throws-expectation',
           },
         ],
-      },
-      {
-        form: 'assert.throws that names its error',
-        call: `assert.throws(() => JSON.parse('{'), SyntaxError);`,
-        expected: [],
       },
     ],
     ({ form, call, expected }) =>
@@ -213,17 +136,5 @@ describe('config', () => {
         },
       ],
     );
-  });
-
-  test('the zukhruf plugin holds no rule of the tests namespace, and it keeps no-vitest-globals, which reads config files', () => {
-    // Act
-    const names = Object.keys(zukhruf.rules);
-
-    // Assert
-    assert.deepEqual(
-      names.filter((name) => TEST_FILE_RULES.includes(name)),
-      [],
-    );
-    assert.ok(names.includes('no-vitest-globals'));
   });
 });

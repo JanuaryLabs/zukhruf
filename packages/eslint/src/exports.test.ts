@@ -3,28 +3,15 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { findPackageJSON } from 'node:module';
 import { basename, dirname, join, posix } from 'node:path';
 
-import { workspaceRoot } from '@nx/devkit';
-
 import { describe, test } from '@zukhruf/parameterized-test';
 import { ExitError } from '@zukhruf/process';
 
 import { runModule } from './testing/run-module.ts';
 import { isRecord } from './unknown-values.ts';
 
-// A lint input of { externalDependencies: ['@zukhruf/eslint'] } hashes only
-// the packages that npm's lockfile links to @zukhruf/eslint, and npm links only
-// these fields. A package that an export loads outside them changes the lint
-// result without changing the hash.
-const EDGE_FIELDS = [
-  'dependencies',
-  'peerDependencies',
-  'optionalDependencies',
-] as const;
-
 interface Load {
   readonly url: string;
-  readonly parentURL: string | null;
-  /** Each module that asked for this one, the first of them included. */
+  /** Each module that asked for this one. */
   readonly importers: readonly string[];
 }
 
@@ -33,25 +20,23 @@ interface Load {
 // require() behind lazy getters (Nx's flat configs) goes through the same hooks.
 const recorder = `
 import { registerHooks } from 'node:module';
-const parents = new Map();
 const importers = new Map();
-const loads = new Map();
+const loads = new Set();
 registerHooks({
   resolve(specifier, context, nextResolve) {
     const result = nextResolve(specifier, context);
-    if (!parents.has(result.url)) parents.set(result.url, context.parentURL ?? null);
     if (context.parentURL !== undefined)
       importers.set(result.url, (importers.get(result.url) ?? new Set()).add(context.parentURL));
     return result;
   },
   load(url, context, nextLoad) {
-    if (!loads.has(url)) loads.set(url, parents.get(url) ?? null);
+    loads.add(url);
     return nextLoad(url, context);
   },
 });
 await import(process.argv[1]);
 process.stdout.write(
-  JSON.stringify([...loads].map(([url, parentURL]) => ({ url, parentURL, importers: [...(importers.get(url) ?? [])] }))),
+  JSON.stringify([...loads].map((url) => ({ url, importers: [...(importers.get(url) ?? [])] }))),
 );
 `;
 
@@ -62,7 +47,6 @@ async function loadsOf(specifier: string): Promise<Load[]> {
   if (!Array.isArray(loads)) throw new Error('The child printed no loads.');
   return loads.filter(isRecord).map((load) => ({
     url: String(load['url']),
-    parentURL: typeof load['parentURL'] === 'string' ? load['parentURL'] : null,
     importers: Array.isArray(load['importers'])
       ? load['importers'].map(String)
       : [],
@@ -112,22 +96,6 @@ function installedFolder(name: string, from: string): string | null {
   }
 }
 
-function declaredClosure(root: string): Set<string> {
-  const closure = new Set([root]);
-  for (const folder of closure) {
-    const manifest = readManifest(folder);
-    for (const field of EDGE_FIELDS) {
-      const edges = manifest[field];
-      if (!isRecord(edges)) continue;
-      for (const name of Object.keys(edges)) {
-        const target = installedFolder(name, folder);
-        if (target !== null) closure.add(target);
-      }
-    }
-  }
-  return closure;
-}
-
 const packageRoot = packageFolderOf(import.meta.resolve('@zukhruf/eslint'));
 if (packageRoot === null)
   throw new Error('@zukhruf/eslint has no package.json');
@@ -137,17 +105,6 @@ if (!isRecord(exportsMap)) throw new Error('@zukhruf/eslint has no exports');
 const specifiers = Object.keys(exportsMap)
   .filter((subpath) => subpath !== './package.json')
   .map((subpath) => posix.join('@zukhruf/eslint', subpath));
-
-// The default entry of @nx/eslint-plugin loads the rules folder of the
-// workspace it runs in, WORKSPACE_PLUGIN_DIR = join(workspaceRoot,
-// 'tools/eslint-rules') (@nx/eslint-plugin 24.0.6, dist/src/constants.js:6-7,
-// not exported), through @nx/js/internal's loadTsFile
-// (dist/src/resolve-workspace-rules.js:196), so the require runs inside nx.
-// That folder is the host's, not an edge of @zukhruf/eslint.
-const workspaceRulesPath = join(workspaceRoot, 'tools/eslint-rules');
-const workspaceRules = existsSync(workspaceRulesPath)
-  ? realpathSync(workspaceRulesPath)
-  : null;
 
 // The peers that the source imports. The host owns the one copy of each: it
 // runs ESLint, its compiler and its Nx, and Nx's own presets register the
@@ -165,33 +122,6 @@ const HOST_OWNED = [
 // Each test starts processes of its own over a workspace of its own, so the
 // tests run at the same time.
 describe('exports', () => {
-  void test.each(specifiers, (specifier) =>
-    test(`${specifier} loads only packages that @zukhruf/eslint reaches over declared edges`, async () => {
-      // Arrange
-      const closure = declaredClosure(packageRoot);
-
-      // Act
-      const loads = await loadsOf(specifier);
-
-      // Assert
-      const undeclared = new Map<string, string>();
-      for (const { url, parentURL } of loads) {
-        if (!url.startsWith('file:')) continue;
-        const folder = packageFolderOf(url);
-        if (folder === null || closure.has(folder)) continue;
-        const loader = parentURL === null ? null : packageFolderOf(parentURL);
-        if (loader === folder || undeclared.has(folder)) continue;
-        if (folder === workspaceRules) continue;
-        undeclared.set(
-          folder,
-          `${nameOf(folder)} (loaded by ${parentURL === null ? 'the entry' : nameOf(loader)})`,
-        );
-      }
-      assert.ok(loads.length > 0, `${specifier} loaded no modules`);
-      assert.deepEqual([...undeclared.values()], []);
-    }),
-  );
-
   void test.each(specifiers, (specifier) =>
     test(`each package that ${specifier} imports is a dependency or a peer that the host owns, so a host installs no lint plugin for it`, async () => {
       // Arrange

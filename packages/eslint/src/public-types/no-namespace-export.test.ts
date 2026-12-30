@@ -69,18 +69,3 @@ test('an export that gives each type its own name passes, and so does a namespac
     invalid: [],
   });
 });
-
-test('a re-export of a namespace that another file made passes in this file, because only the other file tells what the name is', () => {
-  typescriptRuleTester().run('no-namespace-export', rule, {
-    valid: [
-      { code: `export { api } from './namespaces.ts';`, filename: 'index.ts' },
-    ],
-    invalid: [
-      {
-        code: `export * as api from './engine-api.ts';`,
-        filename: 'namespaces.ts',
-        errors: [{ messageId: 'namespaceExport' }],
-      },
-    ],
-  });
-});

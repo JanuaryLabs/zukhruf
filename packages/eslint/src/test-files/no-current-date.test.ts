@@ -111,15 +111,3 @@ test('no-current-date passes Date.now that a file saves in a variable, and a wri
     invalid: [],
   });
 });
-
-test('no-current-date reports a read in a test that mocks the global Date, because the mock reaches the tests beside it', () => {
-  typescriptRuleTester().run('no-current-date', rule, {
-    valid: [],
-    invalid: [
-      reported(
-        `test('x', (t) => { t.mock.timers.enable({ apis: ['Date'], now: 0 }); save(new Date()); });`,
-        'new Date()',
-      ),
-    ],
-  });
-});

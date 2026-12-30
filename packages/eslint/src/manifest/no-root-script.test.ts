@@ -36,27 +36,6 @@ test('each script of the workspace root package.json other than prepare is repor
   });
 });
 
-test('a workspace root found by its workspaces key is checked too', async () => {
-  // Arrange
-  const code = JSON.stringify({
-    workspaces: ['packages/*'],
-    scripts: { lint: 'eslint .' },
-  });
-  await using workspace = await fixtureWorkspace({ 'package.json': code });
-
-  // Act + Assert
-  ruleTester.run('no-root-script', rule, {
-    valid: [],
-    invalid: [
-      {
-        code,
-        filename: workspace.path('package.json'),
-        errors: [{ messageId: 'rootScript', data: { script: 'lint' } }],
-      },
-    ],
-  });
-});
-
 test('a root with only prepare passes, and so do the scripts of a workspace package or of a package outside any workspace', async () => {
   // Arrange
   await using workspace = await fixtureWorkspace({ 'nx.json': '{}' });

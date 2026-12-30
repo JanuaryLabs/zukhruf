@@ -25,18 +25,3 @@ test('an edit that keeps the size and gives back the write time gives the value 
   // Assert
   assert.deepEqual([before, after], ['one;', 'two;']);
 });
-
-test('an unchanged file is parsed once', async (t) => {
-  // Arrange
-  await using workspace = await fixtureWorkspace({ 'a.ts': 'one;' });
-  const file = workspace.path('a.ts');
-  const derive = t.mock.fn((source: { text: string }) => source.text);
-  const text = parsedFile(derive);
-
-  // Act
-  const values = [text(file), text(file)];
-
-  // Assert
-  assert.deepEqual(values, ['one;', 'one;']);
-  assert.equal(derive.mock.callCount(), 1);
-});

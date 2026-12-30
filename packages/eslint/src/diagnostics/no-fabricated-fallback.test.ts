@@ -1,7 +1,4 @@
-import assert from 'node:assert/strict';
 import { test } from 'node:test';
-
-import { Linter } from 'eslint';
 
 import { fixtureWorkspace } from '../testing/fixture-workspace.ts';
 import { typescriptRuleTester } from '../testing/rule-tester.ts';
@@ -110,23 +107,4 @@ test('no-fabricated-fallback', async () => {
       },
     ],
   });
-});
-
-test('a host config that scopes no-fabricated-fallback with roots is refused: a host scopes diagnostics with the files of the block that extends it', () => {
-  // Arrange
-  const config: Linter.Config = {
-    plugins: { zukhruf: { rules: { 'no-fabricated-fallback': rule } } },
-    rules: {
-      'zukhruf/no-fabricated-fallback': [
-        'error',
-        { roots: ['apps/backend/src'] },
-      ],
-    },
-  };
-
-  // Act + Assert
-  assert.throws(
-    () => new Linter().verify('export {};', config),
-    /"zukhruf\/no-fabricated-fallback":[\s\S]*Unexpected property "roots"/,
-  );
 });

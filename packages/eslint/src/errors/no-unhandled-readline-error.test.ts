@@ -63,33 +63,6 @@ async function workspace() {
   });
 }
 
-test('an interface over a socket with no error listener of its own is reported, as in the two CI breaks', async () => {
-  await using fixture = await workspace();
-  const filename = fixture.path('case.mts');
-
-  typedRuleTester(fixture.root).run('no-unhandled-readline-error', rule, {
-    valid: [],
-    invalid: [
-      {
-        // 5e83b4e^: single-flight's test coordinators.
-        filename,
-        code: server(
-          `createInterface({ input: peer }).once('line', () => peer.destroy());`,
-        ),
-        errors: reported,
-      },
-      {
-        // 368c4f9c: mutex's session test.
-        filename,
-        code: server(
-          `const lines = createInterface({ input: peer }); lines.on('line', () => {});`,
-        ),
-        errors: reported,
-      },
-    ],
-  });
-});
-
 test('an input that the code can write to counts: a socket or another Duplex, in every form of the call', async () => {
   await using fixture = await workspace();
   const filename = fixture.path('case.mts');

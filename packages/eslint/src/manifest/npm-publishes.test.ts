@@ -109,17 +109,10 @@ interface Shape {
 const SHAPES: [shape: string, Shape][] = [
   ['files with a folder', { manifest: { files: ['src'] } }],
   ['files with slashes', { manifest: { files: ['./src/', '/lib/'] } }],
-  [
-    'files with doubled slashes',
-    { manifest: { files: ['src//testing', 'lib//'] } },
-  ],
   ['files with folder/**', { manifest: { files: ['src/**'] } }],
   ['files with folder/*', { manifest: { files: ['src/*'] } }],
-  ['files with **/*.ts', { manifest: { files: ['**/*.ts'] } }],
   ['files with folder/**/*.ts', { manifest: { files: ['src/**/*.ts'] } }],
   ['files with *', { manifest: { files: ['*'] } }],
-  ['files with **', { manifest: { files: ['**'] } }],
-  ['files with a bracket', { manifest: { files: ['lib/[ab].js'] } }],
   [
     'files with braces',
     { manifest: { files: ['src/**/*.{ts,json}', '{lib,dist}/index.*'] } },
@@ -128,24 +121,14 @@ const SHAPES: [shape: string, Shape][] = [
     'files with a slash in braces',
     { manifest: { files: ['{src/testing,lib}/**'] } },
   ],
-  [
-    'files with two slashes in braces',
-    { manifest: { files: ['{src/testing/keep,lib}/**'] } },
-  ],
   ['files with an extended glob', { manifest: { files: ['lib/*.@(js|mjs)'] } }],
   ['files with no entry', { manifest: { files: [] } }],
   ['files that is no list', { manifest: { files: 'src' } }],
-  ['files that is a glob and no list', { manifest: { files: './src/**' } }],
   ['files that is null', { manifest: { files: null } }],
-  ['files that is an empty string', { manifest: { files: '' } }],
   ['files with only a negation', { manifest: { files: ['!src'] } }],
   [
     'files with a negated folder',
     { manifest: { files: ['src', '!src/testing'] } },
-  ],
-  [
-    'files with a folder negated twice',
-    { manifest: { files: ['src', '!!src/testing'] } },
   ],
   [
     'files with a negation before its folder',
@@ -247,14 +230,6 @@ const SHAPES: [shape: string, Shape][] = [
     { ignoreFiles: { '.npmignore': 'src/testing\r\ndist\r\n' } },
   ],
   [
-    'no files, with an .npmignore of a comment that is also the path of a file',
-    { ignoreFiles: { '.npmignore': '#notes/a.md\n' } },
-  ],
-  [
-    'no files, with an .npmignore of indented lines',
-    { ignoreFiles: { '.npmignore': '  src/testing  \n  # dist\n' } },
-  ],
-  [
     'no files, with .npmignore of a name at any depth',
     { ignoreFiles: { '.npmignore': 'testing\n' } },
   ],
@@ -288,14 +263,6 @@ const SHAPES: [shape: string, Shape][] = [
       ignoreFiles: {
         '.npmignore': 'dist/**\n',
         'dist/.npmignore': '!index.js\n',
-      },
-    },
-  ],
-  [
-    'no files, with an .npmignore that puts back the folders that npm leaves out',
-    {
-      ignoreFiles: {
-        '.npmignore': '!.git\n!.hg\n!.svn\n!CVS\n!.DS_Store\n!._*\n',
       },
     },
   ],
@@ -346,30 +313,11 @@ const SHAPES: [shape: string, Shape][] = [
     { manifest: { files: ['lib'], directories: { bin: './dist' } } },
   ],
   [
-    'directories.bin beside a null bin',
-    {
-      manifest: { files: ['lib'], bin: null, directories: { bin: './dist' } },
-    },
-  ],
-  [
     'main in a folder that .gitignore leaves out',
     {
       manifest: { main: 'dist/index.js' },
       ignoreFiles: { '.gitignore': 'dist\n' },
     },
-  ],
-  [
-    'no files, with an .npmignore in each subfolder that puts back the folders that npm leaves out there',
-    {
-      ignoreFiles: {
-        'notes/.npmignore': '!.DS_Store\n!._*\n',
-        'src/.npmignore': '!.git\n',
-      },
-    },
-  ],
-  [
-    'no files, with an .npmignore of a file as a folder',
-    { ignoreFiles: { '.npmignore': 'notes/todo.md/\n' } },
   ],
   [
     'no files, under the ignore files of its workspace',

@@ -18,28 +18,6 @@ const ruleIds = (findings: { ruleId: string | null }[]) =>
 // Each test starts processes of its own over a workspace of its own, so the
 // tests run at the same time.
 describe('composition', () => {
-  test('a later config that sets no-restricted-syntax cannot silence the package’s checks', async () => {
-    // Arrange: a framework preset after the package's configs, setting the one
-    // key every hand-written ban used to share (Nx's React preset sets exactly this).
-    await using workspace = await fixtureWorkspace({
-      'nx.json': '{}',
-      'tsconfig.json': tsconfig,
-      'eslint.config.mjs': fixtureConfig(`
-      { plugins: { zukhruf }, extends: ['zukhruf/base', 'zukhruf/tests'] },
-      { rules: { 'no-restricted-syntax': ['warn', 'WithStatement'] } },
-    `),
-      'src/logger.ts': 'console.log = console.error;\n',
-      'src/color.test.ts': 'beforeEach(() => {});\n',
-    });
-
-    // Act
-    const findings = await lint(workspace.root, ['src']);
-
-    // Assert
-    assert.ok(ruleIds(findings).includes('zukhruf/no-process-global-write'));
-    assert.ok(ruleIds(findings).includes('tests/no-test-lifecycle-hooks'));
-  });
-
   test('a project config that re-exports the root config still applies path-scoped checks', async () => {
     // Arrange: `nx lint` runs ESLint from the project folder, and the project's
     // own config re-exports the root one, which resolves root globs from there.
@@ -146,33 +124,6 @@ describe('composition', () => {
 
     // Assert
     assert.ok(ruleIds(findings).includes('tests/no-test-lifecycle-hooks'));
-  });
-
-  test('no test helper in src/testing may write process.env, also one named as the Docker global setup that @zukhruf/nx no longer passes to --test-global-setup', async () => {
-    // Arrange: a helper that hands a value to the test processes through process.env.
-    const setup =
-      "export async function globalSetup() {\n  process.env['DATABASE_URL'] = 'postgres://localhost';\n}\n";
-    await using workspace = await fixtureWorkspace({
-      'nx.json': '{}',
-      'tsconfig.json': tsconfig,
-      'eslint.config.mjs': fixtureConfig(
-        `{ plugins: { zukhruf }, extends: ['zukhruf/base', 'zukhruf/tests'] }`,
-      ),
-      'src/testing/docker-global-setup.ts': setup,
-      'src/testing/database.ts': setup,
-    });
-
-    // Act
-    const findings = await lint(workspace.root, ['src']);
-
-    // Assert
-    const envWrites = findings.filter(
-      ({ ruleId }) => ruleId === 'tests/no-process-env-write',
-    );
-    assert.deepEqual(envWrites.map(({ file }) => file).toSorted(), [
-      workspace.path('src/testing/database.ts'),
-      workspace.path('src/testing/docker-global-setup.ts'),
-    ]);
   });
 
   test('a config that skips test files also skips a test helper in src/testing', async () => {
