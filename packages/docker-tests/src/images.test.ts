@@ -24,15 +24,18 @@ async function removeNames(docker: Docker, ...names: string[]): Promise<void> {
   for (const name of names) await docker.images.remove(name);
 }
 
-/** A multi-platform image that no other test uses, so a pull of one platform changes no other test. */
-const MULTI_PLATFORM = 'hello-world:linux';
+/**
+ * A multi-platform image that no other test uses, so a pull of one platform
+ * changes no other test. Its registry has no limit of pulls for an address, as
+ * Docker Hub has (#12025).
+ */
+const MULTI_PLATFORM = 'registry.k8s.io/pause:3.10';
 /**
  * A pull names the image by its registry reference, so a test that pulls a
  * platform of MULTI_PLATFORM cannot pull it under a name of its own run. At
  * disposal this removes the name, and each digest reference that a pull of
- * the test added, when the name was not on the engine before the test: on the
- * classic image store the amd64 platform has the ID of hello-world:latest, and
- * a name left behind is a second name of that ID for every later run (#4358).
+ * the test added, when the name was not on the engine before the test, since a
+ * name left behind is there for every later run (#4358).
  * The classic image store keeps the digest reference of a pull, also after a
  * pull of another platform moves the tag, and after a removal of the tag while
  * another tag of the repository names that image. Two runs at once on one

@@ -17,21 +17,19 @@ import {
 } from '@zukhruf/docker';
 import { TemporaryFiles } from '@zukhruf/fs';
 
-import { TEST_LABEL, removeLabeled, runLabels } from './testing/engine.ts';
-
-/** A small base at a pinned tag. Each build names linux/amd64, so the base is pulled for it, as ADR 0016 says the caller does. */
-const BASE = 'alpine:3.20.3';
-const PLATFORM = 'linux/amd64';
+import {
+  IMAGE,
+  TEST_LABEL,
+  removeLabeled,
+  runLabels,
+} from './testing/engine.ts';
 
 /**
- * Pulls each time: on the containerd image store, an inspect with a platform
- * answers for each platform of the index, also one whose content is not on
- * the engine, so it is no presence check.
+ * Each base is IMAGE, which the engine has, or `scratch`, so no test asks a
+ * registry (#12025). No build but the one that tests `platform` names one.
  */
-async function connect(clock: WallClock = globalThis): Promise<Docker> {
-  const docker = await Docker.connect({ clock, environment: process.env });
-  await docker.images.pull(BASE, { platform: PLATFORM });
-  return docker;
+function connect(clock: WallClock = globalThis): Promise<Docker> {
+  return Docker.connect({ clock, environment: process.env });
 }
 
 /**
@@ -63,7 +61,7 @@ async function startProcessWatcher(
   labels: Record<string, string>,
 ) {
   const watcher = await docker.containers.create({
-    Image: BASE,
+    Image: IMAGE,
     Cmd: ['sleep', '600'],
     // In the environment, not in a command line, so that no process of the watcher matches.
     Env: [`STEP=${run}`],
@@ -119,10 +117,10 @@ describe('docker.images.build()', () => {
       const building = docker.images.build(
         {
           files: [
-            { path: 'Dockerfile', data: `FROM ${BASE}\nRUN ${command}\n` },
+            { path: 'Dockerfile', data: `FROM ${IMAGE}\nRUN ${command}\n` },
           ],
         },
-        { t: name, platform: PLATFORM, labels },
+        { t: name, labels },
       );
 
       // Assert
@@ -152,14 +150,15 @@ describe('docker.images.build()', () => {
     await using docker = await connect();
     const run = randomUUID();
     const labels = await runLabels(run, t.signal);
-    const missing = `zukhruf-missing-${run}:1`;
+    // Nothing listens there, so the answer needs no registry.
+    const missing = `localhost:9/zukhruf-missing-${run}:1`;
     try {
       // Act
       const building = docker.images.build(
         {
           files: [{ path: 'Dockerfile', data: `FROM ${missing}\nRUN true\n` }],
         },
-        { platform: PLATFORM, labels },
+        { labels },
       );
 
       // Assert
@@ -189,14 +188,14 @@ describe('docker.images.build()', () => {
     const name = `zukhruf-test-${run}:local`;
     try {
       await docker.images.build(
-        { files: [{ path: 'Dockerfile', data: `FROM ${BASE}\n` }] },
-        { t: base, platform: PLATFORM, labels },
+        { files: [{ path: 'Dockerfile', data: `FROM ${IMAGE}\n` }] },
+        { t: base, labels },
       );
 
       // Act
       const { ID } = await docker.images.build(
         { files: [{ path: 'Dockerfile', data: `FROM ${base}\nRUN true\n` }] },
-        { t: name, platform: PLATFORM, labels },
+        { t: name, labels },
       );
 
       // Assert
@@ -222,13 +221,12 @@ describe('docker.images.build()', () => {
           files: [
             {
               path: 'Dockerfile',
-              data: `FROM ${BASE}\nRUN sleep 300; echo ${run}\n`,
+              data: `FROM ${IMAGE}\nRUN sleep 300; echo ${run}\n`,
             },
           ],
         },
         {
           t: name,
-          platform: PLATFORM,
           labels,
           signal: controller.signal,
         },
@@ -270,14 +268,14 @@ describe('docker.images.build()', () => {
       const { ID } = await docker.images.build(
         {
           files: [
-            { path: 'Dockerfile', data: `FROM ${BASE}\nCOPY . /ctx/\n` },
+            { path: 'Dockerfile', data: `FROM ${IMAGE}\nCOPY . /ctx/\n` },
             { path: 'bin', directory: true, mode: 0o750 },
             { path: 'bin/run.sh', data: '#!/bin/sh\necho run\n', mode: 0o755 },
             { path: 'data.bin', data: new Uint8Array([0, 1, 2, 255]) },
             { path: 'text.txt', data: text },
           ],
         },
-        { t: name, platform: PLATFORM, labels },
+        { t: name, labels },
       );
 
       // Assert
@@ -333,7 +331,7 @@ describe('docker.images.build()', () => {
     const fromFolder = `zukhruf-test-${run}:folder`;
     // '0' comes before 'Dockerfile' in the byte order of the walk of a folder.
     const long = `0${'n'.repeat(119)}`;
-    const dockerfile = `FROM ${BASE}\nCOPY . /ctx/\n`;
+    const dockerfile = `FROM ${IMAGE}\nCOPY . /ctx/\n`;
     await writeFile(join(scratch.path, long), 'long\n');
     await writeFile(join(scratch.path, 'Dockerfile'), dockerfile);
     try {
@@ -345,11 +343,11 @@ describe('docker.images.build()', () => {
             { path: 'Dockerfile', data: dockerfile },
           ],
         },
-        { t: fromFiles, platform: PLATFORM, labels },
+        { t: fromFiles, labels },
       );
       await docker.images.build(
         { directory: scratch.path },
-        { t: fromFolder, platform: PLATFORM, labels },
+        { t: fromFolder, labels },
       );
 
       // Assert
@@ -377,7 +375,7 @@ describe('docker.images.build()', () => {
     await writeFile(
       join(folder, 'Dockerfile'),
       [
-        `FROM ${BASE}`,
+        `FROM ${IMAGE}`,
         // The bind mount shows the context as the engine got it, owner and all; COPY gives each file to root.
         `RUN --mount=type=bind,target=/ctx stat -c '%u:%g' /ctx/run.sh > /owner.txt`,
         'COPY . /ctx/',
@@ -400,10 +398,7 @@ describe('docker.images.build()', () => {
     await writeFile(join(folder, 'docs', 'other.md'), 'other\n');
     try {
       // Act
-      await docker.images.build(
-        { directory: folder },
-        { t: name, platform: PLATFORM, labels },
-      );
+      await docker.images.build({ directory: folder }, { t: name, labels });
 
       // Assert
       const container = await docker.containers.create({
@@ -460,23 +455,23 @@ describe('docker.images.build()', () => {
       };
     };
     const archive = await packTar([
-      file('Dockerfile', `FROM ${BASE}\nCOPY hello.txt /hello.txt\n`),
+      file('Dockerfile', `FROM ${IMAGE}\nCOPY hello.txt /hello.txt\n`),
       file('hello.txt', `hello ${run}\n`),
     ]);
     // Gzipped or repacked with a short first entry, this one would build.
     const paxFirst = await packTar([
       file('n'.repeat(120), 'long\n'),
-      file('Dockerfile', `FROM ${BASE}\n`),
+      file('Dockerfile', `FROM ${IMAGE}\n`),
     ]);
     try {
       // Act
       await docker.images.build(
         { archive: new Blob([archive]).stream() },
-        { t: name, platform: PLATFORM, labels },
+        { t: name, labels },
       );
       const building = docker.images.build(
         { archive: paxFirst },
-        { t: pax, platform: PLATFORM, labels },
+        { t: pax, labels },
       );
 
       // Assert
@@ -498,7 +493,6 @@ describe('docker.images.build()', () => {
     const names = [`zukhruf-test-${run}:a`, `zukhruf-test-${run}:b`];
     const architecture =
       (await docker.info()).Architecture === 'x86_64' ? 'arm64' : 'amd64';
-    await docker.images.pull(BASE, { platform: `linux/${architecture}` });
     try {
       // Act: no RUN, so no emulator of the other platform is needed.
       const { ID } = await docker.images.build(
@@ -507,10 +501,10 @@ describe('docker.images.build()', () => {
             {
               path: 'build/app.Dockerfile',
               data: [
-                `FROM ${BASE} AS first`,
+                'FROM scratch AS first',
                 'ARG GREETING',
                 'LABEL stage=first greeting=$GREETING',
-                `FROM ${BASE} AS second`,
+                'FROM scratch AS second',
                 'LABEL stage=second',
                 '',
               ].join('\n'),
