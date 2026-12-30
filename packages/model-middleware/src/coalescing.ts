@@ -13,6 +13,7 @@ import type {
 import { SingleFlight } from '@zukhruf/single-flight';
 import { MemoryStore } from '@zukhruf/single-flight/memory';
 
+import { errors } from './calls/errors.ts';
 import { imageKeyInput } from './image-cache.ts';
 import { cacheKey, keyInput } from './key.ts';
 import type { SpeechModelMiddleware } from './speech.ts';
@@ -237,6 +238,10 @@ function withoutUsage<Result extends { readonly usage?: unknown }>(
 
 /** Every caller of a shared stream has left, and the cancel of the model's stream failed. */
 export class CoalescingWarning extends Error {
+  override readonly name = 'CoalescingWarning';
+  static {
+    errors.brand(this, 'CoalescingWarning');
+  }
   readonly code = 'ZUKHRUF_MODEL_MIDDLEWARE_STREAM_CANCEL_FAILED';
   readonly detail: string;
 
@@ -251,7 +256,6 @@ export class CoalescingWarning extends Error {
       `The cancel of a shared model stream failed after every caller left: ${Error.isError(failure) ? failure.message : String(failure)}`,
       { cause: failure },
     );
-    this.name = 'CoalescingWarning';
     this.detail = `model: ${provider}/${modelId}`;
   }
 }

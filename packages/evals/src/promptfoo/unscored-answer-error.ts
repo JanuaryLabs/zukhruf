@@ -1,3 +1,5 @@
+import { errors } from '../errors.ts';
+
 // A run with answers that no assertion scored: promptfoo graded each such row
 // as failed (ASSERT) with no named score, because its assertion threw or
 // failed with no score. promptfoo writes the two the same way, and only its
@@ -8,6 +10,9 @@
 // tests from `tests`.
 export class UnscoredAnswerError extends Error {
   override readonly name = 'UnscoredAnswerError';
+  static {
+    errors.brandOperational(this, 'UnscoredAnswerError');
+  }
   // Each test and epoch whose answer no assertion scored, with promptfoo's
   // reason (gradingResult.reason).
   readonly tests: readonly {

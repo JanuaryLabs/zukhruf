@@ -433,9 +433,9 @@ export interface Retriever<in Q extends QueryType = QueryType, P extends Passage
 }
 
 // @public
-export class RetrieverUnavailableError extends Error {
+export abstract class RetrieverUnavailableError extends Error {
     // (undocumented)
-    readonly name: string;
+    abstract readonly name: 'HostRetrieverUnavailableError' | 'ModelUnavailableError' | 'NoRetrieverAnsweredError';
 }
 
 // @public

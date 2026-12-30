@@ -1,3 +1,4 @@
+import { errors } from './errors.ts';
 import type { ModelName } from './model-identity.ts';
 
 /**
@@ -9,6 +10,9 @@ import type { ModelName } from './model-identity.ts';
  */
 export class ModelMismatchError extends Error {
   override readonly name = 'ModelMismatchError';
+  static {
+    errors.brand(this, 'ModelMismatchError');
+  }
   readonly stored: ModelName;
   readonly query: ModelName;
 

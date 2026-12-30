@@ -12,6 +12,7 @@ import { install, toSql } from '@zukhruf/vectors/sqlite';
 
 import {
   Collapse,
+  HostRetrieverUnavailableError,
   MaximalMarginalRelevance,
   PostprocessingRetriever,
   type Postprocessor,
@@ -19,7 +20,7 @@ import {
   RerankRetriever,
   type RetrieveOptions,
   type Retriever,
-  RetrieverUnavailableError,
+  type RetrieverUnavailableError,
   type ScoredPassage,
   type StoredPassage,
 } from './index.ts';
@@ -277,7 +278,7 @@ test('with a rankWindowSize, MaximalMarginalRelevance picks from the whole windo
   using database = knowledge();
   const engine = search(database);
   const seen: RetrieveOptions<StoredPassage>[] = [];
-  const unavailable = new RetrieverUnavailableError('HTTP 503');
+  const unavailable = new HostRetrieverUnavailableError('HTTP 503');
   const retriever = new PostprocessingRetriever({
     retriever: {
       retrieve: async (
@@ -364,7 +365,7 @@ test('a Collapse after MaximalMarginalRelevance keeps the order of its picks, no
 test('the failures of the retriever pass up unchanged, and a RerankRetriever under it gives a score to every passage of a list of order only', async () => {
   // Arrange: a live source that gives an order only and names one child
   // that was unavailable.
-  const unavailable = new RetrieverUnavailableError('HTTP 503');
+  const unavailable = new HostRetrieverUnavailableError('HTTP 503');
   const failures = new Map([['news', unavailable]]);
   const reranked = new PostprocessingRetriever({
     retriever: new RerankRetriever({

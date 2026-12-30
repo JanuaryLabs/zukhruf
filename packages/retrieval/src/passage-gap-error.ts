@@ -1,3 +1,5 @@
+import { errors } from './errors.ts';
+
 /**
  * The passages of one source do not tile it: a passage starts after the end
  * of the passages before it, so the text from `start` to `end` of the source
@@ -8,6 +10,9 @@
  */
 export class PassageGapError extends Error {
   override readonly name = 'PassageGapError';
+  static {
+    errors.brand(this, 'PassageGapError');
+  }
   readonly source: string;
   /** The end of the passages before the gap, in code points. */
   readonly start: number;

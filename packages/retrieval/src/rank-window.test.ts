@@ -6,12 +6,12 @@ import type { RerankingModel } from 'ai';
 import {
   EmbeddingRerankRetriever,
   FusionRetriever,
+  HostRetrieverUnavailableError,
   PostprocessingRetriever,
   type Postprocessor,
   RerankRetriever,
   type RetrieveOptions,
   type Retriever,
-  RetrieverUnavailableError,
 } from './index.ts';
 import { embeddingModel } from './testing/embedding-model.ts';
 import { ids } from './testing/ids.ts';
@@ -43,7 +43,7 @@ const vectors = {
   ),
 };
 
-const unavailable = new RetrieverUnavailableError('HTTP 503');
+const unavailable = new HostRetrieverUnavailableError('HTTP 503');
 
 /**
  * A host retriever of the candidates, of order only, that records the options

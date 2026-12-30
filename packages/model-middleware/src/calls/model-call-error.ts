@@ -16,9 +16,9 @@ import {
 } from '@ai-sdk/provider';
 import { RetryError, StreamProviderError } from 'ai';
 
-import { ErrorScope, redactSecrets } from '@zukhruf/errors';
+import { redactSecrets } from '@zukhruf/errors';
 
-const errors = new ErrorScope('@zukhruf/model-middleware');
+import { errors } from './errors.ts';
 
 /**
  * Why a model call failed, for the person who reads it. It does not say whether
@@ -41,11 +41,12 @@ export type ModelCallFailure =
 /**
  * A model call that failed in a way that a person can fix: a key, a quota, a
  * model name, the network. `report` of `@zukhruf/errors` gives its message,
- * which holds the status and the provider's own words. The constructor masks
- * the known key shapes in the message, removes terminal codes and makes it one
- * line of at most 400 characters. A key of another shape stays in it. The error
- * keeps no `cause`: the AI SDK's error holds the request, the response and
- * their headers, and a printer that walks the causes would print them.
+ * which holds the status and the provider's own words. The constructor writes
+ * it from the failure and those words: it masks the known key shapes, removes
+ * terminal codes and makes it one line of at most 400 characters. A key of
+ * another shape stays in it. The error keeps no `cause`: the AI SDK's error
+ * holds the request, the response and their headers, and a printer that walks
+ * the causes would print them.
  */
 export class ModelCallError extends Error {
   override readonly name = 'ModelCallError';
@@ -56,9 +57,31 @@ export class ModelCallError extends Error {
 
   readonly failure: ModelCallFailure;
 
-  constructor(message: string, failure: ModelCallFailure) {
-    super(printable(message));
+  /** `words` is what the provider or the AI SDK said, empty when it said nothing. */
+  constructor(failure: ModelCallFailure, words: string) {
+    super(printable(sentence(failure, words)));
     this.failure = failure;
+  }
+}
+
+function sentence(failure: ModelCallFailure, words: string): string {
+  const what = opening(failure);
+  if (what === undefined) return words;
+  return printable(words) === '' ? what : `${what}: ${words}`;
+}
+
+/** What failed, or undefined for a failure that the words alone say. */
+function opening(failure: ModelCallFailure): string | undefined {
+  switch (failure.kind) {
+    case 'not-configured':
+    case 'no-such-model':
+      return undefined;
+    case 'refused':
+      return failure.statusCode === undefined
+        ? 'The provider refused the model call'
+        : `The model call failed with HTTP ${failure.statusCode}`;
+    case 'no-answer':
+      return 'The model call got no answer';
   }
 }
 
@@ -76,12 +99,12 @@ export function modelCallError(error: unknown): ModelCallError | undefined {
   // whose last attempt threw a TypeError.
   if (RetryError.isInstance(error)) return modelCallError(error.lastError);
   if (LoadAPIKeyError.isInstance(error) || LoadSettingError.isInstance(error))
-    return new ModelCallError(error.message, { kind: 'not-configured' });
+    return new ModelCallError({ kind: 'not-configured' }, error.message);
   if (NoSuchModelError.isInstance(error))
-    return new ModelCallError(error.message, {
-      kind: 'no-such-model',
-      modelId: error.modelId,
-    });
+    return new ModelCallError(
+      { kind: 'no-such-model', modelId: error.modelId },
+      error.message,
+    );
   if (GatewayError.isInstance(error)) return gatewayCallError(error);
   if (isReplacedGatewayError(error)) return gatewayNotConfigured();
   // The provider reported it, so it did answer, also when it gave no status.
@@ -229,8 +252,8 @@ function isReplacedGatewayError(error: unknown): boolean {
 
 function gatewayNotConfigured(): ModelCallError {
   return new ModelCallError(
-    'The AI Gateway got no valid key: set the AI_GATEWAY_API_KEY environment variable.',
     { kind: 'not-configured' },
+    'The AI Gateway got no valid key: set the AI_GATEWAY_API_KEY environment variable.',
   );
 }
 
@@ -245,21 +268,14 @@ function refused(
   statusCode: number | undefined,
   error: ProviderError,
 ): ModelCallError {
-  const what =
-    statusCode === undefined
-      ? 'The provider refused the model call'
-      : `The model call failed with HTTP ${statusCode}`;
-  return new ModelCallError(withProviderWords(what, error), {
-    kind: 'refused',
-    statusCode,
-  });
+  return new ModelCallError(
+    { kind: 'refused', statusCode },
+    providerWords(error),
+  );
 }
 
 function noAnswer(error: ProviderError): ModelCallError {
-  return new ModelCallError(
-    withProviderWords('The model call got no answer', error),
-    { kind: 'no-answer' },
-  );
+  return new ModelCallError({ kind: 'no-answer' }, providerWords(error));
 }
 
 /**
@@ -268,10 +284,7 @@ function noAnswer(error: ProviderError): ModelCallError {
  * when that is not JSON. A short reason stays; for any other body the `message`
  * field beside it, which is OpenRouter's own, takes its place.
  */
-function withProviderWords(
-  what: string,
-  { message, data, responseBody }: ProviderError,
-): string {
+function providerWords({ message, data, responseBody }: ProviderError): string {
   const answer = field(data, 'error');
   const raw = field(field(answer, 'metadata'), 'raw');
   const ownMessage = field(answer, 'message');
@@ -285,7 +298,7 @@ function withProviderWords(
       responseBody !== '' &&
       words.includes(responseBody)) ||
     /<(?:!doctype|html|head|body)\b/i.test(words);
-  return isBody || printable(words) === '' ? what : `${what}: ${words}`;
+  return isBody ? '' : words;
 }
 
 const REASON_LIMIT = 200;

@@ -167,12 +167,20 @@ export class Launchctl {
 }
 
 // @public
-export class LaunchctlError extends LaunchdError {
+export abstract class LaunchctlError extends LaunchdError {
     constructor(args: readonly string[], exitCode: number, stderr: string);
     readonly args: readonly string[];
     readonly exitCode: number;
     // (undocumented)
+    abstract readonly name: 'LaunchctlFailedError' | 'ServiceNotFoundError';
+    // (undocumented)
     readonly stderr: string;
+}
+
+// @public
+export class LaunchctlFailedError extends LaunchctlError {
+    // (undocumented)
+    readonly name = "LaunchctlFailedError";
 }
 
 // @public
@@ -187,8 +195,9 @@ export class Launchd<J extends AgentJob | DaemonJob> {
 }
 
 // @public
-export class LaunchdError extends Error {
-    constructor(message: string, options?: ErrorOptions);
+export abstract class LaunchdError extends Error {
+    // (undocumented)
+    abstract readonly name: LaunchctlError['name'] | 'PermissionDeniedError' | 'LaunchdUnavailableError';
 }
 
 // @public (undocumented)
@@ -247,6 +256,8 @@ export interface NetworkSocketKeys {
 // @public
 export class PermissionDeniedError extends LaunchdError {
     constructor(cause: Error);
+    // (undocumented)
+    readonly name = "PermissionDeniedError";
 }
 
 // @public
@@ -298,6 +309,8 @@ export class Service {
 // @public
 export class ServiceNotFoundError extends LaunchctlError {
     constructor(args: readonly string[], exitCode: number, stderr: string, target: string);
+    // (undocumented)
+    readonly name = "ServiceNotFoundError";
     // (undocumented)
     readonly target: string;
 }

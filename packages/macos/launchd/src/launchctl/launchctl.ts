@@ -2,7 +2,7 @@ import { untilAborted } from '@zukhruf/async';
 import { Command, ExitError, ProgramNotFoundError } from '@zukhruf/process';
 
 import {
-  LaunchctlError,
+  LaunchctlFailedError,
   LaunchdUnavailableError,
   PermissionDeniedError,
   ServiceNotFoundError,
@@ -126,8 +126,12 @@ export class Launchctl {
   #error(
     args: readonly string[],
     answer: Answer,
-  ): LaunchctlError | PermissionDeniedError {
-    const error = new LaunchctlError(args, answer.exitCode, answer.stderr);
+  ): LaunchctlFailedError | PermissionDeniedError {
+    const error = new LaunchctlFailedError(
+      args,
+      answer.exitCode,
+      answer.stderr,
+    );
     return answer.exitCode === NOT_PERMITTED
       ? new PermissionDeniedError(error)
       : error;

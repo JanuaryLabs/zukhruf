@@ -1,3 +1,4 @@
+import { errors } from './errors.ts';
 import { RetrieverUnavailableError } from './retriever-unavailable-error.ts';
 
 /**
@@ -8,6 +9,9 @@ import { RetrieverUnavailableError } from './retriever-unavailable-error.ts';
  */
 export class NoRetrieverAnsweredError extends RetrieverUnavailableError {
   override readonly name = 'NoRetrieverAnsweredError';
+  static {
+    errors.brand(this, 'NoRetrieverAnsweredError');
+  }
   readonly failures: ReadonlyMap<string, RetrieverUnavailableError>;
 
   constructor(failures: ReadonlyMap<string, RetrieverUnavailableError>) {

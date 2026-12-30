@@ -1,4 +1,5 @@
 import type { End } from './end.ts';
+import { errors } from './errors.ts';
 
 /**
  * A started process ended before what its caller waited for: its ready line
@@ -9,6 +10,9 @@ import type { End } from './end.ts';
  */
 export class ProcessEndedError extends Error {
   override readonly name = 'ProcessEndedError';
+  static {
+    errors.brand(this, 'ProcessEndedError');
+  }
   readonly end: End;
   /** The stderr tail of the process. */
   readonly stderr: string;

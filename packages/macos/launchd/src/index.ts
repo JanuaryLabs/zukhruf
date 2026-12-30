@@ -1,5 +1,6 @@
 export {
   LaunchctlError,
+  LaunchctlFailedError,
   LaunchdError,
   LaunchdUnavailableError,
   PermissionDeniedError,

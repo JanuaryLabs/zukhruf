@@ -1052,7 +1052,7 @@ An assertion that throws is not a failed call either: it is a defect of the scor
 
 The package throws the built-in error classes, `RefusedDataError` of `./ranking`, and `UnscoredAnswerError` of `./promptfoo`. A `RangeError` is a value outside the rules of a part. An `Error` is a name that no scorecard gives, or a case field that a case reader cannot read. A `TypeError` is a value of the wrong type.
 
-A `RefusedDataError` is data that a reader refuses: what the text of qrels, of a run, of scores or of a verdicts or decision file holds, or a row that the reader of a host gives to `Row` or `QrelsBuilder`. It is the one class for such a refusal, so a host can tell bad data from a mistake in the code, which keeps its own class and its stack. `report` of `@zukhruf/errors` calls it operational.
+A `RefusedDataError` is data that a reader refuses: what the text of qrels, of a run, of scores or of a verdicts or decision file holds, or a row that the reader of a host gives to `Row` or `QrelsBuilder`. It is the one class for such a refusal, so a host can tell bad data from a mistake in the code, which keeps its own class and its stack. `report` of `@zukhruf/errors` calls it operational, and `UnscoredAnswerError` too.
 
 The message of refused qrels, of a refused run or of refused scores starts with its place ([ranking ADR 0028](docs/adr/ranking/0028-qrels-are-also-built-row-by-row-and-a-layout-names-the-file-of-qrels-that-it-refuses.md)):
 

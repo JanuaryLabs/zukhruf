@@ -352,6 +352,16 @@ export type HeadMembers<P extends StoredPassage, M extends MembersShape> = M ext
 };
 
 // @public
+export class HostRetrieverUnavailableError extends RetrieverUnavailableError {
+    constructor(reason: string, options?: {
+        readonly cause: unknown;
+    });
+    // (undocumented)
+    readonly name = "HostRetrieverUnavailableError";
+    readonly reason: string;
+}
+
+// @public
 export class HydeRetriever<in out P extends Passage = Passage, out I extends RankedPassage<P> = RankedPassage<P>> implements Retriever<QueryType, P, I> {
     constructor(options: {
         readonly retriever: Retriever<QueryBundle, P, I>;
@@ -682,9 +692,9 @@ export type RetrieverNames<K extends string> = ([K] extends [never] ? {
 } : unknown) & Readonly<Record<Extract<K, `${string}:${string}`>, never>>;
 
 // @public
-export class RetrieverUnavailableError extends Error {
+export abstract class RetrieverUnavailableError extends Error {
     // (undocumented)
-    readonly name: string;
+    abstract readonly name: 'HostRetrieverUnavailableError' | 'ModelUnavailableError' | 'NoRetrieverAnsweredError';
 }
 
 // @public

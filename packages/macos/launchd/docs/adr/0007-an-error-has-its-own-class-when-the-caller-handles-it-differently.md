@@ -1,5 +1,7 @@
 # An error has its own class when the caller handles it differently
 
+Amended on 2026-12-30 (#12040): `LaunchdError` and `LaunchctlError` are abstract families, so no call throws one of them itself ([errors ADR 0005](../../../../errors/docs/adr/0005-a-class-with-subclasses-is-an-abstract-family-and-only-a-leaf-is-thrown.md)). An exit code with no class of its own, a failed bootstrap included, is a `LaunchctlFailedError`, which extends `LaunchctlError` and has the same message and fields. It is also the `cause` of a `PermissionDeniedError` that comes from launchctl. A catch of `LaunchctlError` or `LaunchdError` with `instanceof` still works.
+
 Amended on 2026-12-25 (zukhruf #10419): `LaunchdUnavailableError` has the operational mark of `@zukhruf/errors` ([errors ADR 0006](../../../../errors/docs/adr/0006-a-class-says-that-a-person-can-fix-its-error-and-report-gives-a-host-the-message-or-the-stack-text.md)). With no mark, `report` joined its message with that of its cause, the marked `ProgramNotFoundError`, and told a person on Linux to install `/bin/launchctl`.
 
 Amended on 2026-12-25 (zukhruf #10255): `LaunchdUnavailableError` comes from the `ProgramNotFoundError` of `@zukhruf/process`, not from each `ENOENT` of the start. Node gives `ENOENT` for a missing current folder too, and that says nothing about macOS: the package passes that error on ([process ADR 0017](../../../../process/docs/adr/0017-starterror-is-a-family-and-the-leaf-says-whether-a-person-installs-the-program.md)).

@@ -15,6 +15,7 @@ import {
   type Fusion,
   type FusionInput,
   FusionRetriever,
+  HostRetrieverUnavailableError,
   MultiQueryRetriever,
   NoRetrieverAnsweredError,
   type Passage,
@@ -137,7 +138,7 @@ const retrievers = (
   },
 });
 
-// A host adapter whose source cannot answer throws RetrieverUnavailableError
+// A host adapter whose source cannot answer throws HostRetrieverUnavailableError
 // (ADR 0014).
 const unavailable = (error: RetrieverUnavailableError): Retriever => ({
   retrieve: () => Promise.reject(error),
@@ -206,7 +207,9 @@ test('each retriever takes its weight in its entry, 1 when absent', async () => 
 test('a retriever that throws RetrieverUnavailableError is left out and named in failures, and the others still answer (#5582)', async () => {
   // Arrange
   using database = contract(rows);
-  const down = new RetrieverUnavailableError('web search answered HTTP 503');
+  const down = new HostRetrieverUnavailableError(
+    'web search answered HTTP 503',
+  );
   const retriever = new FusionRetriever({
     retrievers: {
       web: { retriever: unavailable(down) },
@@ -228,7 +231,9 @@ test('a retriever that throws RetrieverUnavailableError is left out and named in
 test('a RetrieverUnavailableError leaves its siblings running: a sibling that answers on a later turn keeps its signal unaborted, and its passages are in the result', async () => {
   // Arrange: the sibling answers after setImmediate, when the unavailable
   // retriever has long rejected.
-  const down = new RetrieverUnavailableError('web search answered HTTP 503');
+  const down = new HostRetrieverUnavailableError(
+    'web search answered HTTP 503',
+  );
   const signals: (AbortSignal | undefined)[] = [];
   const live = new LiveRetriever(['doi-1', 'doi-2']);
   const late: Retriever = {
@@ -260,8 +265,8 @@ test('a RetrieverUnavailableError leaves its siblings running: a sibling that an
 
 test("a nested fusion's failure beside a failure of the outer fusion: each is named, the nested one by its path, outer:inner, the outer one by its name", async () => {
   // Arrange
-  const pubmed = new RetrieverUnavailableError('HTTP 429');
-  const web = new RetrieverUnavailableError('HTTP 503');
+  const pubmed = new HostRetrieverUnavailableError('HTTP 429');
+  const web = new HostRetrieverUnavailableError('HTTP 503');
   const retriever = new FusionRetriever({
     retrievers: {
       literature: {
@@ -293,9 +298,9 @@ test("a nested fusion's failure beside a failure of the outer fusion: each is na
 test('a nested fusion names each failure by its path, outer:inner, for an inner fusion that answered in part and for one where no retriever answered', async () => {
   // Arrange
   using database = contract(rows);
-  const pubmed = new RetrieverUnavailableError('HTTP 429');
-  const trials = new RetrieverUnavailableError('timeout');
-  const preprints = new RetrieverUnavailableError('HTTP 503');
+  const pubmed = new HostRetrieverUnavailableError('HTTP 429');
+  const trials = new HostRetrieverUnavailableError('timeout');
+  const preprints = new HostRetrieverUnavailableError('HTTP 503');
   const retriever = new FusionRetriever({
     retrievers: {
       literature: {
@@ -340,8 +345,8 @@ test('a nested fusion names each failure by its path, outer:inner, for an inner 
 
 test('when no retriever answered, the call throws NoRetrieverAnsweredError, a RetrieverUnavailableError that names each failure, not an empty list', async () => {
   // Arrange
-  const pubmed = new RetrieverUnavailableError('HTTP 429');
-  const web = new RetrieverUnavailableError('HTTP 503');
+  const pubmed = new HostRetrieverUnavailableError('HTTP 429');
+  const web = new HostRetrieverUnavailableError('HTTP 503');
   const retriever = new FusionRetriever({
     retrievers: {
       pubmed: { retriever: unavailable(pubmed) },
@@ -796,7 +801,7 @@ test('a live source of order only fuses beside an engine search by reciprocal ra
 
 test('a FusionRetriever whose only retriever with a weight above 0 is unavailable answers with the passages of the other retrievers, which add nothing to a score, and names the failure (#5720)', async () => {
   // Arrange
-  const down = new RetrieverUnavailableError('HTTP 503');
+  const down = new HostRetrieverUnavailableError('HTTP 503');
   const retriever = new FusionRetriever({
     retrievers: {
       kept: { retriever: new LiveRetriever(['a', 'b']), weight: 0 },
@@ -951,7 +956,7 @@ void test.each(
 test('a host Fusion<RankedDoc> gets one input for each retriever, named by it, with its weight, 1 when absent, and its passages as docs with their ids, and an empty input for a retriever that was unavailable; the call gives the passages in the order and with the scores of the fusion', async () => {
   // Arrange: the host fusion ranks the ids in the reverse order of their
   // first appearance.
-  const down = new RetrieverUnavailableError('HTTP 503');
+  const down = new HostRetrieverUnavailableError('HTTP 503');
   const inputs: FusionInput<RankedDoc>[] = [];
   const reversed: Fusion<RankedDoc> = {
     fuse: (given) => {
@@ -1367,7 +1372,9 @@ test('UngroupRetriever passes the failures of its retriever up unchanged (#5789)
     grouping: new FieldCollapse({ field: 'metadata.product' }),
   });
   type Head = Awaited<ReturnType<typeof meaning.retrieve>>['passages'][number];
-  const down = new RetrieverUnavailableError('web search answered HTTP 503');
+  const down = new HostRetrieverUnavailableError(
+    'web search answered HTTP 503',
+  );
   const web: Retriever<string, Head['passage'], Head> = {
     retrieve: () => Promise.reject(down),
   };

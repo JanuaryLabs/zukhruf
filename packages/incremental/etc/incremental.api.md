@@ -71,6 +71,8 @@ export type Input = RelativePath | Glob;
 export class InvalidPipelineError extends Error {
     constructor(problems: readonly string[]);
     // (undocumented)
+    readonly name = "InvalidPipelineError";
+    // (undocumented)
     readonly problems: readonly string[];
 }
 
@@ -109,6 +111,8 @@ export type ManualStage = StageFields & {
 // @public (undocumented)
 export class MissingOutputError extends Error {
     constructor(path: RelativePath);
+    // (undocumented)
+    readonly name = "MissingOutputError";
     // (undocumented)
     readonly path: RelativePath;
 }
@@ -358,6 +362,8 @@ export class StageFailedError extends Error {
         readonly cause: unknown;
     });
     // (undocumented)
+    readonly name = "StageFailedError";
+    // (undocumented)
     readonly stage: string;
 }
 
@@ -384,6 +390,8 @@ export type StageIdentity = {
 export class StagesFailedError extends AggregateError {
     constructor(errors: readonly [StageFailedError, ...StageFailedError[]]);
     errors: [StageFailedError, ...StageFailedError[]];
+    // (undocumented)
+    readonly name = "StagesFailedError";
 }
 
 // @public (undocumented)
@@ -399,6 +407,8 @@ export class UnknownTargetError extends Error {
     constructor(target: string, known: readonly string[], kind: 'declared' | 'prunable');
     // (undocumented)
     readonly known: readonly string[];
+    // (undocumented)
+    readonly name = "UnknownTargetError";
     // (undocumented)
     readonly target: string;
 }

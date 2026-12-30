@@ -12,11 +12,11 @@ import { install, toSql } from '@zukhruf/vectors/sqlite';
 
 import {
   FusionRetriever,
+  HostRetrieverUnavailableError,
   HydeRetriever,
   type QueryBundle,
   RerankRetriever,
   type RetrieveOptions,
-  RetrieverUnavailableError,
 } from './index.ts';
 import {
   SqliteEmbeddingRetriever,
@@ -286,7 +286,7 @@ test('a failed model call rejects', async () => {
 
 test('the failures of the retriever pass up unchanged, and its list of order only keeps no score', async () => {
   // Arrange
-  const unavailable = new RetrieverUnavailableError('HTTP 503');
+  const unavailable = new HostRetrieverUnavailableError('HTTP 503');
   const live = new LiveRetriever<QueryBundle>(
     ['web-1', 'web-2'],
     new Map([['news', unavailable]]),

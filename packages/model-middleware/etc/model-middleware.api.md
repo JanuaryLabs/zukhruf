@@ -46,8 +46,14 @@ export type AttemptTimeoutOptions = {
 
 // @public
 export class BudgetExceededError extends Error {
-    constructor(message: string, budget: UsageBudget);
+    constructor(budget: UsageBudget, input: {
+        readonly unit: 'calls' | 'tokens';
+        readonly allowed: number;
+        readonly spent: number;
+    });
     readonly budget: UsageBudget;
+    // (undocumented)
+    readonly name = "BudgetExceededError";
 }
 
 // @public
@@ -77,6 +83,8 @@ export class CoalescingWarning extends Error {
     readonly code = "ZUKHRUF_MODEL_MIDDLEWARE_STREAM_CANCEL_FAILED";
     // (undocumented)
     readonly detail: string;
+    // (undocumented)
+    readonly name = "CoalescingWarning";
 }
 
 // @public

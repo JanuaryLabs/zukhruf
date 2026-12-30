@@ -13,13 +13,14 @@ import { install, toSql } from '@zukhruf/vectors/sqlite';
 import {
   type Fusion,
   type FusionInput,
+  HostRetrieverUnavailableError,
   MultiQueryRetriever,
   type Passage,
   type QueryType,
   type RankedDoc,
   type RetrievalResult,
   type RetrieveOptions,
-  RetrieverUnavailableError,
+  type RetrieverUnavailableError,
   ScoreFusion,
   type ScoredPassage,
   max,
@@ -429,9 +430,9 @@ test('the failures of the searches merge by name, in the order of the searches, 
   // Arrange: a host fusion that names the children it could not reach; the
   // query and the second version reach no news, and the first version no
   // wiki.
-  const first = new RetrieverUnavailableError('news: HTTP 503');
-  const wiki = new RetrieverUnavailableError('wiki: HTTP 429');
-  const second = new RetrieverUnavailableError('news: timeout');
+  const first = new HostRetrieverUnavailableError('news: HTTP 503');
+  const wiki = new HostRetrieverUnavailableError('wiki: HTTP 429');
+  const second = new HostRetrieverUnavailableError('news: timeout');
   const failures = new Map<
     string,
     ReadonlyMap<string, RetrieverUnavailableError>
@@ -472,7 +473,7 @@ test('the failures of the searches merge by name, in the order of the searches, 
 test('a search that throws aborts the signal of the other searches, with the error as the reason, and the call waits until they have stopped, then rejects with it, a RetrieverUnavailableError too: every version reads one retriever (#6960)', async () => {
   // Arrange: the last version, 'revoke token', cannot reach the source; the
   // other searches honour their signal, but stop only when released.
-  const down = new RetrieverUnavailableError('HTTP 503');
+  const down = new HostRetrieverUnavailableError('HTTP 503');
   const events: string[] = [];
   const release = new Latch();
   const signals: (AbortSignal | undefined)[] = [];

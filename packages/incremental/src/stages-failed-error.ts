@@ -1,8 +1,13 @@
+import { errors } from './errors.ts';
 import type { StageFailedError } from './stage-failed-error.ts';
 
-// The end of a `keep-going` run in which a stage failed. It has no mark of
-// @zukhruf/errors: its members decide what `report` gives (ADR 0014).
+// The end of a `keep-going` run in which a stage failed. It is not marked
+// as operational: its members decide what `report` gives (ADR 0014).
 export class StagesFailedError extends AggregateError {
+  override readonly name = 'StagesFailedError';
+  static {
+    errors.brand(this, 'StagesFailedError');
+  }
   /** Each failure, in run order. */
   // `declare`: a field would replace the list that AggregateError sets.
   declare errors: [StageFailedError, ...StageFailedError[]];
@@ -12,6 +17,5 @@ export class StagesFailedError extends AggregateError {
       errors,
       errors.length === 1 ? '1 stage failed' : `${errors.length} stages failed`,
     );
-    this.name = 'StagesFailedError';
   }
 }

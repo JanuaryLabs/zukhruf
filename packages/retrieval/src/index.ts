@@ -56,6 +56,7 @@ export type {
   WeightedRetriever,
 } from './fusion-retriever.ts';
 export type { FusionInput, Fusion, RankedDoc, ScoreDoc } from './fusion.ts';
+export { HostRetrieverUnavailableError } from './host-retriever-unavailable-error.ts';
 export { HydeRetriever } from './hyde-retriever.ts';
 export type { ListScores } from './list-scores.ts';
 export { LongContextReorder } from './long-context-reorder.ts';

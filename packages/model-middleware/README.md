@@ -1607,7 +1607,16 @@ class UsageBudget {
   get remainingTokens(): number; // at least 0; Infinity with no maxTokens
 }
 class BudgetExceededError extends Error {
+  readonly name: 'BudgetExceededError';
   readonly budget: UsageBudget; // the budget that refused the call
+  constructor(
+    budget: UsageBudget,
+    limit: {
+      readonly unit: 'calls' | 'tokens';
+      readonly allowed: number;
+      readonly spent: number;
+    },
+  );
 }
 type BudgetOptions = { readonly budget: UsageBudget };
 function budgetMiddleware(options: BudgetOptions): LanguageModelV4Middleware;
@@ -1703,7 +1712,7 @@ type ModelCallFailure =
 class ModelCallError extends Error {
   readonly name: 'ModelCallError';
   readonly failure: ModelCallFailure;
-  constructor(message: string, failure: ModelCallFailure);
+  constructor(failure: ModelCallFailure, words: string); // writes the message from both
 }
 
 // Outside the call: throw modelCallError(error) ?? error

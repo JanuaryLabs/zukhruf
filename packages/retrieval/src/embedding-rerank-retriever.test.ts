@@ -8,13 +8,14 @@ import { Latch } from '@zukhruf/async';
 
 import {
   EmbeddingRerankRetriever,
+  HostRetrieverUnavailableError,
   MaximalMarginalRelevance,
   type Passage,
   PostprocessingRetriever,
   type RankedPassage,
   type Rescored,
   type RetrieveOptions,
-  RetrieverUnavailableError,
+  type RetrieverUnavailableError,
 } from './index.ts';
 import { aloneAndPostprocessed } from './testing/alone-and-postprocessed.ts';
 import { embeddingModel } from './testing/embedding-model.ts';
@@ -443,7 +444,7 @@ test('the options of the call reach its retriever unchanged but for includeVecto
   // Arrange
   const seen: RetrieveOptions[] = [];
   const signals: (AbortSignal | undefined)[] = [];
-  const unavailable = new RetrieverUnavailableError('HTTP 503');
+  const unavailable = new HostRetrieverUnavailableError('HTTP 503');
   const source = new LiveRetriever(
     ['alpha', 'beta'],
     new Map([['news', unavailable]]),

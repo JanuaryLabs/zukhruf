@@ -7,10 +7,11 @@ import type { RerankingModel } from 'ai';
 import { Latch } from '@zukhruf/async';
 
 import {
+  HostRetrieverUnavailableError,
   RerankRetriever,
   type Rescored,
   type RetrieveOptions,
-  RetrieverUnavailableError,
+  type RetrieverUnavailableError,
   type ScoredPassage,
   type StoredPassage,
 } from './index.ts';
@@ -377,7 +378,7 @@ test('an empty list gives no passages and makes no call to the reranking model',
 test('a list of order only comes back with a score on every passage, the relevance that the reranking model gives it, best first, and the failures of its retriever pass up unchanged', async () => {
   // Arrange: a live source that gives an order only and names one child
   // that was unavailable.
-  const unavailable = new RetrieverUnavailableError('HTTP 503');
+  const unavailable = new HostRetrieverUnavailableError('HTTP 503');
   const rerank = new RerankRetriever({
     retriever: new LiveRetriever(
       ['alpha', 'beta', 'gamma'],

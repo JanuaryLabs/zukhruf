@@ -81,7 +81,7 @@ await service.kill('SIGHUP');
 await service.kill(15);
 ```
 
-When the service is loaded and has no process, launchctl exits 3 (No process to signal), and `kill()` rejects with `LaunchctlError`. When launchd has no such service in the domain, `kill()` rejects with `ServiceNotFoundError`.
+When the service is loaded and has no process, launchctl exits 3 (No process to signal), and `kill()` rejects with `LaunchctlFailedError`. When launchd has no such service in the domain, `kill()` rejects with `ServiceNotFoundError`.
 
 A job with `KeepAlive: true` starts again after its process ends. By default, launchd starts a job at most once every 10 seconds (`ThrottleInterval`, launchd.plist(5), lines 325-328).
 
@@ -127,7 +127,7 @@ switch (state.state) {
 
 ## Enable and disable
 
-`disable()` sets the disabled override of the label. launchd then refuses to load the service in the domain until `enable()`, also after a restart of the computer (launchctl(1), lines 90-95): `bootstrap()` rejects with `LaunchctlError`, exit code 5 (Input/output error). launchd keeps the override itself, apart from the job file. A disable changes only the next loads: boot out a loaded service too.
+`disable()` sets the disabled override of the label. launchd then refuses to load the service in the domain until `enable()`, also after a restart of the computer (launchctl(1), lines 90-95): `bootstrap()` rejects with `LaunchctlFailedError`, exit code 5 (Input/output error). launchd keeps the override itself, apart from the job file. A disable changes only the next loads: boot out a loaded service too.
 
 ```ts
 await service.bootout();
@@ -326,9 +326,9 @@ An error has its own class when a caller does something different after it ([ADR
 | `PermissionDeniedError`   | The write or the removal of the job file fails with `EACCES` or `EPERM`, or launchctl exits 1 (Operation not permitted). Daemons need root. | Run as root, or install an agent           |
 | `LaunchdUnavailableError` | There is no `/bin/launchctl`: this system is not macOS                                                                                      | Skip the work for launchd on this system   |
 
-Each class extends a base class, so a broad catch still works. `LaunchdError` is the base of every error of the package. `LaunchctlError` is the base of every answer of launchctl that is an error: it has `args`, `exitCode` and `stderr`. An exit code with no class of its own is a `LaunchctlError`. For example, a bootstrap that launchd refuses often exits 5 (Input/output error) with no reason, and stderr says "Try re-running the command as root for richer errors." A bootstrap of a disabled service exits 5 too, not 119 (Service is disabled), so a disabled service has no class of its own. `launchctl error <code>` decodes each code.
+Each class extends an abstract family, so a broad catch with `instanceof` still works. No call throws a family itself. `LaunchdError` is the family of every error of the package. `LaunchctlError` is the family of every answer of launchctl that is an error: it has `args`, `exitCode` and `stderr`. An exit code with no class of its own is a `LaunchctlFailedError`. For example, a bootstrap that launchd refuses often exits 5 (Input/output error) with no reason, and stderr says "Try re-running the command as root for richer errors." A bootstrap of a disabled service exits 5 too, not 119 (Service is disabled), so a disabled service has no class of its own. `launchctl error <code>` decodes each code.
 
-`PermissionDeniedError` comes from the file or from launchctl, so it extends `LaunchdError`. Its `cause` is the error of Node.js or the `LaunchctlError`. Another error of the file system, such as `ENOSPC`, stays the error of Node.js. A cancel rejects with the reason of the signal, as each cancel does ([the async glossary](../../async/CONTEXT.md)).
+`PermissionDeniedError` comes from the file or from launchctl, so it extends `LaunchdError`. Its `cause` is the error of Node.js or the `LaunchctlFailedError`. Another error of the file system, such as `ENOSPC`, stays the error of Node.js. A cancel rejects with the reason of the signal, as each cancel does ([the async glossary](../../async/CONTEXT.md)).
 
 `LaunchdUnavailableError` is operational: `report` of [@zukhruf/errors](../../errors/README.md) gives a host its message with no stack.
 
@@ -684,11 +684,18 @@ export type PropertyListValue =
   | readonly PropertyListValue[]
   | { readonly [key: string]: PropertyListValue };
 
-/** The base of every error of the package. */
-export class LaunchdError extends Error {}
+/** Each error of the package. A family of `@zukhruf/errors`: never thrown itself. */
+export abstract class LaunchdError extends Error {
+  abstract override readonly name:
+    | LaunchctlError['name']
+    | 'PermissionDeniedError'
+    | 'LaunchdUnavailableError';
+}
 
-/** launchctl exited with a code that is not 0. The base of every answer of launchctl that is an error. */
-export class LaunchctlError extends LaunchdError {
+/** launchctl exited with a code that is not 0. A family of `@zukhruf/errors` too. */
+export abstract class LaunchctlError extends LaunchdError {
+  abstract override readonly name:
+    'LaunchctlFailedError' | 'ServiceNotFoundError';
   /** The arguments after /bin/launchctl, such as ['kickstart', '-p', 'gui/501/com.example.sync']. */
   readonly args: readonly string[];
   /** `launchctl error <code>` decodes it. */
@@ -696,13 +703,21 @@ export class LaunchctlError extends LaunchdError {
   readonly stderr: string;
 }
 
+/** launchctl exited with a code that has no class of its own. */
+export class LaunchctlFailedError extends LaunchctlError {
+  override readonly name = 'LaunchctlFailedError';
+}
+
 /** launchctl exited 113 (Could not find specified service) for kickstart or kill. */
 export class ServiceNotFoundError extends LaunchctlError {
+  override readonly name = 'ServiceNotFoundError';
   readonly target: string;
 }
 
-/** EACCES or EPERM on the job file, or launchctl exit code 1. `cause` is the error of Node.js or the LaunchctlError. */
-export class PermissionDeniedError extends LaunchdError {}
+/** EACCES or EPERM on the job file, or launchctl exit code 1. `cause` is the error of Node.js or the LaunchctlFailedError. */
+export class PermissionDeniedError extends LaunchdError {
+  override readonly name = 'PermissionDeniedError';
+}
 
 /** There is no /bin/launchctl: this system is not macOS. `cause` is the ProgramNotFoundError of @zukhruf/process, whose own cause is the error of Node.js. */
 export class LaunchdUnavailableError extends LaunchdError {

@@ -302,7 +302,7 @@ void test.each(
 
 void test('a ModelCallError comes back as it is, also as the last error of a RetryError', () => {
   // Arrange
-  const failed = new ModelCallError('no key', { kind: 'not-configured' });
+  const failed = new ModelCallError({ kind: 'not-configured' }, 'no key');
 
   // Act
   const again = modelCallError(failed);
@@ -581,9 +581,10 @@ void test.each(
     },
     {
       name: 'a host that makes the error itself',
-      error: new ModelCallError(`Bad key ${KEYS.openai}`, {
-        kind: 'not-configured',
-      }),
+      error: new ModelCallError(
+        { kind: 'not-configured' },
+        `Bad key ${KEYS.openai}`,
+      ),
       message: 'Bad key [redacted]',
     },
   ],

@@ -6,6 +6,7 @@ import type {
   LanguageModelV4Usage,
 } from '@ai-sdk/provider';
 
+import { errors } from './calls/errors.ts';
 import type { DecisionModelMiddleware } from './decision.ts';
 import type { RerankingModelMiddleware } from './reranking.ts';
 import type { SpeechModelMiddleware } from './speech.ts';
@@ -57,15 +58,17 @@ export class UsageBudget {
   static {
     bridge.start = (budget) => {
       if (budget.#tokens >= budget.#maxTokens)
-        throw new BudgetExceededError(
-          `The usage budget allows ${budget.#maxTokens} tokens, and ${budget.#tokens} are spent`,
-          budget,
-        );
+        throw new BudgetExceededError(budget, {
+          unit: 'tokens',
+          allowed: budget.#maxTokens,
+          spent: budget.#tokens,
+        });
       if (budget.#calls >= budget.#maxCalls)
-        throw new BudgetExceededError(
-          `The usage budget allows ${budget.#maxCalls} calls, and ${budget.#calls} have started`,
-          budget,
-        );
+        throw new BudgetExceededError(budget, {
+          unit: 'calls',
+          allowed: budget.#maxCalls,
+          spent: budget.#calls,
+        });
       budget.#calls++;
     };
     bridge.charge = (budget, tokens) => {
@@ -107,12 +110,28 @@ export class UsageBudget {
  * retry it, as it retries an `APICallError` whose `isRetryable` is true only.
  */
 export class BudgetExceededError extends Error {
+  override readonly name = 'BudgetExceededError';
+  static {
+    errors.brand(this, 'BudgetExceededError');
+  }
   /** The budget that refused the call. */
   readonly budget: UsageBudget;
 
-  constructor(message: string, budget: UsageBudget) {
-    super(message);
-    this.name = 'BudgetExceededError';
+  constructor(
+    budget: UsageBudget,
+    {
+      unit,
+      allowed,
+      spent,
+    }: {
+      readonly unit: 'calls' | 'tokens';
+      readonly allowed: number;
+      readonly spent: number;
+    },
+  ) {
+    super(
+      `The usage budget allows ${allowed} ${unit}, and ${spent} ${unit === 'calls' ? 'have started' : 'are spent'}`,
+    );
     this.budget = budget;
   }
 }

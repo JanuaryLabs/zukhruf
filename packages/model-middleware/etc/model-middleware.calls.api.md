@@ -24,7 +24,7 @@ export type EmbedEachResult = {
 
 // @public
 export class ModelCallError extends Error {
-    constructor(message: string, failure: ModelCallFailure);
+    constructor(failure: ModelCallFailure, words: string);
     // (undocumented)
     readonly failure: ModelCallFailure;
     // (undocumented)

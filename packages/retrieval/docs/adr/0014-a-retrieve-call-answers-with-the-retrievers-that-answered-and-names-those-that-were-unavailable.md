@@ -1,5 +1,7 @@
 # A retrieve call answers with the retrievers that answered and names those that were unavailable
 
+Superseded in part on 2026-12-30 (#12040) for what a host adapter throws. `RetrieverUnavailableError` is an abstract family with a closed list of names, so a host can neither construct it nor add a subclass with a name of its own ([errors ADR 0005](../../../errors/docs/adr/0005-a-class-with-subclasses-is-an-abstract-family-and-only-a-leaf-is-thrown.md)). A host adapter throws `HostRetrieverUnavailableError(reason, { cause })`. The rest stands: a fusion leaves out a child that throws any error of the family, and names it.
+
 Superseded in part on 2026-12-26 (#6629) for "a host maps its own errors". A host still maps the errors of its own source. The package maps a failed call of a model, because it makes that call itself: the retriever rejects with `ModelUnavailableError`, a `RetrieverUnavailableError` ([ADR 0036](./0036-a-failed-model-call-makes-the-retriever-that-made-it-unavailable.md)).
 
 Superseded in part on 2026-12-02 (#6960) for the fan-out. `fanOut` of `src/fan-out.ts` is deleted: each composite runs its parts in `ErrGroup.map` of `@zukhruf/async`, and the call rejects with the first failure only when every part has settled ([ADR 0029](./0029-a-fan-out-rejects-only-when-every-search-has-settled.md)).

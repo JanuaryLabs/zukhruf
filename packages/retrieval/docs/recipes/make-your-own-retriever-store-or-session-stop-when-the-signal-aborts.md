@@ -17,7 +17,7 @@ The retriever passes the signal of the call to `fetch`. It prints when its call 
 
 ```ts title="web-search.ts"
 import type { Passage, RetrievalResult, Retriever } from '@zukhruf/retrieval';
-import { RetrieverUnavailableError } from '@zukhruf/retrieval';
+import { HostRetrieverUnavailableError } from '@zukhruf/retrieval';
 
 /**
  * A host retriever over a web search. It passes the signal of the call to
@@ -43,7 +43,7 @@ export class WebSearch implements Retriever<string, Passage> {
       url.searchParams.set('q', query);
       const response = await fetch(url, { signal });
       if (!response.ok)
-        throw new RetrieverUnavailableError(`HTTP ${response.status}`);
+        throw new HostRetrieverUnavailableError(`HTTP ${response.status}`);
       const hits = (await response.json()) as { id: string; text: string }[];
       return {
         passages: hits.slice(0, topK).map(({ id, text }) => ({

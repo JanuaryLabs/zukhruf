@@ -10,6 +10,7 @@ import { z } from 'zod';
 import { ErrGroup } from '@zukhruf/async';
 
 import type { TokenCount, TokenCounter } from '../batch.ts';
+import { errors } from '../errors.ts';
 import type { BatchApi } from '../route.ts';
 
 // Counts each request through Anthropic's free count endpoint
@@ -113,7 +114,7 @@ export class AnthropicTokenCounter implements TokenCounter {
           throw new TypeError(
             `The token counter does not send ${request.method} ${request.url}`,
           );
-        throw new Unsent({
+        throw new UnsentBatchRequestError({
           url: request.url,
           headers: request.headers,
           body: await request.text(),
@@ -151,7 +152,7 @@ async function unsent(
   try {
     await api.doStartBatch(options);
   } catch (error) {
-    if (error instanceof Unsent) return error.request;
+    if (error instanceof UnsentBatchRequestError) return error.request;
     throw error;
   }
   throw new TypeError('The batch started without its request');
@@ -165,12 +166,17 @@ type BatchRequest = {
 
 // Thrown by the counter's fetch with the batch request, so that the request
 // is kept and never sent.
-class Unsent extends Error {
+class UnsentBatchRequestError extends Error {
+  override readonly name = 'UnsentBatchRequestError';
+
+  static {
+    errors.brand(this, 'UnsentBatchRequestError');
+  }
+
   readonly request: BatchRequest;
 
   constructor(request: BatchRequest) {
     super('The batch request is kept for a count and not sent');
-    this.name = 'Unsent';
     this.request = request;
   }
 }

@@ -65,7 +65,7 @@ The `failures` of a retrieval result: each child of a composite that was unavail
 _Avoid_: Errors, partial, skipped
 
 **Unavailable retriever**:
-A retriever that could not answer and that a search can go on without: its adapter throws `RetrieverUnavailableError`, as Elasticsearch's `skip_unavailable` skips a cluster, or a model that the package calls for it failed, which gives `ModelUnavailableError` ([ADR 0036](./docs/adr/0036-a-failed-model-call-makes-the-retriever-that-made-it-unavailable.md)). Every other error is a bug: it aborts the signal of every sibling, with the error as the reason, and rejects the call. `NoRetrieverAnsweredError` is a fusion none of whose children answered ([ADR 0014](./docs/adr/0014-a-retrieve-call-answers-with-the-retrievers-that-answered-and-names-those-that-were-unavailable.md)).
+A retriever that could not answer and that a search can go on without: its adapter throws `HostRetrieverUnavailableError`, as Elasticsearch's `skip_unavailable` skips a cluster, or a model that the package calls for it failed, which gives `ModelUnavailableError` ([ADR 0036](./docs/adr/0036-a-failed-model-call-makes-the-retriever-that-made-it-unavailable.md)). Every other error is a bug: it aborts the signal of every sibling, with the error as the reason, and rejects the call. `NoRetrieverAnsweredError` is a fusion none of whose children answered ([ADR 0014](./docs/adr/0014-a-retrieve-call-answers-with-the-retrievers-that-answered-and-names-those-that-were-unavailable.md)).
 _Avoid_: Down source, failed source, source error
 
 **Engine retriever**:

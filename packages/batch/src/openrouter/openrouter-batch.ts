@@ -20,6 +20,7 @@ import {
 } from 'ai';
 import { z } from 'zod';
 
+import { errors } from '../errors.ts';
 import type { BatchApi } from '../route.ts';
 
 // OpenRouter's Batch API (POST /batches, GET /batches/{id},
@@ -306,11 +307,12 @@ export class OpenRouterBatch implements BatchApi {
   }
 
   // The request that the chat model would send for these options, kept by
-  // the fetch, which throws Unsent with it so that nothing is sent.
+  // the fetch, which throws UnsentChatRequestError with it so that nothing is
+  // sent.
   async #sent(modelId: string, options: CallOptions): Promise<Sent> {
     const model = this.#chat(async (input, init) => {
       const request = new Request(input, init);
-      throw new Unsent({
+      throw new UnsentChatRequestError({
         url: request.url,
         headers: request.headers,
         body: await request.text(),
@@ -319,7 +321,7 @@ export class OpenRouterBatch implements BatchApi {
     try {
       await model.doGenerate(options);
     } catch (error) {
-      if (error instanceof Unsent) return error.request;
+      if (error instanceof UnsentChatRequestError) return error.request;
       throw error;
     }
     throw new TypeError('The chat model ended without its request');
@@ -398,12 +400,17 @@ type Sent = {
 
 // Thrown by the chat model's fetch with its request, so that the request is
 // kept and never sent.
-class Unsent extends Error {
+class UnsentChatRequestError extends Error {
+  override readonly name = 'UnsentChatRequestError';
+
+  static {
+    errors.brand(this, 'UnsentChatRequestError');
+  }
+
   readonly request: Sent;
 
   constructor(request: Sent) {
     super('The chat request is kept for a batch and not sent');
-    this.name = 'Unsent';
     this.request = request;
   }
 }

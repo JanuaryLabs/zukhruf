@@ -33,6 +33,8 @@ export class CreateExclusiveWarning extends Error {
     readonly code = "ZUKHRUF_FS_DRAFT_REMOVE_FAILED";
     // (undocumented)
     readonly detail: string;
+    // (undocumented)
+    readonly name = "CreateExclusiveWarning";
 }
 
 // @public
@@ -171,6 +173,8 @@ export class PendingFileWarning extends Error {
     readonly code = "ZUKHRUF_FS_PENDING_FILE_REMOVE_FAILED";
     // (undocumented)
     readonly detail: string;
+    // (undocumented)
+    readonly name = "PendingFileWarning";
 }
 
 // @public

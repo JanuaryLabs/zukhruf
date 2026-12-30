@@ -1,9 +1,7 @@
-import { ErrorScope } from '@zukhruf/errors';
 import type { ModelCallError } from '@zukhruf/model-middleware/calls';
 
+import { errors } from './errors.ts';
 import { RetrieverUnavailableError } from './retriever-unavailable-error.ts';
-
-const errors = new ErrorScope('@zukhruf/retrieval');
 
 /**
  * A model that a retriever calls did not give its answer: the provider refused
