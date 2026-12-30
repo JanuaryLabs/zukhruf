@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 
-import { test } from '@zukhruf/parameterized-test';
+import { test } from '@testrig/parameterized';
+
 import { ExitError } from '@zukhruf/process';
 
 import { JsonObject } from '../testing/json-object.ts';

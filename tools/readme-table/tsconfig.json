@@ -11,13 +11,10 @@
       "path": "../../packages/fs"
     },
     {
-      "path": "../../packages/git-hooks"
-    },
-    {
       "path": "../../packages/process"
     },
     {
-      "path": "../../packages/parameterized-test"
+      "path": "../../packages/git-hooks"
     }
   ]
 }

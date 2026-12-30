@@ -5,11 +5,11 @@ import type {
   RerankingModelV4CallOptions,
   RerankingModelV4Result,
 } from '@ai-sdk/provider';
+import { test } from '@testrig/parameterized';
 import { type RerankingModel, rerank } from 'ai';
 import { MockRerankingModelV4 } from 'ai/test';
 
 import { untilAborted } from '@zukhruf/async';
-import { test } from '@zukhruf/parameterized-test';
 
 import { rerankingBatchingMiddleware, wrapRerankingModel } from './index.ts';
 

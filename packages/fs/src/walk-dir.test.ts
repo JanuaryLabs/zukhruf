@@ -4,7 +4,7 @@ import { symlink } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 
-import { test } from '@zukhruf/parameterized-test';
+import { test } from '@testrig/parameterized';
 
 import {
   DirFileSystem,

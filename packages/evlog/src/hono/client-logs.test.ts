@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe } from 'node:test';
 
+import { test } from '@testrig/parameterized';
 import {
   type ClientLogContext,
   type WideEvent,
@@ -14,7 +15,6 @@ import {
 import { Hono } from 'hono';
 
 import type { Clock } from '@zukhruf/async';
-import { test } from '@zukhruf/parameterized-test';
 
 import { serverPreset } from '../index.ts';
 import { clientLogs } from './index.ts';

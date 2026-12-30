@@ -15,8 +15,9 @@ import {
 } from 'node:fs/promises';
 import { join } from 'node:path';
 
+import { test } from '@testrig/parameterized';
+
 import { TemporaryFiles } from '@zukhruf/fs';
-import { test } from '@zukhruf/parameterized-test';
 import { Command, NodeCommand } from '@zukhruf/process';
 
 import { DanglingLink, find, removeIf } from './found.ts';

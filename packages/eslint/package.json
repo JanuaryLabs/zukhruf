@@ -105,11 +105,11 @@
   },
   "devDependencies": {
     "@npmcli/arborist": "^10.0.5",
+    "@testrig/parameterized": "^0.1.1",
     "@types/npm-packlist": "^7.0.3",
     "@types/npmcli__arborist": "^6.3.3",
     "@types/semver": "^7.8.0",
     "@zukhruf/fs": "^0.8.70",
-    "@zukhruf/parameterized-test": "^0.8.70",
     "@zukhruf/process": "^0.8.70",
     "@zukhruf/shadcn": "^0.8.70",
     "@zukhruf/testing": "^0.8.70",

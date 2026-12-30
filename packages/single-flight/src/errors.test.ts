@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 
+import { describe, test } from '@testrig/parameterized';
+
 import { Latch, untilAborted } from '@zukhruf/async';
 import { report } from '@zukhruf/errors';
 import { TemporaryFiles } from '@zukhruf/fs';
-import { describe, test } from '@zukhruf/parameterized-test';
 
 import { SingleFlight } from './index.ts';
 import {

@@ -6,10 +6,11 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { describe } from 'node:test';
 
+import { test } from '@testrig/parameterized';
+
 import { Latch } from '@zukhruf/async';
 import { CounterTokenSource } from '@zukhruf/fencing';
 import { TemporaryFiles } from '@zukhruf/fs';
-import { test } from '@zukhruf/parameterized-test';
 
 import { Mutex } from '../../mutex/mutex.ts';
 import { SqliteStore } from '../sqlite/sqlite-store.ts';

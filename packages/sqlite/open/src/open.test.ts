@@ -17,7 +17,7 @@ import { createInterface } from 'node:readline';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { test } from '@zukhruf/parameterized-test';
+import { test } from '@testrig/parameterized';
 
 import {
   DeniedError,

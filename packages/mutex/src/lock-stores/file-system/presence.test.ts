@@ -5,9 +5,10 @@ import { chmod, readFile, readdir, writeFile } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 
+import { test } from '@testrig/parameterized';
+
 import { Latch, untilAborted } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
-import { test } from '@zukhruf/parameterized-test';
 import { NodeCommand } from '@zukhruf/process';
 import { waitFor } from '@zukhruf/testing/async';
 

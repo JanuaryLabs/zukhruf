@@ -4,9 +4,9 @@ import { once } from 'node:events';
 import { join } from 'node:path';
 
 import { createClock } from '@sinonjs/fake-timers';
+import { test } from '@testrig/parameterized';
 
 import { TemporaryFiles } from '@zukhruf/fs';
-import { test } from '@zukhruf/parameterized-test';
 
 import { Command } from './index.ts';
 import {

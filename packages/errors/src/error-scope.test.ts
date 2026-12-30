@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 
-import { test } from '@zukhruf/parameterized-test';
+import { test } from '@testrig/parameterized';
 
 import { ErrorScope } from './index.ts';
 import * as errors from './index.ts';

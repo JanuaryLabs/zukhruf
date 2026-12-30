@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 
+import { test } from '@testrig/parameterized';
 import { createElement } from 'react';
 import { renderToStaticMarkup as render } from 'react-dom/server';
 
@@ -9,7 +10,6 @@ import {
   SvgGraphDiagram,
   SvgTimelineDiagram,
 } from '@zukhruf/diagram';
-import { test } from '@zukhruf/parameterized-test';
 
 /**
  * Every number with more than two decimals, or with an exponent, in an

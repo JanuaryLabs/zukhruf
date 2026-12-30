@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 
 import { type NxJsonConfiguration, updateJson } from '@nx/devkit';
-
-import { test } from '@zukhruf/parameterized-test';
+import { test } from '@testrig/parameterized';
 
 import { changes, initializedTree } from '../../testing/generator-tree.ts';
 import npmReleaseGenerator from './generator.ts';

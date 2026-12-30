@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 
+import { test } from '@testrig/parameterized';
 import { Fragment, type ReactNode, createElement } from 'react';
 import { renderToStaticMarkup as render } from 'react-dom/server';
 
@@ -17,7 +18,6 @@ import {
   SvgTimelineDiagram,
   layoutGraph,
 } from '@zukhruf/diagram';
-import { test } from '@zukhruf/parameterized-test';
 
 import { itemAt, present } from '../../../testing/items.ts';
 import { assertSoundLayout } from '../../../testing/sound-layout.ts';

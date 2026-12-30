@@ -8,6 +8,7 @@ import {
   type LanguageModelV4Usage,
   type TranscriptionModelV4,
 } from '@ai-sdk/provider';
+import { test } from '@testrig/parameterized';
 import {
   RetryError,
   embed,
@@ -29,8 +30,6 @@ import {
   MockRerankingModelV4,
   MockSpeechModelV4,
 } from 'ai/test';
-
-import { test } from '@zukhruf/parameterized-test';
 
 import {
   BudgetExceededError,

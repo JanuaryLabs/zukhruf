@@ -16,13 +16,16 @@
       "path": "../sql/tsconfig.lib.json"
     },
     {
-      "path": "../schema-drift/tsconfig.lib.json"
+      "path": "../single-flight/tsconfig.lib.json"
+    },
+    {
+      "path": "../errors/tsconfig.lib.json"
+    },
+    {
+      "path": "../database/tsconfig.lib.json"
     },
     {
       "path": "../async/tsconfig.lib.json"
-    },
-    {
-      "path": "../single-flight/tsconfig.lib.json"
     },
     {
       "path": "../testing/tsconfig.lib.json"
@@ -31,16 +34,10 @@
       "path": "../sqlite/open/tsconfig.lib.json"
     },
     {
+      "path": "../schema-drift/tsconfig.lib.json"
+    },
+    {
       "path": "../process/tsconfig.lib.json"
-    },
-    {
-      "path": "../parameterized-test/tsconfig.lib.json"
-    },
-    {
-      "path": "../database/tsconfig.lib.json"
-    },
-    {
-      "path": "../errors/tsconfig.lib.json"
     }
   ]
 }

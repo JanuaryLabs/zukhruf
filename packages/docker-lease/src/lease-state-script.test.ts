@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 
+import { test } from '@testrig/parameterized';
+
 import { Docker } from '@zukhruf/docker';
-import { test } from '@zukhruf/parameterized-test';
 import { Command } from '@zukhruf/process';
 
 import { DockerLeases, LEASE_STATE_SCRIPT } from './index.ts';

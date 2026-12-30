@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 
+import { test } from '@testrig/parameterized';
+
 import { TemporaryFiles } from '@zukhruf/fs';
-import { test } from '@zukhruf/parameterized-test';
 
 import { Docker, DockerError } from './index.ts';
 import { fakeEngine } from './testing/fake-engine.ts';

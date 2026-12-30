@@ -4,8 +4,9 @@ import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { delimiter, join } from 'node:path';
 
+import { test } from '@testrig/parameterized';
+
 import { TemporaryFiles } from '@zukhruf/fs';
-import { test } from '@zukhruf/parameterized-test';
 import { ExitError } from '@zukhruf/process';
 
 import { type Listener, type Platform, ProcessListeners } from './index.ts';

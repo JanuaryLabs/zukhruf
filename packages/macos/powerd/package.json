@@ -55,8 +55,8 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@testrig/parameterized": "^0.1.1",
     "@zukhruf/fs": "^0.8.70",
-    "@zukhruf/parameterized-test": "^0.8.70",
     "@zukhruf/testing": "^0.8.70"
   }
 }

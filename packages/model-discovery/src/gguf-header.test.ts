@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 
 import { GGUFValueType, serializeGgufMetadata } from '@huggingface/gguf';
+import { test } from '@testrig/parameterized';
 
 import { TemporaryFiles } from '@zukhruf/fs';
-import { test } from '@zukhruf/parameterized-test';
 
 import { ModelInventory, inventory } from './index.ts';
 

@@ -9,25 +9,22 @@
   "exclude": ["src/**/*.test.ts"],
   "references": [
     {
-      "path": "../errors/tsconfig.lib.json"
-    },
-    {
       "path": "../sqlite/transaction/tsconfig.lib.json"
     },
     {
       "path": "../sqlite/open/tsconfig.lib.json"
     },
     {
+      "path": "../sql/tsconfig.lib.json"
+    },
+    {
+      "path": "../errors/tsconfig.lib.json"
+    },
+    {
       "path": "../testing/tsconfig.lib.json"
     },
     {
       "path": "../fs/tsconfig.lib.json"
-    },
-    {
-      "path": "../parameterized-test/tsconfig.lib.json"
-    },
-    {
-      "path": "../sql/tsconfig.lib.json"
     }
   ]
 }

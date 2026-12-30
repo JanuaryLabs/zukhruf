@@ -15,8 +15,7 @@ import { describe } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 
 import { createClock } from '@sinonjs/fake-timers';
-
-import { test } from '@zukhruf/parameterized-test';
+import { test } from '@testrig/parameterized';
 
 import {
   PendingFile,

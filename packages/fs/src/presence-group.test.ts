@@ -8,8 +8,7 @@ import { createInterface } from 'node:readline';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 
 import { createClock } from '@sinonjs/fake-timers';
-
-import { describe, test } from '@zukhruf/parameterized-test';
+import { describe, test } from '@testrig/parameterized';
 
 import { FileLock } from './file-lock.ts';
 import { PresenceGroup } from './presence-group.ts';

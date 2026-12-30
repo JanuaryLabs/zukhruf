@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 
+import { test } from '@testrig/parameterized';
 import * as pgBossPlans from 'pg-boss/dist/plans.js';
-
-import { test } from '@zukhruf/parameterized-test';
 
 import { lockedPlans, plans } from './plan.ts';
 

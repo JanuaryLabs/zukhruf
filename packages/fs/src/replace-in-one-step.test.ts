@@ -10,7 +10,7 @@ import {
 import { dirname, join } from 'node:path';
 import { describe } from 'node:test';
 
-import { test } from '@zukhruf/parameterized-test';
+import { test } from '@testrig/parameterized';
 
 import { atomicWrite } from './atomic-write.ts';
 import { durableWrite } from './durable-write.ts';

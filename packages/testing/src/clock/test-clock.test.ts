@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
+import { test } from '@testrig/parameterized';
+
 import { Latch, WaitGroup, delay } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
-import { test } from '@zukhruf/parameterized-test';
 import { Command } from '@zukhruf/process';
 
 import { DeadlockError, PendingWorkError, TestClock } from './index.ts';

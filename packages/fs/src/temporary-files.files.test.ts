@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { chmod, readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { test } from '@zukhruf/parameterized-test';
+import { test } from '@testrig/parameterized';
 
 import { TemporaryFiles } from './temporary-files.ts';
 

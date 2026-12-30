@@ -186,9 +186,6 @@
       "path": "./packages/authentication"
     },
     {
-      "path": "./packages/parameterized-test"
-    },
-    {
       "path": "./packages/net"
     },
     {

@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import { chmod, mkdir, writeFile } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
 
+import { test } from '@testrig/parameterized';
+
 import { TemporaryFiles } from '@zukhruf/fs';
-import { test } from '@zukhruf/parameterized-test';
 import { ExitError, StartError } from '@zukhruf/process';
 
 import { type Finding, Spotlight } from './index.ts';

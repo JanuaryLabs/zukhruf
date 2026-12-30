@@ -7,9 +7,10 @@ import { type Duplex, getDefaultHighWaterMark } from 'node:stream';
 import { describe } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 
+import { test } from '@testrig/parameterized';
+
 import { Latch } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
-import { test } from '@zukhruf/parameterized-test';
 
 import { Docker, IncompleteOutputError } from './index.ts';
 import { fakeEngine } from './testing/fake-engine.ts';

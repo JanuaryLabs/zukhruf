@@ -3,8 +3,9 @@ import { chmod } from 'node:fs/promises';
 import { delimiter, dirname, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { test } from '@testrig/parameterized';
+
 import { TemporaryFiles } from '@zukhruf/fs';
-import { test } from '@zukhruf/parameterized-test';
 import { Command } from '@zukhruf/process';
 
 const pluginEntry = fileURLToPath(import.meta.resolve('@zukhruf/nx/test'));

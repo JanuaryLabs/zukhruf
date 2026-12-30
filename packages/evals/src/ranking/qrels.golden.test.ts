@@ -2,9 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { test } from '@testrig/parameterized';
 import { z } from 'zod';
-
-import { test } from '@zukhruf/parameterized-test';
 
 import { pairs } from '../testing/pairs.ts';
 import { BeirQrels, JsonQrels, type Qrels, TrecQrels } from './index.ts';

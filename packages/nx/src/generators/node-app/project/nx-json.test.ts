@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 
 import { writeJson } from '@nx/devkit';
-
-import { test } from '@zukhruf/parameterized-test';
+import { test } from '@testrig/parameterized';
 
 import { readNxJson } from '../../../testing/generated-json.ts';
 import { generatorTree } from '../../../testing/generator-tree.ts';

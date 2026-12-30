@@ -3,8 +3,9 @@ import { once } from 'node:events';
 import { setImmediate as afterPendingReactions } from 'node:timers/promises';
 import { Worker } from 'node:worker_threads';
 
+import { test } from '@testrig/parameterized';
+
 import { Latch } from '@zukhruf/async';
-import { test } from '@zukhruf/parameterized-test';
 
 import {
   PostgresError,

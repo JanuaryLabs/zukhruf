@@ -53,8 +53,8 @@
   },
   "devDependencies": {
     "@sinonjs/fake-timers": "15.5.0",
+    "@testrig/parameterized": "^0.1.1",
     "@zukhruf/database": "^0.8.70",
-    "@zukhruf/parameterized-test": "^0.8.70",
     "@zukhruf/process": "^0.8.70",
     "@zukhruf/testing": "^0.8.70",
     "p-queue": "10.0.0"

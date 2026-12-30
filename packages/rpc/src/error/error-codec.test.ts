@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import type { ChildProcess } from 'node:child_process';
 import { serialize } from 'node:v8';
 
+import { describe, test } from '@testrig/parameterized';
+
 import { untilAborted } from '@zukhruf/async';
-import { describe, test } from '@zukhruf/parameterized-test';
 
 import {
   ChildProcessConnection,

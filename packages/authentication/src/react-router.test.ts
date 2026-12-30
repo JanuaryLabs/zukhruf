@@ -2,14 +2,13 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { type IncomingMessage, createServer } from 'node:http';
 
+import { test } from '@testrig/parameterized';
 import { betterAuth } from 'better-auth';
 import { memoryAdapter } from 'better-auth/adapters/memory';
 import { createAuthClient } from 'better-auth/client';
 import { twoFactorClient } from 'better-auth/client/plugins';
 import { toNodeHandler } from 'better-auth/node';
 import { testUtils, twoFactor } from 'better-auth/plugins';
-
-import { test } from '@zukhruf/parameterized-test';
 
 import {
   AuthenticationUnavailableError,

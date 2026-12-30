@@ -3,11 +3,11 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { suite, test } from '@testrig/parameterized';
 import { build } from 'esbuild';
 import { BinCmdOperator } from 'sh-syntax';
 
 import { TemporaryFiles } from '@zukhruf/fs';
-import { suite, test } from '@zukhruf/parameterized-test';
 import { Command } from '@zukhruf/process';
 
 import {

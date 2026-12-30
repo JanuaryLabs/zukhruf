@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-import { suite, test } from '@zukhruf/parameterized-test';
+import { suite, test } from '@testrig/parameterized';
 
 import {
   CheckpointFencedError,

@@ -9,7 +9,7 @@
   "exclude": ["src/**/*.test.ts", "src/testing/**"],
   "references": [
     {
-      "path": "../async/tsconfig.lib.json"
+      "path": "../lease/tsconfig.lib.json"
     },
     {
       "path": "../docker-lease/tsconfig.lib.json"
@@ -18,16 +18,13 @@
       "path": "../docker/tsconfig.lib.json"
     },
     {
-      "path": "../fs/tsconfig.lib.json"
-    },
-    {
-      "path": "../lease/tsconfig.lib.json"
-    },
-    {
-      "path": "../parameterized-test/tsconfig.lib.json"
+      "path": "../async/tsconfig.lib.json"
     },
     {
       "path": "../process/tsconfig.lib.json"
+    },
+    {
+      "path": "../fs/tsconfig.lib.json"
     }
   ]
 }

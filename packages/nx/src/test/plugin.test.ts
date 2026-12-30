@@ -4,7 +4,8 @@ import { dirname, extname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
 
-import { test } from '@zukhruf/parameterized-test';
+import { test } from '@testrig/parameterized';
+
 import { Command } from '@zukhruf/process';
 
 import { windowsPlugin } from '../testing/windows-plugin.ts';

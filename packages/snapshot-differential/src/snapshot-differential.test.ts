@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import { readdir } from 'node:fs/promises';
 import type { SQLOutputValue } from 'node:sqlite';
 
+import { test } from '@testrig/parameterized';
+
 import { TemporaryFiles } from '@zukhruf/fs';
-import { test } from '@zukhruf/parameterized-test';
 import { Command, ExitError } from '@zukhruf/process';
 import { open } from '@zukhruf/sqlite-open';
 

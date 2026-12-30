@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
 
 import { ChangeType, applyChangesToString } from '@nx/devkit';
+import { test } from '@testrig/parameterized';
 import * as ts from 'typescript';
-
-import { test } from '@zukhruf/parameterized-test';
 
 import { ExportRename, type Place } from './export-rename.ts';
 

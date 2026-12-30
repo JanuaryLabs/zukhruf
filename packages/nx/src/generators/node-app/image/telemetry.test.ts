@@ -2,9 +2,8 @@ import assert from 'node:assert/strict';
 import { runInNewContext } from 'node:vm';
 
 import { parseJson } from '@nx/devkit';
+import { test } from '@testrig/parameterized';
 import { parse } from 'yaml';
-
-import { test } from '@zukhruf/parameterized-test';
 
 import { readComposeConfig } from '../../../testing/compose-config.ts';
 import {

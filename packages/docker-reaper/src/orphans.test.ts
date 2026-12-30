@@ -2,10 +2,11 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { describe } from 'node:test';
 
+import { test } from '@testrig/parameterized';
+
 import type { Container } from '@zukhruf/docker';
 import { DockerLeases } from '@zukhruf/docker-lease';
 import { TemporaryFiles } from '@zukhruf/fs';
-import { test } from '@zukhruf/parameterized-test';
 
 import { engineOfItsOwn, skipOwnEngine } from './testing/engine-of-its-own.ts';
 import { type Scene, engine } from './testing/engine.ts';

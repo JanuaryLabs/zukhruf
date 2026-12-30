@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 
+import { test } from '@testrig/parameterized';
 import { HttpResponse, http, passthrough } from 'msw';
 
 import { Latch } from '@zukhruf/async';
 import { TcpEndpoint } from '@zukhruf/net';
 import { HttpServer } from '@zukhruf/net/http';
-import { test } from '@zukhruf/parameterized-test';
 import { Command, ExitError } from '@zukhruf/process';
 
 import { Msw } from './msw.ts';

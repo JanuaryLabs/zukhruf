@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-import { test } from '@zukhruf/parameterized-test';
+import { test } from '@testrig/parameterized';
 
 import { HalfVector, UnitVector, Vector } from './index.ts';
 import * as sqlite from './sqlite.ts';

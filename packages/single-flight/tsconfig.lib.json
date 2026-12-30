@@ -18,6 +18,9 @@
       "path": "../lease/tsconfig.lib.json"
     },
     {
+      "path": "../json/tsconfig.lib.json"
+    },
+    {
       "path": "../fs/tsconfig.lib.json"
     },
     {
@@ -42,16 +45,10 @@
       "path": "../process/tsconfig.lib.json"
     },
     {
-      "path": "../parameterized-test/tsconfig.lib.json"
-    },
-    {
       "path": "../net/tsconfig.lib.json"
     },
     {
       "path": "../mutex/tsconfig.lib.json"
-    },
-    {
-      "path": "../json/tsconfig.lib.json"
     }
   ]
 }

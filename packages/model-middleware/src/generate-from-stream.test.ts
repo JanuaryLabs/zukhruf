@@ -6,14 +6,13 @@ import {
   type LanguageModelV4GenerateResult,
   type LanguageModelV4StreamPart,
 } from '@ai-sdk/provider';
+import { test } from '@testrig/parameterized';
 import {
   generateText,
   simulateStreamingMiddleware,
   wrapLanguageModel,
 } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
-
-import { test } from '@zukhruf/parameterized-test';
 
 import { generateFromStreamMiddleware } from './index.ts';
 

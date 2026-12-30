@@ -4,8 +4,9 @@ import { type Socket, SocketAddress, connect } from 'node:net';
 import { join } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
 
+import { test } from '@testrig/parameterized';
+
 import { TemporaryFiles } from '@zukhruf/fs';
-import { test } from '@zukhruf/parameterized-test';
 import { PipeAddress, PipeEndpoint } from '@zukhruf/pipes';
 import { Command } from '@zukhruf/process';
 

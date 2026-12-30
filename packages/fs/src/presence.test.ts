@@ -7,8 +7,8 @@ import { createInterface } from 'node:readline';
 import { text } from 'node:stream/consumers';
 
 import { createClock } from '@sinonjs/fake-timers';
+import { describe, test } from '@testrig/parameterized';
 
-import { describe, test } from '@zukhruf/parameterized-test';
 import { DeniedError, open } from '@zukhruf/sqlite-open';
 
 import { FileLock } from './file-lock.ts';

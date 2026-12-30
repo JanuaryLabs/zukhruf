@@ -3,10 +3,11 @@ import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { describe, it } from 'node:test';
 
+import { test } from '@testrig/parameterized';
+
 import { untilAborted } from '@zukhruf/async';
 import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { TemporaryFiles } from '@zukhruf/fs';
-import { test } from '@zukhruf/parameterized-test';
 import { SchemaDriftError } from '@zukhruf/schema-drift';
 import { SqliteDeclaration } from '@zukhruf/schema-drift/sqlite';
 import {

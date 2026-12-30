@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-import { test } from '@zukhruf/parameterized-test';
+import { test } from '@testrig/parameterized';
 
 import { AdamW } from './adamw.ts';
 import { AttentionPooling } from './attention-pooling.ts';

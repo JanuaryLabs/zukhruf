@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 
+import { test } from '@testrig/parameterized';
+
 import { SqliteDatabase } from '@zukhruf/database/sqlite';
-import { test } from '@zukhruf/parameterized-test';
 import { open } from '@zukhruf/sqlite-open';
 
 function isCheckpoint(module: unknown): module is typeof import('./index.ts') {

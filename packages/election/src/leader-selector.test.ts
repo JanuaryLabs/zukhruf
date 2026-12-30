@@ -5,6 +5,7 @@ import { getTestContext } from 'node:test';
 import { setImmediate as afterPendingReactions } from 'node:timers/promises';
 
 import { createClock } from '@sinonjs/fake-timers';
+import { describe, test } from '@testrig/parameterized';
 
 import {
   Backoff,
@@ -14,7 +15,6 @@ import {
   untilAborted,
 } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
-import { describe, test } from '@zukhruf/parameterized-test';
 import { waitFor } from '@zukhruf/testing/async';
 
 import {

@@ -4,13 +4,13 @@ import * as nodeHttp from 'node:http';
 import { basename, join } from 'node:path';
 import { text } from 'node:stream/consumers';
 
+import { test } from '@testrig/parameterized';
 import { HttpResponse, http } from 'msw';
 
 import { Latch } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { TcpEndpoint } from '@zukhruf/net';
 import { HttpServer } from '@zukhruf/net/http';
-import { test } from '@zukhruf/parameterized-test';
 import { Command, ExitError } from '@zukhruf/process';
 
 import { engineAddress } from '../testing/current-engine.ts';

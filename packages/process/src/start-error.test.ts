@@ -4,9 +4,10 @@ import { chmod, mkdir, symlink, writeFile } from 'node:fs/promises';
 import { delimiter, dirname, join, relative } from 'node:path';
 import { inspect } from 'node:util';
 
+import { test } from '@testrig/parameterized';
+
 import { report } from '@zukhruf/errors';
 import { TemporaryFiles } from '@zukhruf/fs';
-import { test } from '@zukhruf/parameterized-test';
 
 import {
   Command,

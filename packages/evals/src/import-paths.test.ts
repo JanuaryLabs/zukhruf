@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 
-import { test } from '@zukhruf/parameterized-test';
+import { test } from '@testrig/parameterized';
+
 import { Command, ExitError } from '@zukhruf/process';
 import { notInstalled } from '@zukhruf/testing/preload';
 

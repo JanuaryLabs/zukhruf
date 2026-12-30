@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
 
+import { test } from '@testrig/parameterized';
 import { embedMany, rerank, wrapEmbeddingModel } from 'ai';
 import { MockEmbeddingModelV4, MockRerankingModelV4 } from 'ai/test';
-
-import { test } from '@zukhruf/parameterized-test';
 
 import {
   embeddingValidationMiddleware,

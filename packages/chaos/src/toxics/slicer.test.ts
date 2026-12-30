@@ -2,8 +2,7 @@ import assert from 'node:assert/strict';
 import { setImmediate } from 'node:timers/promises';
 
 import { createClock } from '@sinonjs/fake-timers';
-
-import { test } from '@zukhruf/parameterized-test';
+import { test } from '@testrig/parameterized';
 
 import { Slicer, type Toxic, type ToxicStub } from '../index.ts';
 import { Received, Recorder, eventually, proxied } from '../testing/proxied.ts';

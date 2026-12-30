@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict';
 
+import { test } from '@testrig/parameterized';
 import { Linter } from 'eslint';
 import nodeTest from 'eslint-node-test';
 import tseslint from 'typescript-eslint';
-
-import { test } from '@zukhruf/parameterized-test';
 
 import { typescriptRuleTester } from '../testing/rule-tester.ts';
 import noOtherTestRunner from './no-other-test-runner.ts';

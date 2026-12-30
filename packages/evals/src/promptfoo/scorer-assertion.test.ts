@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 
+import { test } from '@testrig/parameterized';
 import { ResultFailureReason } from 'promptfoo';
 
-import { test } from '@zukhruf/parameterized-test';
 import { PromptfooFolder } from '@zukhruf/testing/promptfoo';
 
 import { ExactMatch, TextVarsCase, TreeWalk } from '../structured/index.ts';

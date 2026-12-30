@@ -2,12 +2,13 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 
+import { test } from '@testrig/parameterized';
+
 import {
   SqliteDatabase,
   type SqliteDatabaseTransaction,
 } from '@zukhruf/database/sqlite';
 import { TemporaryFiles } from '@zukhruf/fs';
-import { test } from '@zukhruf/parameterized-test';
 import { SchemaDriftError } from '@zukhruf/schema-drift';
 import { open } from '@zukhruf/sqlite-open';
 

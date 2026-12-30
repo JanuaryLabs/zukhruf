@@ -15,8 +15,9 @@ import { Readable } from 'node:stream';
 import { describe } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 
+import { test } from '@testrig/parameterized';
+
 import { TemporaryFiles } from '@zukhruf/fs';
-import { test } from '@zukhruf/parameterized-test';
 import { Command } from '@zukhruf/process';
 
 import {

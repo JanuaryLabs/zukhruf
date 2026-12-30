@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-import { test } from '@zukhruf/parameterized-test';
+import { test } from '@testrig/parameterized';
 
 import { type MountDefinition, MountFile } from './mount-file.ts';
 import type { AbsolutePath } from './names.ts';

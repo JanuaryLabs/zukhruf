@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 
 import { type NxJsonConfiguration, readJson, writeJson } from '@nx/devkit';
-
-import { test } from '@zukhruf/parameterized-test';
+import { test } from '@testrig/parameterized';
 
 import { generatorTree } from '../../testing/generator-tree.ts';
 import { mergeNxJson, placePlugin, pluginName } from './nx-json.ts';

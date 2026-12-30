@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { type DatabaseSync, constants } from 'node:sqlite';
 
+import { suite, test } from '@testrig/parameterized';
 import { wrapEmbeddingModel } from 'ai';
 import { MockEmbeddingModelV4 } from 'ai/test';
 
 import { TemporaryFiles } from '@zukhruf/fs';
-import { suite, test } from '@zukhruf/parameterized-test';
 import { open } from '@zukhruf/sqlite-open';
 import { DimensionMismatchError, Vector } from '@zukhruf/vectors';
 import { install, toSql } from '@zukhruf/vectors/sqlite';

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { basename } from 'node:path';
 
-import { describe, test } from '@zukhruf/parameterized-test';
+import { describe, test } from '@testrig/parameterized';
 
 import { fixtureWorkspace } from '../testing/fixture-workspace.ts';
 import { fixtureConfig, lint } from '../testing/run-eslint.ts';
@@ -57,11 +57,11 @@ describe('config', () => {
       },
     ],
     ({ form, call, expected }) =>
-      test(`${form} in a test of @zukhruf/parameterized-test gives ${expected.length} findings, and the same call in shipped source gives none`, async () => {
+      test(`${form} in a test of @testrig/parameterized gives ${expected.length} findings, and the same call in shipped source gives none`, async () => {
         // Arrange
         const source = [
           `import assert from 'node:assert/strict';`,
-          `import { test } from '@zukhruf/parameterized-test';`,
+          `import { test } from '@testrig/parameterized';`,
           `test('sum', async () => { ${call} });`,
           '',
         ].join('\n');

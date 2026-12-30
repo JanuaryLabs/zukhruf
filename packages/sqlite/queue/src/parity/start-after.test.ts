@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { describe } from 'node:test';
 
+import { it } from '@testrig/parameterized';
+
 import { SqliteDatabase } from '@zukhruf/database/sqlite';
-import { it } from '@zukhruf/parameterized-test';
 import { open } from '@zukhruf/sqlite-open';
 
 import { SqliteJobQueue, UnsupportedStartAfterError } from '../index.ts';

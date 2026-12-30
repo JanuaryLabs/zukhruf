@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 
 import { updateJson, writeJson } from '@nx/devkit';
+import { test } from '@testrig/parameterized';
 import { parse } from 'yaml';
 
 import { TemporaryFiles } from '@zukhruf/fs';
-import { test } from '@zukhruf/parameterized-test';
 import { Command } from '@zukhruf/process';
 
 import {

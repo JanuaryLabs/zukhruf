@@ -9,11 +9,11 @@ import { describe, test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 
 import { createClock } from '@sinonjs/fake-timers';
+import { it } from '@testrig/parameterized';
 
 import { type Clock, untilAborted } from '@zukhruf/async';
 import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { TemporaryFiles } from '@zukhruf/fs';
-import { it } from '@zukhruf/parameterized-test';
 import { WriteAheadLog, open } from '@zukhruf/sqlite-open';
 import { transaction } from '@zukhruf/sqlite-transaction';
 

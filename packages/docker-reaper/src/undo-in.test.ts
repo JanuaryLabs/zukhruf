@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { describe } from 'node:test';
 
+import { test } from '@testrig/parameterized';
+
 import type { Container } from '@zukhruf/docker';
-import { test } from '@zukhruf/parameterized-test';
 
 import { DockerOwner } from './index.ts';
 import { engine } from './testing/engine.ts';

@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { type TestContext, test } from 'node:test';
 
+import { describe } from '@testrig/parameterized';
 import { build } from 'esbuild';
 
-import { describe } from '@zukhruf/parameterized-test';
 import { DockerTestbed, forLogMessage } from '@zukhruf/testing/docker';
 
 import { isRecord } from '../../shared/is-record.ts';

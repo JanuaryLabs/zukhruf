@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe } from 'node:test';
 
+import { test } from '@testrig/parameterized';
 import { betterAuth } from 'better-auth';
 import { memoryAdapter } from 'better-auth/adapters/memory';
 import { createAuthMiddleware } from 'better-auth/api';
@@ -15,8 +16,6 @@ import {
 import type { EvlogVariables } from 'evlog/hono';
 import { Hono } from 'hono';
 import { contextStorage } from 'hono/context-storage';
-
-import { test } from '@zukhruf/parameterized-test';
 
 import { requestLogging } from '../hono/index.ts';
 import { serverPreset } from '../index.ts';

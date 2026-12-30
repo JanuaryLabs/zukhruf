@@ -1,4 +1,4 @@
-import { test } from '@zukhruf/parameterized-test';
+import { test } from '@testrig/parameterized';
 
 import {
   DEBIAN,

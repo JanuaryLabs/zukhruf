@@ -6,8 +6,7 @@ import {
   readJson,
   writeJson,
 } from '@nx/devkit';
-
-import { test } from '@zukhruf/parameterized-test';
+import { test } from '@testrig/parameterized';
 
 import { generatorTree } from '../../testing/generator-tree.ts';
 import { pluginName } from '../init/nx-json.ts';

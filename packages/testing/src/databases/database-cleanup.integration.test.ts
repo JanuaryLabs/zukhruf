@@ -5,10 +5,11 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { type TestContext, describe } from 'node:test';
 
+import { test } from '@testrig/parameterized';
+
 import { untilAborted } from '@zukhruf/async';
 import { ContainerNotRunningError } from '@zukhruf/docker';
 import { TemporaryFiles } from '@zukhruf/fs';
-import { test } from '@zukhruf/parameterized-test';
 import { Command, type Completed } from '@zukhruf/process';
 
 import { waitFor } from '../async/wait-for.ts';

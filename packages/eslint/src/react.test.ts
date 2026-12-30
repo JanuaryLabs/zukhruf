@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 
 import eslintReact from '@eslint-react/eslint-plugin';
-
-import { describe, test } from '@zukhruf/parameterized-test';
+import { describe, test } from '@testrig/parameterized';
 
 import react from './react.ts';
 import { fixtureWorkspace } from './testing/fixture-workspace.ts';

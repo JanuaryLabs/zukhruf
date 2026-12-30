@@ -2,9 +2,8 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
 import { parseJson, updateJson } from '@nx/devkit';
+import { test } from '@testrig/parameterized';
 import { validateOptsAgainstSchema } from 'nx/src/utils/params';
-
-import { test } from '@zukhruf/parameterized-test';
 
 import { readKeys, readManifest } from '../../testing/generated-json.ts';
 import { generatorTree } from '../../testing/generator-tree.ts';

@@ -4,6 +4,7 @@ import { describe } from 'node:test';
 import { context } from '@opentelemetry/api';
 import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks';
 import { TracerProvider } from '@opentelemetry/sdk-trace';
+import { test } from '@testrig/parameterized';
 import {
   type WideEvent,
   defineEvlog,
@@ -15,8 +16,6 @@ import {
 import type { EvlogVariables } from 'evlog/hono';
 import { Hono } from 'hono';
 import { contextStorage } from 'hono/context-storage';
-
-import { test } from '@zukhruf/parameterized-test';
 
 import { serverPreset } from '../index.ts';
 import { traceContext } from '../opentelemetry/index.ts';

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 
-import { test } from '@zukhruf/parameterized-test';
+import { test } from '@testrig/parameterized';
+
 import { MssqlDataSource } from '@zukhruf/sql/mssql';
 import { SqlServerError } from '@zukhruf/sql/sqlserver';
 import { SqlServer } from '@zukhruf/testing/sqlserver';

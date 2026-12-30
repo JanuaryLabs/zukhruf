@@ -30,9 +30,6 @@
       "path": "../shutdown/tsconfig.lib.json"
     },
     {
-      "path": "../parameterized-test/tsconfig.lib.json"
-    },
-    {
       "path": "../evlog/tsconfig.lib.json"
     },
     {

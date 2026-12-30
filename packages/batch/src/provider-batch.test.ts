@@ -13,13 +13,13 @@ import type {
 } from '@ai-sdk/provider';
 import { calcPrice } from '@pydantic/genai-prices';
 import { createClock } from '@sinonjs/fake-timers';
+import { test as parameterized } from '@testrig/parameterized';
 import { APICallError, Output } from 'ai';
 import { MockLanguageModelV4, MockProviderV4 } from 'ai/test';
 import { z } from 'zod';
 
 import { Latch } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
-import { test as parameterized } from '@zukhruf/parameterized-test';
 
 import { Running } from './attempt.ts';
 import { BatchMismatchError } from './batch-mismatch-error.ts';

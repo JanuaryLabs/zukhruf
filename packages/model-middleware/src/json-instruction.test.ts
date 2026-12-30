@@ -6,6 +6,7 @@ import type {
   LanguageModelV4Prompt,
 } from '@ai-sdk/provider';
 import { injectJsonInstructionIntoMessages } from '@ai-sdk/provider-utils';
+import { test } from '@testrig/parameterized';
 import {
   type ModelMessage,
   Output,
@@ -14,8 +15,6 @@ import {
   wrapLanguageModel,
 } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
-
-import { test } from '@zukhruf/parameterized-test';
 
 import { jsonInstructionMiddleware } from './index.ts';
 

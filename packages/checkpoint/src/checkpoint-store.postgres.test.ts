@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 
+import { test } from '@testrig/parameterized';
+
 import {
   PostgresDatabase,
   type PostgresDatabaseTransaction,
 } from '@zukhruf/database/postgres';
-import { test } from '@zukhruf/parameterized-test';
 import { SchemaDriftError } from '@zukhruf/schema-drift';
 import { NodePostgresQueryable } from '@zukhruf/sql/pg';
 import type { PostgresQueryable } from '@zukhruf/sql/postgres';

@@ -4,10 +4,10 @@ import type { DatabaseSync } from 'node:sqlite';
 import { describe, it } from 'node:test';
 
 import { createClock } from '@sinonjs/fake-timers';
+import { test } from '@testrig/parameterized';
 
 import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { TemporaryFiles } from '@zukhruf/fs';
-import { test } from '@zukhruf/parameterized-test';
 import { SchemaDriftError } from '@zukhruf/schema-drift';
 import { SqliteDeclaration } from '@zukhruf/schema-drift/sqlite';
 import { WriteAheadLog, open } from '@zukhruf/sqlite-open';

@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import type { ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 
+import { test } from '@testrig/parameterized';
+
 import { untilAborted } from '@zukhruf/async';
-import { test } from '@zukhruf/parameterized-test';
 import { NodeCommand } from '@zukhruf/process';
 
 import { ChildProcessConnection, WorkerConnection } from '../index.ts';

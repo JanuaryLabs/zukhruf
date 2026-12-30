@@ -14,6 +14,7 @@ import type {
   Experimental_BatchV4StartOptions,
 } from '@ai-sdk/provider';
 import { createClock } from '@sinonjs/fake-timers';
+import { test as parameterized } from '@testrig/parameterized';
 import {
   AISDKError,
   APICallError,
@@ -42,7 +43,6 @@ import { TemporaryFiles, isErrno } from '@zukhruf/fs';
 import { ModelCallError } from '@zukhruf/model-middleware/calls';
 import { TcpEndpoint } from '@zukhruf/net';
 import { HttpServer } from '@zukhruf/net/http';
-import { test as parameterized } from '@zukhruf/parameterized-test';
 
 import { AnthropicTokenCounter } from './anthropic/index.ts';
 import {

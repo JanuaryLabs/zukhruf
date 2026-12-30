@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 
+import { describe, test } from '@testrig/parameterized';
+
 import { Latch, untilAborted } from '@zukhruf/async';
 import type { FencingToken } from '@zukhruf/fencing';
-import { describe, test } from '@zukhruf/parameterized-test';
 
 import { Modes } from '../mutex/acquire-modes/modes.ts';
 import { Mutex } from '../mutex/mutex.ts';

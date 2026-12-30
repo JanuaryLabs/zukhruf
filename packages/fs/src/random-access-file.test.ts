@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import { type FileHandle, open, truncate } from 'node:fs/promises';
 import { join } from 'node:path';
 
+import { test } from '@testrig/parameterized';
+
 import { report } from '@zukhruf/errors';
-import { test } from '@zukhruf/parameterized-test';
 
 import {
   RandomAccessFile,

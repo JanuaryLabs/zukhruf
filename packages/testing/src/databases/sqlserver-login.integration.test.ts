@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 
+import { test } from '@testrig/parameterized';
 import sql from 'mssql';
-
-import { test } from '@zukhruf/parameterized-test';
 
 import { SqlServer, type SqlServerDatabase } from './sqlserver.ts';
 

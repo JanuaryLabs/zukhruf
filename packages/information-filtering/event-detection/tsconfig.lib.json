@@ -15,25 +15,22 @@
       "path": "../../schema-drift/tsconfig.lib.json"
     },
     {
-      "path": "../../embeddings/tsconfig.lib.json"
+      "path": "../../process/tsconfig.lib.json"
+    },
+    {
+      "path": "../../model-middleware/tsconfig.lib.json"
     },
     {
       "path": "../../sqlite/open/tsconfig.lib.json"
     },
     {
-      "path": "../../statistics/tsconfig.lib.json"
-    },
-    {
-      "path": "../../parameterized-test/tsconfig.lib.json"
-    },
-    {
-      "path": "../../process/tsconfig.lib.json"
+      "path": "../../embeddings/tsconfig.lib.json"
     },
     {
       "path": "../../database/tsconfig.lib.json"
     },
     {
-      "path": "../../model-middleware/tsconfig.lib.json"
+      "path": "../../statistics/tsconfig.lib.json"
     }
   ]
 }

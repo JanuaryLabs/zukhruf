@@ -923,7 +923,7 @@ function enclosingFunction(node: Node): Node | undefined {
 /**
  * A loop inside one test that runs a table of independent cases stops at the
  * first case that fails, so the run hides the cases after it. `test.each` of
- * `@zukhruf/parameterized-test` declares each case as its own test, with its
+ * `@testrig/parameterized` declares each case as its own test, with its
  * own name and result. xUnit Test Patterns (Meszaros) names the loop a Tabular
  * Test, a variation of the Parameterized Test.
  *
@@ -945,7 +945,7 @@ const rule = ESLintUtils.RuleCreator.withoutDocs({
     schema: [],
     messages: {
       tabularTest:
-        'This loop runs a table of independent cases inside one test, so the first failing case stops the test and hides the rest. Declare each case as its own test with test.each of @zukhruf/parameterized-test.',
+        'This loop runs a table of independent cases inside one test, so the first failing case stops the test and hides the rest. Declare each case as its own test with test.each of @testrig/parameterized.',
     },
   },
   create(context) {

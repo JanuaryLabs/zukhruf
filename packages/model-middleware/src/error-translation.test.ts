@@ -4,11 +4,11 @@ import type {
   LanguageModelV4Middleware,
   LanguageModelV4StreamPart,
 } from '@ai-sdk/provider';
+import { test } from '@testrig/parameterized';
 import { generateText, streamText, wrapLanguageModel } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 
 import { Latch, untilAborted } from '@zukhruf/async';
-import { test } from '@zukhruf/parameterized-test';
 
 import { errorTranslationMiddleware } from './index.ts';
 import { readStream, streamParts, usage } from './scripted-text-stream.ts';

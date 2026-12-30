@@ -10,9 +10,9 @@ import { join } from 'node:path';
 import { setInterval, setTimeout } from 'node:timers/promises';
 
 import { type Tree, parseJson, readJsonFile, updateJson } from '@nx/devkit';
+import { test } from '@testrig/parameterized';
 
 import { TemporaryFiles } from '@zukhruf/fs';
-import { test } from '@zukhruf/parameterized-test';
 import { DockerTestbed, forLogMessage } from '@zukhruf/testing/docker';
 import { Postgres } from '@zukhruf/testing/postgres';
 

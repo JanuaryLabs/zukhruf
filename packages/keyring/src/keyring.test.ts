@@ -3,7 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { describe } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { test } from '@zukhruf/parameterized-test';
+import { test } from '@testrig/parameterized';
+
 import { Command, NodeCommand } from '@zukhruf/process';
 
 import manifest from '../package.json' with { type: 'json' };

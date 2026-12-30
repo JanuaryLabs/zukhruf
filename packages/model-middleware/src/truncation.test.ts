@@ -4,14 +4,13 @@ import type {
   Experimental_DecisionModelV4CallOptions,
   RerankingModelV4CallOptions,
 } from '@ai-sdk/provider';
+import { test } from '@testrig/parameterized';
 import { embedMany, experimental_decide, rerank, wrapEmbeddingModel } from 'ai';
 import {
   Experimental_DecisionMockModelV4,
   MockEmbeddingModelV4,
   MockRerankingModelV4,
 } from 'ai/test';
-
-import { test } from '@zukhruf/parameterized-test';
 
 import {
   decisionTruncationMiddleware,

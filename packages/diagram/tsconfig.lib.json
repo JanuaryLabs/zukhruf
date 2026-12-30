@@ -13,9 +13,5 @@
   },
   "include": ["src/**/*.ts", "src/**/*.tsx"],
   "exclude": ["src/**/*.test.ts", "src/testing/**"],
-  "references": [
-    {
-      "path": "../parameterized-test/tsconfig.lib.json"
-    }
-  ]
+  "references": []
 }

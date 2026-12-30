@@ -3,10 +3,11 @@ import { once } from 'node:events';
 import { type Socket, connect } from 'node:net';
 import { describe } from 'node:test';
 
+import { test } from '@testrig/parameterized';
+
 import { Latch, untilAborted } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { Server } from '@zukhruf/net';
-import { test } from '@zukhruf/parameterized-test';
 
 import { isRecord } from '../../shared/is-record.ts';
 import { directorySocket } from '../../testing/directory-socket.ts';

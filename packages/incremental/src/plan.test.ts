@@ -12,10 +12,10 @@ import {
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+import { test } from '@testrig/parameterized';
 import canonicalize from 'canonicalize';
 
 import { TemporaryFiles } from '@zukhruf/fs';
-import { test } from '@zukhruf/parameterized-test';
 import { NodeCommand } from '@zukhruf/process';
 
 import {

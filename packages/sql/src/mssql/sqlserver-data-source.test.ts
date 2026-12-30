@@ -4,11 +4,11 @@ import { type Socket, createServer } from 'node:net';
 import { setImmediate } from 'node:timers/promises';
 import { TLSSocket } from 'node:tls';
 
+import { test } from '@testrig/parameterized';
 import mssql from 'mssql';
 import { Connection, Request, RequestError } from 'tedious';
 
 import { Latch, untilAborted } from '@zukhruf/async';
-import { test } from '@zukhruf/parameterized-test';
 import { waitFor } from '@zukhruf/testing/async';
 import { SqlServer, type SqlServerDatabase } from '@zukhruf/testing/sqlserver';
 

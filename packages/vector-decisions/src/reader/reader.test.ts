@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 
+import { test } from '@testrig/parameterized';
 import { embedMany, wrapEmbeddingModel } from 'ai';
 import { MockEmbeddingModelV4 } from 'ai/test';
 
@@ -11,7 +12,6 @@ import {
   embeddingCacheMiddleware,
   embeddingValidationMiddleware,
 } from '@zukhruf/model-middleware';
-import { test } from '@zukhruf/parameterized-test';
 import { open } from '@zukhruf/sqlite-open';
 
 import {

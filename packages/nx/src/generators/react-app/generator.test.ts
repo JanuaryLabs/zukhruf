@@ -2,8 +2,7 @@ import assert from 'node:assert/strict';
 import { posix } from 'node:path';
 
 import { type Tree, getProjects, readJson } from '@nx/devkit';
-
-import { test } from '@zukhruf/parameterized-test';
+import { test } from '@testrig/parameterized';
 
 import { sourceFiles } from '../../migrations/workspace.ts';
 import { readManifest, readTsconfig } from '../../testing/generated-json.ts';

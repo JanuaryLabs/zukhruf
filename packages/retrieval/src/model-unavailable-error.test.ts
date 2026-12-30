@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 
+import { test } from '@testrig/parameterized';
 import {
   APICallError,
   type EmbeddingModel,
@@ -14,7 +15,6 @@ import {
 
 import { report } from '@zukhruf/errors';
 import { ModelCallError } from '@zukhruf/model-middleware/calls';
-import { test } from '@zukhruf/parameterized-test';
 import { open } from '@zukhruf/sqlite-open';
 import { Vector } from '@zukhruf/vectors';
 import { install, toSql } from '@zukhruf/vectors/sqlite';

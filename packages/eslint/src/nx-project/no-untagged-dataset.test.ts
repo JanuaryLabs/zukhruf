@@ -1,4 +1,4 @@
-import { test } from '@zukhruf/parameterized-test';
+import { test } from '@testrig/parameterized';
 
 import { fixtureWorkspace } from '../testing/fixture-workspace.ts';
 import { jsonRuleTester } from '../testing/rule-tester.ts';

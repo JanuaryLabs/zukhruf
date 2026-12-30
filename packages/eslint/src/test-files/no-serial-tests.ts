@@ -9,8 +9,8 @@ import {
 import { eslintRule } from '../authoring/rule-module.ts';
 import { DECLARATIONS } from './declarations.ts';
 
-// @zukhruf/parameterized-test exports node:test's declarations with `each`.
-const SOURCES = /^(?:(?:node:)?test|@zukhruf\/parameterized-test)$/;
+// @testrig/parameterized exports node:test's declarations with `each`.
+const SOURCES = /^(?:(?:node:)?test|@testrig\/parameterized)$/;
 const MODIFIERS = new Set(['only', 'skip', 'todo']);
 
 type Resolve = (
@@ -23,7 +23,7 @@ function importedName(specifier: TSESTree.ImportSpecifier): string {
     : specifier.imported.value;
 }
 
-/** The import clause of a node:test or @zukhruf/parameterized-test binding. */
+/** The import clause of a node:test or @testrig/parameterized binding. */
 function testImport(
   resolve: Resolve,
   node: TSESTree.Node,

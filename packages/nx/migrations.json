@@ -455,6 +455,10 @@
     "remove-fix-test": {
       "description": "@zukhruf/git-hooks has no FixTest, the commit-msg step that refused a fix commit with no staged test (#11967): it pushed each fix towards a new test. .husky/commit-msg.ts loses each new FixTest() of a list and the import of FixTest. A comment of the file that says that a fix needs its test stays. A hook that names FixTest in another form, such as a renamed import, stays, with one next step: take it out by hand, because the hook stops each commit until then. A hook with no FixTest, and a repo with no .husky/commit-msg.ts, stay with no step.",
       "implementation": "./dist/migrations/remove-fix-test/remove-fix-test.js"
+    },
+    "move-parameterized-test-to-testrig": {
+      "description": "@zukhruf/parameterized-test is @testrig/parameterized, from the testrig repo, with the same exports (#9618). The new name takes the place of the old one in each JavaScript and TypeScript file, also in a comment and in a string such as the program of a child process, and in each package.json, where the pin keeps its style, exact, ^ or ~. NewestRelease in .husky/pre-push.ts gets the scope '@testrig', because the pin of a scope that it does not list never moves; a hook whose scopes the migration cannot read stays, with one next step. A Markdown, JSON or YAML file that names the old package stays, because it can record the past, and one next step lists those files.",
+      "implementation": "./dist/migrations/move-parameterized-test-to-testrig/move-parameterized-test-to-testrig.js"
     }
   },
   "packageJsonUpdates": {

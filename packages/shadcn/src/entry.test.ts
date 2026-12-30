@@ -4,10 +4,10 @@ import { dirname, join } from 'node:path';
 import { describe } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { test } from '@testrig/parameterized';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
-import { test } from '@zukhruf/parameterized-test';
 import * as shadcn from '@zukhruf/shadcn';
 
 describe('the entry of @zukhruf/shadcn', () => {

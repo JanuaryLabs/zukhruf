@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 
+import { test } from '@testrig/parameterized';
 import type { RerankingModel } from 'ai';
 
 import { Latch } from '@zukhruf/async';
-import { test } from '@zukhruf/parameterized-test';
 
 import {
   RerankRetriever,

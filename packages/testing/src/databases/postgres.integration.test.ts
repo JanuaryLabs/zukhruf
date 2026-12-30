@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 
+import { test } from '@testrig/parameterized';
+
 import { Latency, Proxy } from '@zukhruf/chaos';
 import { Server, TcpEndpoint } from '@zukhruf/net';
-import { test } from '@zukhruf/parameterized-test';
 
 import { DockerTestbed } from '../docker/index.ts';
 import { Postgres, type PostgresDatabase, postgresPool } from './postgres.ts';

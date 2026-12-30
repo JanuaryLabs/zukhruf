@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-import { test } from '@zukhruf/parameterized-test';
+import { test } from '@testrig/parameterized';
 
 import { RunLog, type Sample, Table, type Weighted } from '../index.ts';
 import { Throughput } from './index.ts';

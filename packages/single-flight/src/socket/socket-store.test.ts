@@ -5,10 +5,11 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { queryObjects } from 'node:v8';
 
+import { describe, test } from '@testrig/parameterized';
+
 import { Latch, untilAborted } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { Server } from '@zukhruf/net';
-import { describe, test } from '@zukhruf/parameterized-test';
 import { UnchangedJournal, open } from '@zukhruf/sqlite-open';
 
 import { SingleFlight } from '../index.ts';

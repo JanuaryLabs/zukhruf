@@ -3,7 +3,8 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { findPackageJSON } from 'node:module';
 import { basename, dirname, join, posix } from 'node:path';
 
-import { describe, test } from '@zukhruf/parameterized-test';
+import { describe, test } from '@testrig/parameterized';
+
 import { ExitError } from '@zukhruf/process';
 
 import { runModule } from './testing/run-module.ts';

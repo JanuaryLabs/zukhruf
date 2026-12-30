@@ -6,8 +6,9 @@ import type { ServerResponse } from 'node:http';
 import { Socket } from 'node:net';
 import { describe } from 'node:test';
 
+import { test } from '@testrig/parameterized';
+
 import { TemporaryFiles } from '@zukhruf/fs';
-import { test } from '@zukhruf/parameterized-test';
 
 import {
   Docker,

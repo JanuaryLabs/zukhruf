@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { setImmediate } from 'node:timers/promises';
 
-import { test } from '@zukhruf/parameterized-test';
+import { test } from '@testrig/parameterized';
 
 import { StallAfter } from '../index.ts';
 import { Received, Recorder, eventually, proxied } from '../testing/proxied.ts';

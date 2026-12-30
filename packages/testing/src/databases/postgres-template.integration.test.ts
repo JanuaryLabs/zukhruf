@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 
+import { test } from '@testrig/parameterized';
 import pg from 'pg';
 
 import { Latch, untilAborted } from '@zukhruf/async';
-import { test } from '@zukhruf/parameterized-test';
 import { Command } from '@zukhruf/process';
 
 import { waitFor } from '../async/wait-for.ts';

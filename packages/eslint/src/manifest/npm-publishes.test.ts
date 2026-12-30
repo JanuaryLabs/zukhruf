@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
 
 import Arborist from '@npmcli/arborist';
+import { describe, test } from '@testrig/parameterized';
 import packlist from 'npm-packlist';
-
-import { describe, test } from '@zukhruf/parameterized-test';
 
 import { fixtureWorkspace } from '../testing/fixture-workspace.ts';
 import { npmPublishes } from './npm-publishes.ts';

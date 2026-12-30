@@ -8,10 +8,11 @@ import { type Duplex, Readable, finished } from 'node:stream';
 import { text } from 'node:stream/consumers';
 import { pipeline } from 'node:stream/promises';
 
+import { test } from '@testrig/parameterized';
+
 import { untilAborted } from '@zukhruf/async';
 import { TemporaryFiles, isErrno } from '@zukhruf/fs';
 import { Server, TcpEndpoint } from '@zukhruf/net';
-import { test } from '@zukhruf/parameterized-test';
 import { PipeEndpoint } from '@zukhruf/pipes';
 import { Command, type Process } from '@zukhruf/process';
 

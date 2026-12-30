@@ -3,8 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { setImmediate as afterPendingReactions } from 'node:timers/promises';
 
 import { createClock } from '@sinonjs/fake-timers';
-
-import { describe, test } from '@zukhruf/parameterized-test';
+import { describe, test } from '@testrig/parameterized';
 
 import {
   type Clock,

@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 
+import { test } from '@testrig/parameterized';
+
 import type { PostgresDatabase } from '@zukhruf/database/postgres';
 import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import type { SqlServerDatabase } from '@zukhruf/database/sqlserver';
-import { test } from '@zukhruf/parameterized-test';
 import type { NodePostgresQueryable } from '@zukhruf/sql/pg';
 import { open } from '@zukhruf/sqlite-open';
 

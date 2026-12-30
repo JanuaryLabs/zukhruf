@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-import { test } from '@zukhruf/parameterized-test';
+import { test } from '@testrig/parameterized';
 
 import fixture from '../fixtures/ndtri/expected.json' with { type: 'json' };
 import { ndtri } from './ndtri.ts';

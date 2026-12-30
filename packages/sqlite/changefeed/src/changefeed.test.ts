@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { setImmediate } from 'node:timers/promises';
 
+import { test } from '@testrig/parameterized';
+
 import { untilAborted } from '@zukhruf/async';
 import {
   CheckpointFencedError,
@@ -15,7 +17,6 @@ import {
 } from '@zukhruf/checkpoint';
 import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { TemporaryFiles } from '@zukhruf/fs';
-import { test } from '@zukhruf/parameterized-test';
 import * as sqliteOpen from '@zukhruf/sqlite-open';
 
 import {

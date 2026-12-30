@@ -7,6 +7,8 @@ import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { describe } from 'node:test';
 
+import { test } from '@testrig/parameterized';
+
 import { Latch } from '@zukhruf/async';
 import {
   ClientDisposedError,
@@ -15,7 +17,6 @@ import {
   ImageNotFoundError,
 } from '@zukhruf/docker';
 import { TemporaryFiles } from '@zukhruf/fs';
-import { test } from '@zukhruf/parameterized-test';
 import { Command } from '@zukhruf/process';
 
 import { DockerLeases, LeaseLostError, NameTakenError } from './index.ts';

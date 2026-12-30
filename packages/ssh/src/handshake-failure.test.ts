@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import type { Socket } from 'node:net';
 
 import { createClock } from '@sinonjs/fake-timers';
+import { test } from '@testrig/parameterized';
 import ssh2 from 'ssh2';
 
 import { Server, TcpEndpoint } from '@zukhruf/net';
-import { test } from '@zukhruf/parameterized-test';
 
 import {
   AuthenticationError,

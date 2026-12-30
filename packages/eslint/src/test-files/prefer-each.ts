@@ -70,7 +70,7 @@ const RUNNER: Trace = {
 const RUNNERS: Trace = {
   'node:test': RUNNER,
   vitest: RUNNER,
-  '@zukhruf/parameterized-test': RUNNER,
+  '@testrig/parameterized': RUNNER,
 };
 
 function isFunction(node: TSESTree.Node): boolean {
@@ -120,14 +120,14 @@ function loopOutsideTestCases(
 
 /**
  * A loop that declares a test or a suite runs its cases as one block of code:
- * `test.each` or `suite.each` of `@zukhruf/parameterized-test` declares each case as
+ * `test.each` or `suite.each` of `@testrig/parameterized` declares each case as
  * its own test, so each one has its own name and result. The rule follows
  * `jest/prefer-each` and `vitest/prefer-each`: it reports a for, for-in or
  * for-of loop, and a `forEach` or `map` callback, that calls `test`, `it`,
  * `describe` or `suite`, and not a loop inside a test case, which usually
  * checks several items of one result. Of nested loops, only the innermost one
  * that declares is reported. A function of another module, such as `test` of
- * `claude-code/testing`, is not: `@zukhruf/parameterized-test` cannot declare
+ * `claude-code/testing`, is not: `@testrig/parameterized` cannot declare
  * its tests.
  */
 const rule = ESLintUtils.RuleCreator.withoutDocs({
@@ -135,12 +135,12 @@ const rule = ESLintUtils.RuleCreator.withoutDocs({
     type: 'suggestion',
     docs: {
       description:
-        'Prefer test.each or suite.each of @zukhruf/parameterized-test over a loop that declares tests',
+        'Prefer test.each or suite.each of @testrig/parameterized over a loop that declares tests',
     },
     schema: [],
     messages: {
       preferEach:
-        'Declare these cases with test.each or suite.each of @zukhruf/parameterized-test, not a loop: each case is then its own test, with its own name and result.',
+        'Declare these cases with test.each or suite.each of @testrig/parameterized, not a loop: each case is then its own test, with its own name and result.',
     },
   },
   create(context) {

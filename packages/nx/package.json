@@ -126,7 +126,6 @@
       "@zukhruf/model-middleware",
       "@zukhruf/mutex",
       "@zukhruf/net",
-      "@zukhruf/parameterized-test",
       "@zukhruf/pipes",
       "@zukhruf/pool",
       "@zukhruf/powerd",
@@ -219,9 +218,9 @@
   "devDependencies": {
     "@sdk-it/cli": "0.53.43",
     "@sdk-it/hono": "0.53.43",
+    "@testrig/parameterized": "^0.1.1",
     "@zukhruf/eslint": "^0.8.70",
     "@zukhruf/evlog": "^0.8.70",
-    "@zukhruf/parameterized-test": "^0.8.70",
     "@zukhruf/shutdown": "^0.8.70",
     "@zukhruf/testing": "^0.8.70",
     "evlog": "2.41.0",

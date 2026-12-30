@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { describe, test } from '@zukhruf/parameterized-test';
+import { describe, test } from '@testrig/parameterized';
 
 import { fixtureWorkspace } from '../testing/fixture-workspace.ts';
 import { NX_JSON, buildProjectGraph } from '../testing/project-graph.ts';

@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
+import { test } from '@testrig/parameterized';
+
 import type { Docker } from '@zukhruf/docker';
-import { test } from '@zukhruf/parameterized-test';
 
 import { ComposeCommandError, ComposeStack } from './index.ts';
 import { app } from './testing/app.ts';

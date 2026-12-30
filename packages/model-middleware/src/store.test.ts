@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { setImmediate } from 'node:timers/promises';
 
+import { test } from '@testrig/parameterized';
 import { embedMany, wrapEmbeddingModel } from 'ai';
 import { MockEmbeddingModelV4 } from 'ai/test';
 
@@ -9,7 +10,6 @@ import type { Database } from '@zukhruf/database';
 import { PostgresDatabase } from '@zukhruf/database/postgres';
 import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { SqlServerDatabase } from '@zukhruf/database/sqlserver';
-import { test } from '@zukhruf/parameterized-test';
 import { SchemaDriftError } from '@zukhruf/schema-drift';
 import { MssqlDataSource } from '@zukhruf/sql/mssql';
 import { NodePostgresQueryable } from '@zukhruf/sql/pg';

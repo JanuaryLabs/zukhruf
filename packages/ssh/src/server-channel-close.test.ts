@@ -5,11 +5,11 @@ import type { Duplex, Writable } from 'node:stream';
 import { buffer } from 'node:stream/consumers';
 import { setImmediate as nextMacrotask } from 'node:timers/promises';
 
+import { test } from '@testrig/parameterized';
 import ssh2 from 'ssh2';
 
 import { Latch } from '@zukhruf/async';
 import { Server, TcpEndpoint } from '@zukhruf/net';
-import { test } from '@zukhruf/parameterized-test';
 
 import {
   type GlobalRequest,

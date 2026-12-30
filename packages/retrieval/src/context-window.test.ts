@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import type { DatabaseSync } from 'node:sqlite';
 
-import { test } from '@zukhruf/parameterized-test';
+import { test } from '@testrig/parameterized';
+
 import { open } from '@zukhruf/sqlite-open';
 
 import { ContextWindow, PassageGapError, type PassageStore } from './index.ts';

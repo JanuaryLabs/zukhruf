@@ -6,9 +6,8 @@ import {
   type ImageModelV4CallOptions,
   type ImageModelV4Result,
 } from '@ai-sdk/provider';
+import { test } from '@testrig/parameterized';
 import { type Telemetry, generateImage, wrapImageModel } from 'ai';
-
-import { test } from '@zukhruf/parameterized-test';
 
 import {
   type ImageModelCallEndEvent,

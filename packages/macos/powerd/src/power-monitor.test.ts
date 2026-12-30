@@ -5,9 +5,10 @@ import { join } from 'node:path';
 import { describe } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 
+import { test } from '@testrig/parameterized';
+
 import { Latch } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
-import { test } from '@zukhruf/parameterized-test';
 import { StartError } from '@zukhruf/process';
 
 import {

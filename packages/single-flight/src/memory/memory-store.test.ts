@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { describe } from 'node:test';
 
+import { test } from '@testrig/parameterized';
+
 import { Latch } from '@zukhruf/async';
-import { test } from '@zukhruf/parameterized-test';
 
 import { SingleFlight } from '../index.ts';
 import { MemoryStore } from './index.ts';

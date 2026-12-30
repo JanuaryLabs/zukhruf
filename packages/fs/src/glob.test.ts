@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { chmod, glob as nodeGlob, readdir, symlink } from 'node:fs/promises';
 import { join, posix, sep } from 'node:path';
 
-import { test } from '@zukhruf/parameterized-test';
+import { test } from '@testrig/parameterized';
 
 import {
   type DirEntry,

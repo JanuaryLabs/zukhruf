@@ -5,10 +5,9 @@ import type {
   RerankingModelV4CallOptions,
   RerankingModelV4Result,
 } from '@ai-sdk/provider';
+import { test } from '@testrig/parameterized';
 import { rerank } from 'ai';
 import { MockRerankingModelV4 } from 'ai/test';
-
-import { test } from '@zukhruf/parameterized-test';
 
 import {
   rerankingRequestSplitMiddleware,

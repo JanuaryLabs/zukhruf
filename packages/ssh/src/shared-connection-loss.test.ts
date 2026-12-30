@@ -4,8 +4,9 @@ import type { Socket } from 'node:net';
 import { join } from 'node:path';
 import { Duplex, finished } from 'node:stream';
 
+import { test } from '@testrig/parameterized';
+
 import { TemporaryFiles } from '@zukhruf/fs';
-import { test } from '@zukhruf/parameterized-test';
 
 import { OpenSshConfig, type SharedConnection } from './config.ts';
 import { ServerConn } from './index.ts';

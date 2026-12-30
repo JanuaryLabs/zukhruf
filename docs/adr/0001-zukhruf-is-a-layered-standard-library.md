@@ -1,5 +1,7 @@
 # zukhruf is a layered standard library
 
+Changed on 2026-12-30 (Ezz, #9618): `parameterized-test` is no project of this workspace any more. It is `@testrig/parameterized`, from the testrig repo, and it imports nothing of zukhruf, so the tests of every layer can use it, as before. The table and the text below keep its old name.
+
 zukhruf is a standard library of small packages, in the way of the standard libraries of Go, Rust and Deno. Each package does one thing, and a project can use it alone. The packages import each other in layers. The shipped code of a layer imports only the layers below it, so a change at the top cannot break the bottom. The tools are a layer apart: only tools and test files import them.
 
 Without a check, the layers decay: each import that crosses a layer looks harmless alone. Go writes its layers as a test, [`go/build/deps_test.go`](https://github.com/golang/go/blob/master/src/go/build/deps_test.go), which lists the packages that each package may import. The CI of the Deno standard library refuses an import cycle between its `@std` packages, and a stable package that imports an unstable package. This workspace already runs `@nx/enforce-module-boundaries` in `nx lint`. Thus each project gets a layer tag, and the root `eslint.config.mjs` says which layers each layer may import.

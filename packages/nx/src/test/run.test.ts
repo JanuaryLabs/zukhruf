@@ -6,9 +6,9 @@ import { fileURLToPath } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
 
 import { parseJson } from '@nx/devkit';
+import { test } from '@testrig/parameterized';
 
 import { TemporaryFiles } from '@zukhruf/fs';
-import { test } from '@zukhruf/parameterized-test';
 import { Command } from '@zukhruf/process';
 import { waitFor } from '@zukhruf/testing/async';
 

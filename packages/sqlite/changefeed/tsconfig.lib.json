@@ -18,6 +18,9 @@
       "path": "../data-version/tsconfig.lib.json"
     },
     {
+      "path": "../../sql/tsconfig.lib.json"
+    },
+    {
       "path": "../../snapshot-differential/tsconfig.lib.json"
     },
     {
@@ -27,13 +30,7 @@
       "path": "../../async/tsconfig.lib.json"
     },
     {
-      "path": "../../parameterized-test/tsconfig.lib.json"
-    },
-    {
       "path": "../../fs/tsconfig.lib.json"
-    },
-    {
-      "path": "../../sql/tsconfig.lib.json"
     },
     {
       "path": "../../database/tsconfig.lib.json"

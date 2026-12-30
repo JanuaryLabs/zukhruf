@@ -5,9 +5,10 @@ import { join } from 'node:path';
 import type { Readable, Writable } from 'node:stream';
 import { buffer, text } from 'node:stream/consumers';
 
+import { test } from '@testrig/parameterized';
+
 import { poll } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
-import { test } from '@zukhruf/parameterized-test';
 
 import { Command, type PipedProcess, ProcessEndedError } from './index.ts';
 import { node } from './testing/node.ts';

@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { runInNewContext } from 'node:vm';
 import { Worker } from 'node:worker_threads';
 
-import { test } from '@zukhruf/parameterized-test';
+import { test } from '@testrig/parameterized';
 
 import { type ErrorReport, ErrorScope, quote, report } from './index.ts';
 

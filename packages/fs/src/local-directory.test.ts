@@ -3,7 +3,7 @@ import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe } from 'node:test';
 
-import { test } from '@zukhruf/parameterized-test';
+import { test } from '@testrig/parameterized';
 
 import { containsPath } from './contains-path.ts';
 import { assertLocalDirectory } from './local-directory.ts';

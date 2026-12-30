@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { addAbortListener } from 'node:events';
 
+import { test } from '@testrig/parameterized';
 import type pg from 'pg';
 
-import { test } from '@zukhruf/parameterized-test';
 import { NodePostgresQueryable } from '@zukhruf/sql/pg';
 import type { PostgresQueryable, PostgresRow } from '@zukhruf/sql/postgres';
 import { waitFor } from '@zukhruf/testing/async';

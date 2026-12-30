@@ -12,10 +12,10 @@ import { Readable } from 'node:stream';
 import { setImmediate } from 'node:timers/promises';
 import { Worker } from 'node:worker_threads';
 
+import { suite, test } from '@testrig/parameterized';
 import postgres from 'postgres';
 
 import { Latch, timeout, untilAborted } from '@zukhruf/async';
-import { suite, test } from '@zukhruf/parameterized-test';
 import { waitFor } from '@zukhruf/testing/async';
 import {
   Postgres,

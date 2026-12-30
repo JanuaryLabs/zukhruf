@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe } from 'node:test';
 
-import { it } from '@zukhruf/parameterized-test';
+import { it } from '@testrig/parameterized';
 
 import { flush } from '../testing/flush.ts';
 import { id } from '../testing/job-id.ts';

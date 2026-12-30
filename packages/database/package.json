@@ -68,9 +68,9 @@
     "p-memoize": "^9.0.0"
   },
   "devDependencies": {
+    "@testrig/parameterized": "^0.1.1",
     "@types/mssql": "^12.3.2",
     "@types/pg": "^8.23.1",
-    "@zukhruf/parameterized-test": "^0.8.70",
     "@zukhruf/sqlite-open": "^0.8.70",
     "@zukhruf/testing": "^0.8.70",
     "mssql": "^12.8.5",

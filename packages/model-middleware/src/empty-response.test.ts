@@ -6,6 +6,7 @@ import {
   type LanguageModelV4FinishReason,
   type LanguageModelV4StreamPart,
 } from '@ai-sdk/provider';
+import { test } from '@testrig/parameterized';
 import {
   generateText,
   jsonSchema,
@@ -14,8 +15,6 @@ import {
   wrapLanguageModel,
 } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
-
-import { test } from '@zukhruf/parameterized-test';
 
 import { emptyResponseMiddleware, fallbackMiddleware } from './index.ts';
 import { readStream, streamParts, usage } from './scripted-text-stream.ts';

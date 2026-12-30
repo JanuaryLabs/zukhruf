@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 
 import type { TranscriptionModelV4 } from '@ai-sdk/provider';
+import { test } from '@testrig/parameterized';
 import {
   UnsupportedFunctionalityError,
   experimental_decide,
@@ -16,8 +17,6 @@ import {
   MockRerankingModelV4,
   MockSpeechModelV4,
 } from 'ai/test';
-
-import { test } from '@zukhruf/parameterized-test';
 
 import {
   type DecisionModelMiddleware,

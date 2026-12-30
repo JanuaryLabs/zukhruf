@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { describe } from 'node:test';
 
+import { test } from '@testrig/parameterized';
 import { build } from 'esbuild';
 
 import { ConnectionFailedError, Docker } from '@zukhruf/docker';
-import { test } from '@zukhruf/parameterized-test';
 import { Command } from '@zukhruf/process';
 
 // Only a container makes a process PID 1. The kernel does not apply the

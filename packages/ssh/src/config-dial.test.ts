@@ -6,11 +6,11 @@ import { join } from 'node:path';
 import { setImmediate as nextMacrotask } from 'node:timers/promises';
 
 import { createClock } from '@sinonjs/fake-timers';
+import { test } from '@testrig/parameterized';
 
 import { Latch } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { Server, TcpEndpoint } from '@zukhruf/net';
-import { test } from '@zukhruf/parameterized-test';
 import { Command, ExitError as ProcessExitError } from '@zukhruf/process';
 
 import { OpenSshConfig } from './config.ts';

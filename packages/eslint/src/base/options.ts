@@ -39,11 +39,11 @@ const NODE_TEST_CALLS: TypeOrValueSpecifier = {
 // they make.
 const PARAMETERIZED_TEST_CALLS: TypeOrValueSpecifier = {
   from: 'package',
-  package: '@zukhruf/parameterized-test',
+  package: '@testrig/parameterized',
   name: 'each',
 };
 
-/** Options for `@typescript-eslint/no-floating-promises`: the calls of node:test and `@zukhruf/parameterized-test` are safe. */
+/** Options for `@typescript-eslint/no-floating-promises`: the calls of node:test and `@testrig/parameterized` are safe. */
 export function noFloatingPromises() {
   return {
     allowForKnownSafeCalls: [NODE_TEST_CALLS, PARAMETERIZED_TEST_CALLS],

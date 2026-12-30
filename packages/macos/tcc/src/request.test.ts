@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { describe } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { test } from '@zukhruf/parameterized-test';
+import { test } from '@testrig/parameterized';
+
 import { Command, ExitError } from '@zukhruf/process';
 
 import { Camera, Contacts, SpeechRecognition } from './index.ts';

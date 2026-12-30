@@ -9,10 +9,11 @@ import { createInterface } from 'node:readline';
 import { describe } from 'node:test';
 import type { TestContext } from 'node:test';
 
+import { test } from '@testrig/parameterized';
+
 import { Latch, untilAborted } from '@zukhruf/async';
 import { FileLock, TemporaryFiles } from '@zukhruf/fs';
 import { Server } from '@zukhruf/net';
-import { test } from '@zukhruf/parameterized-test';
 import { NodeCommand } from '@zukhruf/process';
 import { UnchangedJournal, open } from '@zukhruf/sqlite-open';
 import { waitFor } from '@zukhruf/testing/async';

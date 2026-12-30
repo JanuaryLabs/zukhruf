@@ -28,8 +28,7 @@
 import { join } from 'node:path';
 
 import { type Tree, readJsonFile } from '@nx/devkit';
-
-import { test } from '@zukhruf/parameterized-test';
+import { test } from '@testrig/parameterized';
 
 import authGenerator from '../generators/auth/generator.ts';
 import dokployGenerator from '../generators/dokploy/generator.ts';
@@ -710,9 +709,9 @@ const app142: AcceptedDifference[] = [
           [undefined, 'a line'],
         'line "// API that its committed API Extractor report does not match. NewestRelease"':
           [undefined, 'a line'],
-        'line "// moves the @zukhruf packages to their newest release, with the migrations of"':
+        'line "// moves the @zukhruf and @testrig packages to their newest release, with the"':
           [undefined, 'a line'],
-        'line "// @zukhruf/nx, in a commit of its own before Build proves it."':
+        'line "// migrations of @zukhruf/nx, in a commit of its own before Build proves it."':
           [undefined, 'a line'],
       },
     },

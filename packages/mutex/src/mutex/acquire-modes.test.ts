@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import { getTestContext } from 'node:test';
 
 import { createClock } from '@sinonjs/fake-timers';
+import { describe, test } from '@testrig/parameterized';
 
 import { Latch } from '@zukhruf/async';
-import { describe, test } from '@zukhruf/parameterized-test';
 import { waitFor } from '@zukhruf/testing/async';
 import { TestClock } from '@zukhruf/testing/clock';
 

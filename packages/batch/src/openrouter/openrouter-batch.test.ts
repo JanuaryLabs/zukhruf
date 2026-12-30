@@ -5,13 +5,13 @@ import { describe, test } from 'node:test';
 
 import { calcPrice } from '@pydantic/genai-prices';
 import { createClock } from '@sinonjs/fake-timers';
+import { test as parameterized } from '@testrig/parameterized';
 import { Output, experimental_getBatchStatus as getBatchStatus } from 'ai';
 import { z } from 'zod';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 import { TcpEndpoint } from '@zukhruf/net';
 import { HttpServer } from '@zukhruf/net/http';
-import { test as parameterized } from '@zukhruf/parameterized-test';
 
 import { BatchSdkError } from '../batch-sdk-error.ts';
 import type { BatchResult } from '../batch.ts';

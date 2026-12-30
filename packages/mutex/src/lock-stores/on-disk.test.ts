@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import fsPromises, { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
+import { describe, test } from '@testrig/parameterized';
+
 import { TemporaryFiles } from '@zukhruf/fs';
-import { describe, test } from '@zukhruf/parameterized-test';
 
 import { Mutex } from '../mutex/mutex.ts';
 import type { Host, OnDisk, Subject } from '../testing/contract/subject.ts';

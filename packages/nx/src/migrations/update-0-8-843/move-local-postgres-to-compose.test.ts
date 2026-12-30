@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 
 import { type Tree, formatFiles, parseJson, updateJson } from '@nx/devkit';
-
-import { test } from '@zukhruf/parameterized-test';
+import { test } from '@testrig/parameterized';
 
 import { readComposeServices } from '../../generators/compose.ts';
 import nodeAppGenerator from '../../generators/node-app/generator.ts';

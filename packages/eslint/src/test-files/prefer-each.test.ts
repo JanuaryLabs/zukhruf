@@ -43,14 +43,14 @@ test('prefer-each reports a loop outside a test case that declares a test or a s
   });
 });
 
-test('prefer-each reports a loop over a test() that is imported from node:test, vitest or @zukhruf/parameterized-test', () => {
+test('prefer-each reports a loop over a test() that is imported from node:test, vitest or @testrig/parameterized', () => {
   typescriptRuleTester().run('prefer-each', rule, {
     valid: [],
     invalid: [
       `import { test } from 'node:test';\n`,
       `import test from 'node:test';\n`,
       `import { test } from 'vitest';\n`,
-      `import { test } from '@zukhruf/parameterized-test';\n`,
+      `import { test } from '@testrig/parameterized';\n`,
     ].map((statement) => ({
       code: statement + LOOP,
       errors: [{ messageId: 'preferEach', line: 2 }],

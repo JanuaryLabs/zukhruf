@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { aborted, inspect } from 'node:util';
 
+import { test } from '@testrig/parameterized';
+
 import type { EventMessage } from '@zukhruf/docker';
-import { test } from '@zukhruf/parameterized-test';
 import { Command, ExitError } from '@zukhruf/process';
 
 import { DockerTestbed, type ServiceContainer } from '../docker/index.ts';

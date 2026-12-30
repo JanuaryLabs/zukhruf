@@ -19,7 +19,7 @@ const tsconfig = JSON.stringify({
 
 const queueTest = [
   `import { describe, it, suite, test } from 'node:test';`,
-  `import * as parameterized from '@zukhruf/parameterized-test';`,
+  `import * as parameterized from '@testrig/parameterized';`,
   `const drain = async (): Promise<void> => {};`,
   `test('drains');`,
   `test.todo('drains');`,
@@ -44,12 +44,12 @@ describe('no-floating-promises', () => {
       'eslint.config.mjs': fixtureConfig(
         `{ plugins: { zukhruf }, extends: ['zukhruf/base'] }`,
       ),
-      'node_modules/@zukhruf/parameterized-test/package.json': JSON.stringify({
-        name: '@zukhruf/parameterized-test',
+      'node_modules/@testrig/parameterized/package.json': JSON.stringify({
+        name: '@testrig/parameterized',
         version: '1.0.0',
         types: './index.d.ts',
       }),
-      'node_modules/@zukhruf/parameterized-test/index.d.ts': [
+      'node_modules/@testrig/parameterized/index.d.ts': [
         `import { suite as nodeSuite, test as nodeTest } from 'node:test';`,
         `declare function each<Row>(rows: readonly Row[], register: (row: Row, index: number) => Promise<void>): Promise<void>;`,
         `export declare const suite: typeof nodeSuite & { each: typeof each };`,

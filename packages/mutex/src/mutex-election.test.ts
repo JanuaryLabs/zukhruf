@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { setImmediate as afterPendingReactions } from 'node:timers/promises';
 
 import { createClock } from '@sinonjs/fake-timers';
+import { describe, test } from '@testrig/parameterized';
 
 import { Backoff, Latch, untilAborted } from '@zukhruf/async';
 import { LeaderSelector, type LeaderSelectorListener } from '@zukhruf/election';
@@ -12,7 +13,6 @@ import {
 } from '@zukhruf/fencing';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { LeaseController, LeaseLostError } from '@zukhruf/lease';
-import { describe, test } from '@zukhruf/parameterized-test';
 import { waitFor } from '@zukhruf/testing/async';
 
 import { type LockStore, Mutex, MutexElection } from './index.ts';

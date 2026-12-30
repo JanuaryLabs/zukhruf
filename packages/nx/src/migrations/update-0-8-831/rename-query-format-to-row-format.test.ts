@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 
 import { type Tree } from '@nx/devkit';
-
-import { test } from '@zukhruf/parameterized-test';
+import { test } from '@testrig/parameterized';
 
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
 import renameQueryFormatToRowFormat, {

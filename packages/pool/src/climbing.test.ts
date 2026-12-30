@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-import { describe, test } from '@zukhruf/parameterized-test';
+import { describe, test } from '@testrig/parameterized';
 
 import { Gradient, HillClimbing, type Sizing } from './index.ts';
 

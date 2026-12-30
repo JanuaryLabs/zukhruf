@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { describe } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 
+import { test } from '@testrig/parameterized';
 import {
   type WideEvent,
   defineEvlog,
@@ -16,8 +17,6 @@ import {
 import { type EvlogVariables, evlog } from 'evlog/hono';
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
-
-import { test } from '@zukhruf/parameterized-test';
 
 import { serverPreset, withWideEvent } from './index.ts';
 

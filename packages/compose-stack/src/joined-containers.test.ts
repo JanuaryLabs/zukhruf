@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 
+import { test } from '@testrig/parameterized';
+
 import type { EventMessage } from '@zukhruf/docker';
-import { test } from '@zukhruf/parameterized-test';
 
 import { ComposeStack, ComposeStackStartError } from './index.ts';
 import { app } from './testing/app.ts';

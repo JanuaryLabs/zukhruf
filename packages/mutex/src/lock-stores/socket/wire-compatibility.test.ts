@@ -5,10 +5,11 @@ import { type Socket, connect } from 'node:net';
 import { join } from 'node:path';
 import { describe } from 'node:test';
 
+import { test } from '@testrig/parameterized';
+
 import { Latch, untilAborted } from '@zukhruf/async';
 import { FileLock, TemporaryFiles } from '@zukhruf/fs';
 import { Server } from '@zukhruf/net';
-import { test } from '@zukhruf/parameterized-test';
 import { UnchangedJournal, open } from '@zukhruf/sqlite-open';
 import { waitFor } from '@zukhruf/testing/async';
 

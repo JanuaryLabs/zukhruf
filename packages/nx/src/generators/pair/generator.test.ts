@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 
 import { readJson, updateJson } from '@nx/devkit';
-
-import { test } from '@zukhruf/parameterized-test';
+import { test } from '@testrig/parameterized';
 
 import {
   type GeneratedManifest,

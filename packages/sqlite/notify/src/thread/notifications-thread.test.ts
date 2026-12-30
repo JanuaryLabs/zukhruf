@@ -15,11 +15,11 @@ import { pathToFileURL } from 'node:url';
 import { Worker } from 'node:worker_threads';
 
 import { createClock } from '@sinonjs/fake-timers';
+import { it } from '@testrig/parameterized';
 
 import { type Clock, untilAborted } from '@zukhruf/async';
 import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { TemporaryFiles } from '@zukhruf/fs';
-import { it } from '@zukhruf/parameterized-test';
 import { PipeAddress } from '@zukhruf/pipes';
 import { Command } from '@zukhruf/process';
 import { ConnectionLostError, ServerWarning } from '@zukhruf/rpc';

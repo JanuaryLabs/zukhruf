@@ -13,10 +13,10 @@ import { dirname, join } from 'node:path';
 import { scheduler } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 
+import { test } from '@testrig/parameterized';
 import canonicalize from 'canonicalize';
 
 import { TemporaryFiles } from '@zukhruf/fs';
-import { test } from '@zukhruf/parameterized-test';
 import { NodeCommand } from '@zukhruf/process';
 
 import {

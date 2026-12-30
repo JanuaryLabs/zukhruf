@@ -12,22 +12,19 @@
       "path": "../ssh/tsconfig.lib.json"
     },
     {
+      "path": "../json/tsconfig.lib.json"
+    },
+    {
       "path": "../async/tsconfig.lib.json"
     },
     {
       "path": "../process/tsconfig.lib.json"
     },
     {
-      "path": "../parameterized-test/tsconfig.lib.json"
-    },
-    {
       "path": "../net/tsconfig.lib.json"
     },
     {
       "path": "../fs/tsconfig.lib.json"
-    },
-    {
-      "path": "../json/tsconfig.lib.json"
     }
   ]
 }

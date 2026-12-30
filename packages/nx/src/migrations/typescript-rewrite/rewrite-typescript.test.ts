@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
 
 import { readJson, writeJson } from '@nx/devkit';
+import { test } from '@testrig/parameterized';
 import * as ts from 'typescript';
-
-import { test } from '@zukhruf/parameterized-test';
 
 import { generatorTree } from '../../testing/generator-tree.ts';
 import {

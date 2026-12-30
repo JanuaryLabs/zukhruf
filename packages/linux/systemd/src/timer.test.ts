@@ -1,4 +1,4 @@
-import { test } from '@zukhruf/parameterized-test';
+import { test } from '@testrig/parameterized';
 
 import { type HandleRow, proveOnMachine } from './testing/handle-rows.ts';
 import { RUNNER_MANAGER, SYSTEM_MANAGER } from './testing/machine.ts';

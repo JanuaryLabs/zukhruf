@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 
-import { test } from '@zukhruf/parameterized-test';
+import { test } from '@testrig/parameterized';
+
 import { Postgres, postgresPool } from '@zukhruf/testing/postgres';
 
 import { quoteIdentifier } from './index.ts';

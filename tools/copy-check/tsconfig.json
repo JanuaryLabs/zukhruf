@@ -11,9 +11,6 @@
       "path": "../../packages/process"
     },
     {
-      "path": "../../packages/parameterized-test"
-    },
-    {
       "path": "../../packages/fs"
     }
   ]

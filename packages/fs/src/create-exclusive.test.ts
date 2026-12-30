@@ -7,7 +7,7 @@ import { text } from 'node:stream/consumers';
 import { describe } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 
-import { test } from '@zukhruf/parameterized-test';
+import { test } from '@testrig/parameterized';
 
 import { createExclusive } from './create-exclusive.ts';
 import { CreateExclusiveWarning } from './index.ts';

@@ -1,4 +1,4 @@
-import { test } from '@zukhruf/parameterized-test';
+import { test } from '@testrig/parameterized';
 
 import { jsonRuleTester } from '../testing/rule-tester.ts';
 import rule from './no-unpinned-hf-download.ts';

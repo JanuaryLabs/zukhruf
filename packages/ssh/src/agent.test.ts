@@ -5,9 +5,9 @@ import { connect } from 'node:net';
 import { userInfo } from 'node:os';
 
 import { createClock } from '@sinonjs/fake-timers';
+import { test } from '@testrig/parameterized';
 
 import { poll } from '@zukhruf/async';
-import { test } from '@zukhruf/parameterized-test';
 import { Command, ExitError } from '@zukhruf/process';
 
 import { AgentClient } from './agent.ts';

@@ -8,8 +8,8 @@ import {
   type PluginConfiguration,
   parseJson,
 } from '@nx/devkit';
+import { test } from '@testrig/parameterized';
 
-import { test } from '@zukhruf/parameterized-test';
 import { Command, ExitError } from '@zukhruf/process';
 
 import { changes, generatorTree } from '../testing/generator-tree.ts';

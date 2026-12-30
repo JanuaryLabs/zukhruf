@@ -13,9 +13,8 @@ import {
   SimpleSpanProcessor,
   TracerProvider,
 } from '@opentelemetry/sdk-trace';
+import { test } from '@testrig/parameterized';
 import { generateImage, wrapImageModel } from 'ai';
-
-import { test } from '@zukhruf/parameterized-test';
 
 import {
   type ImageOpenTelemetryOptions,

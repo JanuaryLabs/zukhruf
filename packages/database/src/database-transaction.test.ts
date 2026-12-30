@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-import { test } from '@zukhruf/parameterized-test';
+import { test } from '@testrig/parameterized';
 
 import type { Database, DatabaseTransaction } from './index.ts';
 import type { PostgresDatabase } from './postgres.ts';

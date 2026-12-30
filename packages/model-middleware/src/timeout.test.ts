@@ -5,6 +5,7 @@ import {
   type ImageModelV4,
   type TranscriptionModelV4,
 } from '@ai-sdk/provider';
+import { test } from '@testrig/parameterized';
 import {
   embed,
   experimental_decide,
@@ -27,7 +28,6 @@ import {
 } from 'ai/test';
 
 import { Latch } from '@zukhruf/async';
-import { test } from '@zukhruf/parameterized-test';
 import { TestClock } from '@zukhruf/testing/clock';
 
 import {

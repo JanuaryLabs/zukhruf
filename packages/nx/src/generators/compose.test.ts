@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-import { test } from '@zukhruf/parameterized-test';
+import { test } from '@testrig/parameterized';
 
 import { generatedFile, generatorTree } from '../testing/generator-tree.ts';
 import authGenerator from './auth/generator.ts';

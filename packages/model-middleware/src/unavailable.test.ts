@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 
 import { APICallError } from '@ai-sdk/provider';
+import { test } from '@testrig/parameterized';
 import {
   RetryError,
   embed,
@@ -16,8 +17,6 @@ import {
   wrapLanguageModel,
 } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
-
-import { test } from '@zukhruf/parameterized-test';
 
 import {
   fallbackMiddleware,

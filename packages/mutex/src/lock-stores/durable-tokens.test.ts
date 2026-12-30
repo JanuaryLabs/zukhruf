@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 
+import { describe, test } from '@testrig/parameterized';
+
 import type { FencingToken } from '@zukhruf/fencing';
-import { describe, test } from '@zukhruf/parameterized-test';
 
 import { Mutex } from '../mutex/mutex.ts';
 import { subject as lockFile } from '../testing/subjects/lock-file.ts';

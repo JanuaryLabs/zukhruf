@@ -3,10 +3,10 @@ import { type Duplex, addAbortSignal } from 'node:stream';
 import { setImmediate as nextMacrotask } from 'node:timers/promises';
 
 import { createClock } from '@sinonjs/fake-timers';
+import { test } from '@testrig/parameterized';
 import ssh2 from 'ssh2';
 
 import { Latch } from '@zukhruf/async';
-import { test } from '@zukhruf/parameterized-test';
 
 import { Client, OpenChannelError } from './index.ts';
 import { hostKey } from './testing/host-key.ts';

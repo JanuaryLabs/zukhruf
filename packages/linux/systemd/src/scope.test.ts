@@ -1,4 +1,4 @@
-import { test } from '@zukhruf/parameterized-test';
+import { test } from '@testrig/parameterized';
 
 import { DEBIAN, RUNNER, runProgram, startMachine } from './testing/machine.ts';
 import { WAIT_FOR } from './testing/wait-for.ts';

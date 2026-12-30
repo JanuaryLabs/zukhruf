@@ -478,7 +478,6 @@ export default defineConfig(
       // tests cannot import it (a cycle in the project graph).
       'packages/async/src/**',
       'packages/fs/src/**',
-      'packages/parameterized-test/src/**',
       'packages/sqlite/open/src/**',
       // OpenSSH's own process contract: the ProxyCommand is a shell command
       // whose stdin and stdout are the transport, and SIGHUP ends it.

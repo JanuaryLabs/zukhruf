@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 
+import { test } from '@testrig/parameterized';
+
 import {
   SqlServerDatabase,
   type SqlServerDatabaseTransaction,
 } from '@zukhruf/database/sqlserver';
-import { test } from '@zukhruf/parameterized-test';
 import { SchemaDriftError } from '@zukhruf/schema-drift';
 import { MssqlDataSource } from '@zukhruf/sql/mssql';
 import type { SqlServerQueryable } from '@zukhruf/sql/sqlserver';

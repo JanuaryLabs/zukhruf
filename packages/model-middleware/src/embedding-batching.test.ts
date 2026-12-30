@@ -5,11 +5,11 @@ import type {
   EmbeddingModelV4Result,
 } from '@ai-sdk/provider';
 import { EXPERIMENTAL_EMBEDDING_MODEL_MAX_INPUT_BYTES_PER_CALL } from '@ai-sdk/provider-utils';
+import { test } from '@testrig/parameterized';
 import { type EmbeddingModel, embed, embedMany, wrapEmbeddingModel } from 'ai';
 import { MockEmbeddingModelV4 } from 'ai/test';
 
 import { untilAborted } from '@zukhruf/async';
-import { test } from '@zukhruf/parameterized-test';
 
 import { embeddingBatchingMiddleware } from './index.ts';
 

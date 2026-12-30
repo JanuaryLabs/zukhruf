@@ -6,9 +6,10 @@ import { type Socket, createServer as createTcpServer } from 'node:net';
 import { delimiter, join } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
 
+import { test } from '@testrig/parameterized';
+
 import type { Clock } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
-import { test } from '@zukhruf/parameterized-test';
 
 import {
   type Discoverer,

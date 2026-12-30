@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-import { test } from '@zukhruf/parameterized-test';
+import { test } from '@testrig/parameterized';
 
 import expected from './fixtures/spotify-confidence/expected.json' with { type: 'json' };
 import { type RunScores, decideRuns } from './index.ts';

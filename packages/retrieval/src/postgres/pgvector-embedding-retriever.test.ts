@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 
+import { test } from '@testrig/parameterized';
 import { MockEmbeddingModelV4 } from 'ai/test';
 import type pg from 'pg';
 import { toSql } from 'pgvector';
 
-import { test } from '@zukhruf/parameterized-test';
 import { NodePostgresQueryable } from '@zukhruf/sql/pg';
 import type { PostgresRow } from '@zukhruf/sql/postgres';
 import { Postgres } from '@zukhruf/testing/postgres';

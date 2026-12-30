@@ -8,16 +8,13 @@
   "include": ["src/**/*.ts"],
   "references": [
     {
-      "path": "../../packages/fs"
+      "path": "../../packages/process"
     },
     {
       "path": "../../packages/net"
     },
     {
-      "path": "../../packages/parameterized-test"
-    },
-    {
-      "path": "../../packages/process"
+      "path": "../../packages/fs"
     }
   ]
 }

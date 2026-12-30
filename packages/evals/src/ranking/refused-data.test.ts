@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 
+import { test } from '@testrig/parameterized';
+
 import { report } from '@zukhruf/errors';
-import { test } from '@zukhruf/parameterized-test';
 
 import { JsonDecision, JsonVerdicts, RefusedDataError } from './index.ts';
 

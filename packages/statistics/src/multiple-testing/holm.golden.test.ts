@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-import { test } from '@zukhruf/parameterized-test';
+import { test } from '@testrig/parameterized';
 
 import fixture from '../fixtures/holm/expected.json' with { type: 'json' };
 import { Holm } from '../index.ts';

@@ -6,6 +6,7 @@ import {
   type LanguageModelV4StreamPart,
   type TranscriptionModelV4,
 } from '@ai-sdk/provider';
+import { test } from '@testrig/parameterized';
 import {
   experimental_decide,
   generateImage,
@@ -23,7 +24,6 @@ import {
 } from 'ai/test';
 
 import { Latch } from '@zukhruf/async';
-import { test } from '@zukhruf/parameterized-test';
 import { TestClock } from '@zukhruf/testing/clock';
 
 import {

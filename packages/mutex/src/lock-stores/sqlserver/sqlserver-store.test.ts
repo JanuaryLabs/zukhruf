@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:net';
 
 import { createClock } from '@sinonjs/fake-timers';
+import { test } from '@testrig/parameterized';
 
 import { type Clock, delay } from '@zukhruf/async';
 import { SqlServerDatabase } from '@zukhruf/database/sqlserver';
-import { test } from '@zukhruf/parameterized-test';
 import { SchemaDriftError } from '@zukhruf/schema-drift';
 import {
   type SqlServerQueryable,

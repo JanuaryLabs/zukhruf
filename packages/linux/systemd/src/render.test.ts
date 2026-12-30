@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 
+import { test } from '@testrig/parameterized';
 import { z } from 'zod';
-
-import { test } from '@zukhruf/parameterized-test';
 
 import {
   type Kind,

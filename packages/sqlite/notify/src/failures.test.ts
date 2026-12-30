@@ -4,11 +4,11 @@ import { describe, test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 
 import { createClock } from '@sinonjs/fake-timers';
+import { it } from '@testrig/parameterized';
 
 import { untilAborted } from '@zukhruf/async';
 import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { TemporaryFiles } from '@zukhruf/fs';
-import { it } from '@zukhruf/parameterized-test';
 import { Command } from '@zukhruf/process';
 import { WriteAheadLog, open } from '@zukhruf/sqlite-open';
 import { waitFor } from '@zukhruf/testing/async';

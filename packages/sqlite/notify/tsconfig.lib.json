@@ -27,6 +27,9 @@
       "path": "../../fs/tsconfig.lib.json"
     },
     {
+      "path": "../../database/tsconfig.lib.json"
+    },
+    {
       "path": "../../async/tsconfig.lib.json"
     },
     {
@@ -34,12 +37,6 @@
     },
     {
       "path": "../../process/tsconfig.lib.json"
-    },
-    {
-      "path": "../../parameterized-test/tsconfig.lib.json"
-    },
-    {
-      "path": "../../database/tsconfig.lib.json"
     }
   ]
 }

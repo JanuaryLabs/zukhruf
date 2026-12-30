@@ -50,6 +50,6 @@
     "ml-matrix": "^6.15.1"
   },
   "devDependencies": {
-    "@zukhruf/parameterized-test": "^0.8.70"
+    "@testrig/parameterized": "^0.1.1"
   }
 }

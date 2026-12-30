@@ -65,9 +65,9 @@ test('no-global-test-mock reports the mock of node:test that belongs to no test'
       `import { test } from 'node:test';\ntest!.mock.fn();`,
       // One read, which both `test` and `it` lead to.
       `import { it, test } from 'node:test';\nconst check = slow ? test : it;\ncheck.mock.fn();`,
-      `import { describe } from 'node:test';\nimport { test } from '@zukhruf/parameterized-test';\ntest.mock.fn();`,
-      `import { test } from '@zukhruf/parameterized-test';\ntest.mock.fn();`,
-      `import { it } from '@zukhruf/parameterized-test';\nit.mock.fn();`,
+      `import { describe } from 'node:test';\nimport { test } from '@testrig/parameterized';\ntest.mock.fn();`,
+      `import { test } from '@testrig/parameterized';\ntest.mock.fn();`,
+      `import { it } from '@testrig/parameterized';\nit.mock.fn();`,
     ].map((code) => ({ code, errors: [{ messageId: 'matched' }] })),
   });
 });

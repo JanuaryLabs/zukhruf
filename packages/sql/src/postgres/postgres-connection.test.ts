@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 
+import { suite, test } from '@testrig/parameterized';
 import postgres from 'postgres';
 
 import { Latch, untilAborted } from '@zukhruf/async';
-import { suite, test } from '@zukhruf/parameterized-test';
 import { waitFor } from '@zukhruf/testing/async';
 import {
   Postgres,

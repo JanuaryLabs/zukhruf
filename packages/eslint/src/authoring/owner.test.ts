@@ -1,4 +1,4 @@
-import { describe, test } from '@zukhruf/parameterized-test';
+import { describe, test } from '@testrig/parameterized';
 
 import noPromiseField from '../async-values/no-promise-field.ts';
 import noMssql from '../imports/no-mssql.ts';

@@ -10,13 +10,13 @@ import { join, sep } from 'node:path';
 import { describe } from 'node:test';
 
 import { createClock } from '@sinonjs/fake-timers';
+import { test } from '@testrig/parameterized';
 
 import { untilAborted } from '@zukhruf/async';
 import {
   NetworkDirectoryError as FsNetworkDirectoryError,
   TemporaryFiles,
 } from '@zukhruf/fs';
-import { test } from '@zukhruf/parameterized-test';
 import { NodeCommand } from '@zukhruf/process';
 import { waitFor } from '@zukhruf/testing/async';
 

@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
 
+import { test } from '@testrig/parameterized';
 import mssql from 'mssql';
 import { RequestError } from 'tedious';
-
-import { test } from '@zukhruf/parameterized-test';
 
 import { SqlServerConnectionClosedError, mapDriverError } from './index.ts';
 

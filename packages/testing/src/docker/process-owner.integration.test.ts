@@ -3,11 +3,12 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { aborted } from 'node:util';
 
+import { test } from '@testrig/parameterized';
+
 import { untilAborted } from '@zukhruf/async';
 import { Docker, NameConflictError } from '@zukhruf/docker';
 import { LeaseLostError } from '@zukhruf/docker-reaper';
 import { TemporaryFiles } from '@zukhruf/fs';
-import { test } from '@zukhruf/parameterized-test';
 
 import { waitFor } from '../async/index.ts';
 import { engine, proxyless } from '../testing/current-engine.ts';

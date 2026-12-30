@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-import { test } from '@zukhruf/parameterized-test';
+import { test } from '@testrig/parameterized';
 
 import { type Level, SearchSpace, SearchSpaceError } from '../space.ts';
 import { fractional } from './fractional.ts';

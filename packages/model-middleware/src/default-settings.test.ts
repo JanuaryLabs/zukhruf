@@ -5,6 +5,7 @@ import type {
   SharedV4ProviderOptions,
   TranscriptionModelV4,
 } from '@ai-sdk/provider';
+import { test } from '@testrig/parameterized';
 import {
   embed,
   experimental_decide,
@@ -26,8 +27,6 @@ import {
   MockRerankingModelV4,
   MockSpeechModelV4,
 } from 'ai/test';
-
-import { test } from '@zukhruf/parameterized-test';
 
 import {
   defaultDecisionSettingsMiddleware,

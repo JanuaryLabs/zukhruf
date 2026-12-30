@@ -2,7 +2,7 @@
 
 **Use case.** A function takes several options, and a bug often shows only for one combination of them: a compression level that fails only on empty input, or a quality that fails only on data that does not compress. NIST's research on combinatorial testing found that most failures need two or more options together to appear (Kuhn, Kacker & Lei, _Introduction to Combinatorial Testing_, CRC Press 2013; [NIST ACTS](https://csrc.nist.gov/projects/automated-combinatorial-testing-for-software)). A table of rows written by hand misses combinations, and it gets old when an option gets a new value. Declare the options as a search space, and let the search space generate the rows.
 
-**What you need.** `SearchSpace` and `grid` from `@zukhruf/search-space`, `test` from `@zukhruf/parameterized-test`, and an invariant: a rule that holds for each configuration.
+**What you need.** `SearchSpace` and `grid` from `@zukhruf/search-space`, `test` from `@testrig/parameterized`, and an invariant: a rule that holds for each configuration.
 
 ## The steps
 
@@ -27,7 +27,8 @@ import {
   inflateSync,
 } from 'node:zlib';
 
-import { test } from '@zukhruf/parameterized-test';
+import { test } from '@testrig/parameterized';
+
 import { defaultRng } from '@zukhruf/random';
 import { SearchSpace, grid } from '@zukhruf/search-space';
 

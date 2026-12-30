@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { test } from '@testrig/parameterized';
 import { Random } from 'python-random';
 
-import { test } from '@zukhruf/parameterized-test';
 import type { JsonData } from '@zukhruf/python';
 import {
   ConfidenceInterval,

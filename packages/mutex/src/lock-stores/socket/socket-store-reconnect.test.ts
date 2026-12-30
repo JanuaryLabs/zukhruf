@@ -3,11 +3,12 @@ import { randomUUID } from 'node:crypto';
 import { type TestContext, describe } from 'node:test';
 import { aborted } from 'node:util';
 
+import { test } from '@testrig/parameterized';
+
 import { Latch, untilAborted } from '@zukhruf/async';
 import type { FencedLease } from '@zukhruf/fencing';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { Server } from '@zukhruf/net';
-import { test } from '@zukhruf/parameterized-test';
 import { NodeCommand } from '@zukhruf/process';
 import { waitFor } from '@zukhruf/testing/async';
 

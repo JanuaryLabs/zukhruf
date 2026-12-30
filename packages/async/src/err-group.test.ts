@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { setImmediate as afterPendingReactions } from 'node:timers/promises';
 
-import { describe, test } from '@zukhruf/parameterized-test';
+import { describe, test } from '@testrig/parameterized';
 
 import { ErrGroup, Latch } from './index.ts';
 

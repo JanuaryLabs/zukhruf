@@ -11,6 +11,7 @@ import { setImmediate } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 
 import { createClock } from '@sinonjs/fake-timers';
+import { describe, test } from '@testrig/parameterized';
 
 import {
   type AttachableClock,
@@ -23,7 +24,6 @@ import {
 import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { report } from '@zukhruf/errors';
 import { TemporaryFiles } from '@zukhruf/fs';
-import { describe, test } from '@zukhruf/parameterized-test';
 import { NoServerError, PipeAddress } from '@zukhruf/pipes';
 import { Command, Coprocess, type Process } from '@zukhruf/process';
 import { NotificationsThread } from '@zukhruf/sqlite-notify/thread';

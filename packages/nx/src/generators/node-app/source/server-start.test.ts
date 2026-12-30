@@ -3,9 +3,9 @@ import { chmod } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { parseJson } from '@nx/devkit';
+import { test } from '@testrig/parameterized';
 
 import { TemporaryFiles } from '@zukhruf/fs';
-import { test } from '@zukhruf/parameterized-test';
 import { Command, type Process } from '@zukhruf/process';
 
 import { generatorTree } from '../../../testing/generator-tree.ts';

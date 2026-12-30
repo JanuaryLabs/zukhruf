@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 
 import { createClock } from '@sinonjs/fake-timers';
-
-import { test } from '@zukhruf/parameterized-test';
+import { test } from '@testrig/parameterized';
 
 import {
   type RateLimiter,

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe } from 'node:test';
 
-import { test } from '@zukhruf/parameterized-test';
+import { test } from '@testrig/parameterized';
 
 import { DockerOwner } from './index.ts';
 import { engineOfItsOwn, skipOwnEngine } from './testing/engine-of-its-own.ts';

@@ -1,4 +1,4 @@
-import { describe, test } from '@zukhruf/parameterized-test';
+import { describe, test } from '@testrig/parameterized';
 
 import { typescriptRuleTester } from '../testing/rule-tester.ts';
 import rule from './parse-args.ts';

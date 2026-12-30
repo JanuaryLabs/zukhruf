@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { text } from 'node:stream/consumers';
 import { describe } from 'node:test';
 
+import { test } from '@testrig/parameterized';
 import {
   type EvlogPlugin,
   type WideEvent,
@@ -19,7 +20,6 @@ import { useLogger } from 'evlog/hono';
 import { sendBatchToSentry } from 'evlog/sentry';
 
 import { Latch } from '@zukhruf/async';
-import { test } from '@zukhruf/parameterized-test';
 
 import { eventFields, serverPreset, withWideEvent } from './index.ts';
 

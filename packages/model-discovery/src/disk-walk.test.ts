@@ -10,9 +10,10 @@ import {
 } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
+import { test } from '@testrig/parameterized';
+
 import { type Clock, poll } from '@zukhruf/async';
 import { TemporaryFiles, isErrno } from '@zukhruf/fs';
-import { test } from '@zukhruf/parameterized-test';
 import { Command, ExitError } from '@zukhruf/process';
 
 import {

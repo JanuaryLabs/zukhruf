@@ -24,7 +24,7 @@ const RUNNERS = {
   'node:test': NODE_TEST,
   test: NODE_TEST,
   // Its `test` and `it` carry the `mock` of node:test.
-  '@zukhruf/parameterized-test': TEST_EXPORTS,
+  '@testrig/parameterized': TEST_EXPORTS,
 };
 
 /**

@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
 import { basename } from 'node:path';
 
+import { describe, test } from '@testrig/parameterized';
 import nodeTest from 'eslint-node-test';
 import regexp from 'eslint-plugin-regexp';
 import tseslint from 'typescript-eslint';
-
-import { describe, test } from '@zukhruf/parameterized-test';
 
 import { fixtureWorkspace } from './testing/fixture-workspace.ts';
 import { fixtureConfig, lint, printConfig } from './testing/run-eslint.ts';

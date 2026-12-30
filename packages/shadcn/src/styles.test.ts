@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe } from 'node:test';
 
+import { test } from '@testrig/parameterized';
 import { Window } from 'happy-dom';
-
-import { test } from '@zukhruf/parameterized-test';
 
 import { buildAppStylesheet } from './testing/build-app-stylesheet.ts';
 

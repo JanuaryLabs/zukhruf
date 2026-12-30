@@ -2,9 +2,8 @@ import assert from 'node:assert/strict';
 import { readdir } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 
+import { test } from '@testrig/parameterized';
 import { compare, gt } from 'semver';
-
-import { test } from '@zukhruf/parameterized-test';
 
 import initGenerator from '../generators/init/generator.ts';
 import {

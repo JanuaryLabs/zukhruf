@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 
 import type { JSONObject, RerankingModelV4CallOptions } from '@ai-sdk/provider';
+import { test } from '@testrig/parameterized';
 import { rerank } from 'ai';
 import { MockRerankingModelV4 } from 'ai/test';
 
 import { SqliteDatabase } from '@zukhruf/database/sqlite';
-import { test } from '@zukhruf/parameterized-test';
 import { open } from '@zukhruf/sqlite-open';
 
 import {

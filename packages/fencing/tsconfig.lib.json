@@ -9,19 +9,16 @@
   "exclude": ["src/**/*.test.ts"],
   "references": [
     {
-      "path": "../async/tsconfig.lib.json"
-    },
-    {
       "path": "../lease/tsconfig.lib.json"
     },
     {
       "path": "../fs/tsconfig.lib.json"
     },
     {
-      "path": "../testing/tsconfig.lib.json"
+      "path": "../async/tsconfig.lib.json"
     },
     {
-      "path": "../parameterized-test/tsconfig.lib.json"
+      "path": "../testing/tsconfig.lib.json"
     }
   ]
 }

@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
 
 import { readJson } from '@nx/devkit';
+import { test } from '@testrig/parameterized';
 import * as ts from 'typescript';
-
-import { test } from '@zukhruf/parameterized-test';
 
 import { zukhrufVersion } from '../../generators/versions.ts';
 import { backendToday } from '../../testing/backend-today.ts';

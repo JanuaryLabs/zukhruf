@@ -48,9 +48,9 @@
     "sh-syntax": "^0.8.7"
   },
   "devDependencies": {
+    "@testrig/parameterized": "^0.1.1",
     "@zukhruf/async": "^0.8.70",
     "@zukhruf/fs": "^0.8.70",
-    "@zukhruf/parameterized-test": "^0.8.70",
     "@zukhruf/process": "^0.8.70",
     "esbuild": "0.28.2"
   }

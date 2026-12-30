@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { realpath, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { test } from '@zukhruf/parameterized-test';
+import { test } from '@testrig/parameterized';
 
 import { TemporaryFiles, containsPath } from './index.ts';
 

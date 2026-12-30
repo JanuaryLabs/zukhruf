@@ -9,7 +9,13 @@
   "exclude": ["src/**/*.test.ts", "src/testing/**"],
   "references": [
     {
-      "path": "../async/tsconfig.lib.json"
+      "path": "../process/tsconfig.lib.json"
+    },
+    {
+      "path": "../fs/tsconfig.lib.json"
+    },
+    {
+      "path": "../errors/tsconfig.lib.json"
     },
     {
       "path": "../docker-reaper/tsconfig.lib.json"
@@ -18,16 +24,7 @@
       "path": "../docker/tsconfig.lib.json"
     },
     {
-      "path": "../errors/tsconfig.lib.json"
-    },
-    {
-      "path": "../fs/tsconfig.lib.json"
-    },
-    {
-      "path": "../parameterized-test/tsconfig.lib.json"
-    },
-    {
-      "path": "../process/tsconfig.lib.json"
+      "path": "../async/tsconfig.lib.json"
     },
     {
       "path": "../testing/tsconfig.lib.json"

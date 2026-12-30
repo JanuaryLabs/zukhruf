@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 
+import { test } from '@testrig/parameterized';
 import { MockEmbeddingModelV4 } from 'ai/test';
 
 import { Latch } from '@zukhruf/async';
-import { test } from '@zukhruf/parameterized-test';
 
 import {
   EmbeddingRerankRetriever,

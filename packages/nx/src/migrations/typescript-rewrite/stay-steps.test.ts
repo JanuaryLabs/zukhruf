@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 
+import { test } from '@testrig/parameterized';
 import * as ts from 'typescript';
-
-import { test } from '@zukhruf/parameterized-test';
 
 import { ExportRename } from './export-rename.ts';
 import { StaySteps } from './stay-steps.ts';

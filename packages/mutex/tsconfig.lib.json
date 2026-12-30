@@ -9,15 +9,6 @@
   "exclude": ["src/**/*.test.ts", "src/testing/**"],
   "references": [
     {
-      "path": "../database/tsconfig.lib.json"
-    },
-    {
-      "path": "../sqlite/open/tsconfig.lib.json"
-    },
-    {
-      "path": "../schema-drift/tsconfig.lib.json"
-    },
-    {
       "path": "../sql/tsconfig.lib.json"
     },
     {
@@ -28,6 +19,9 @@
     },
     {
       "path": "../lease/tsconfig.lib.json"
+    },
+    {
+      "path": "../json/tsconfig.lib.json"
     },
     {
       "path": "../fs/tsconfig.lib.json"
@@ -42,16 +36,22 @@
       "path": "../election/tsconfig.lib.json"
     },
     {
+      "path": "../database/tsconfig.lib.json"
+    },
+    {
       "path": "../async/tsconfig.lib.json"
     },
     {
       "path": "../testing/tsconfig.lib.json"
     },
     {
-      "path": "../process/tsconfig.lib.json"
+      "path": "../sqlite/open/tsconfig.lib.json"
     },
     {
-      "path": "../parameterized-test/tsconfig.lib.json"
+      "path": "../schema-drift/tsconfig.lib.json"
+    },
+    {
+      "path": "../process/tsconfig.lib.json"
     },
     {
       "path": "../net/tsconfig.lib.json"
@@ -60,13 +60,10 @@
       "path": "../chaos/tsconfig.lib.json"
     },
     {
-      "path": "../docker/tsconfig.lib.json"
-    },
-    {
       "path": "../docker-lease/tsconfig.lib.json"
     },
     {
-      "path": "../json/tsconfig.lib.json"
+      "path": "../docker/tsconfig.lib.json"
     }
   ]
 }

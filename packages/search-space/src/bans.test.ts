@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 
-import { test } from '@zukhruf/parameterized-test';
+import { test } from '@testrig/parameterized';
+
 import { defaultRng } from '@zukhruf/random';
 
 import { SearchSpace, grid, sample } from './index.ts';

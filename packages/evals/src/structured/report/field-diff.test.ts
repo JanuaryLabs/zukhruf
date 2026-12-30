@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-import { test } from '@zukhruf/parameterized-test';
+import { test } from '@testrig/parameterized';
 
 import { Note, RunLog, RunPair, type Sample, ValuePairs } from '../../index.ts';
 import {

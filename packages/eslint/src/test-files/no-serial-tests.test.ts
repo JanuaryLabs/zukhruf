@@ -71,16 +71,16 @@ test('a subtest t.test with a serial concurrency option is reported, from a call
   });
 });
 
-test('the declarations of @zukhruf/parameterized-test, also inside each, are reported', () => {
+test('the declarations of @testrig/parameterized, also inside each, are reported', () => {
   typescriptRuleTester().run('no-serial-tests', rule, {
     valid: [],
     invalid: [
       {
-        code: `import { describe } from '@zukhruf/parameterized-test'; void describe.each([1], (n) => describe(String(n), { concurrency: false }, () => {}));`,
+        code: `import { describe } from '@testrig/parameterized'; void describe.each([1], (n) => describe(String(n), { concurrency: false }, () => {}));`,
         errors: serial,
       },
       {
-        code: `import { test } from '@zukhruf/parameterized-test'; test('x', { concurrency: 1 }, () => {});`,
+        code: `import { test } from '@testrig/parameterized'; test('x', { concurrency: 1 }, () => {});`,
         errors: serial,
       },
     ],

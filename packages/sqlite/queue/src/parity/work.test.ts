@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import { describe } from 'node:test';
 
 import { PGlite } from '@electric-sql/pglite';
+import { it } from '@testrig/parameterized';
 import { type Clock, PgBoss, fromPglite, systemClock } from 'pg-boss';
 
 import { Latch, untilAborted } from '@zukhruf/async';
 import { SqliteDatabase } from '@zukhruf/database/sqlite';
-import { it } from '@zukhruf/parameterized-test';
 import { open } from '@zukhruf/sqlite-open';
 
 import { type JobQueue, SqliteJobQueue } from '../index.ts';

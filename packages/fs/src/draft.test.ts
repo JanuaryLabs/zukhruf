@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
+import { describe, test } from '@testrig/parameterized';
+
 import type { Clock } from '@zukhruf/async';
-import { describe, test } from '@zukhruf/parameterized-test';
 
 import { atomicWrite } from './atomic-write.ts';
 import { createExclusive } from './create-exclusive.ts';

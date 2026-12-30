@@ -8,10 +8,10 @@ import { text } from 'node:stream/consumers';
 import { setImmediate as nextMacrotask } from 'node:timers/promises';
 
 import { createClock } from '@sinonjs/fake-timers';
+import { test } from '@testrig/parameterized';
 
 import { Latch } from '@zukhruf/async';
 import { Server, TcpEndpoint } from '@zukhruf/net';
-import { test } from '@zukhruf/parameterized-test';
 import { PipeEndpoint } from '@zukhruf/pipes';
 import { Command, ExitError as ProcessExitError } from '@zukhruf/process';
 

@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict';
 
+import { test } from '@testrig/parameterized';
 import type * as Mdast from 'mdast';
 import { fromMarkdown } from 'mdast-util-from-markdown';
 import { gfmTableFromMarkdown } from 'mdast-util-gfm-table';
 import { toString } from 'mdast-util-to-string';
 import { gfmTable } from 'micromark-extension-gfm-table';
-
-import { test } from '@zukhruf/parameterized-test';
 
 import {
   Bars,

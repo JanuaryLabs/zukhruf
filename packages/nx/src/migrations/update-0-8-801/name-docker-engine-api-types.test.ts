@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-import { test } from '@zukhruf/parameterized-test';
+import { test } from '@testrig/parameterized';
 
 import { generatorTree } from '../../testing/generator-tree.ts';
 import nameDockerEngineApiTypes from './name-docker-engine-api-types.ts';

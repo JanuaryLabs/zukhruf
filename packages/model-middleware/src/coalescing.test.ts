@@ -8,6 +8,7 @@ import type {
   LanguageModelV4StreamPart,
   TranscriptionModelV4,
 } from '@ai-sdk/provider';
+import { test } from '@testrig/parameterized';
 import {
   generateImage,
   generateText,
@@ -19,7 +20,6 @@ import { MockLanguageModelV4, MockSpeechModelV4 } from 'ai/test';
 
 import { Latch, untilAborted } from '@zukhruf/async';
 import { SqliteDatabase } from '@zukhruf/database/sqlite';
-import { test } from '@zukhruf/parameterized-test';
 import { open } from '@zukhruf/sqlite-open';
 
 import {

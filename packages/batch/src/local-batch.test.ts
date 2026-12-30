@@ -8,6 +8,7 @@ import { Worker } from 'node:worker_threads';
 import { createAnthropic } from '@ai-sdk/anthropic';
 import { createOpenRouter } from '@openrouter/ai-sdk-provider';
 import { calcPrice } from '@pydantic/genai-prices';
+import { test as parameterized } from '@testrig/parameterized';
 import {
   APICallError,
   DownloadError,
@@ -38,7 +39,6 @@ import { MockLanguageModelV4, MockProviderV4 } from 'ai/test';
 import { z } from 'zod';
 
 import { Latch } from '@zukhruf/async';
-import { test as parameterized } from '@zukhruf/parameterized-test';
 
 import { BatchSdkError } from './batch-sdk-error.ts';
 import type { BatchResult, TokenCounter } from './batch.ts';

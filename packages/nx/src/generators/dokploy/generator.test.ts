@@ -6,9 +6,9 @@ import { describe } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { type Tree, parseJson } from '@nx/devkit';
+import { test } from '@testrig/parameterized';
 
 import { TemporaryFiles } from '@zukhruf/fs';
-import { test } from '@zukhruf/parameterized-test';
 import { Command } from '@zukhruf/process';
 
 import { readComposeConfig } from '../../testing/compose-config.ts';

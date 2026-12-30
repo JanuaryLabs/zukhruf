@@ -3,10 +3,10 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 import { type Tree, readJson } from '@nx/devkit';
+import { test } from '@testrig/parameterized';
 import { FsTree } from 'nx/src/generators/tree';
 
 import { type TemporaryDirectory, TemporaryFiles } from '@zukhruf/fs';
-import { test } from '@zukhruf/parameterized-test';
 import { Command } from '@zukhruf/process';
 
 import { changes } from '../../testing/generator-tree.ts';

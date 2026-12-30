@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 
+import { test } from '@testrig/parameterized';
+
 import { untilAborted } from '@zukhruf/async';
 import type { CancelOptions, Environment } from '@zukhruf/docker';
-import { test } from '@zukhruf/parameterized-test';
 
 import { DockerTestbed } from '../docker/index.ts';
 import { engine, proxyless } from '../testing/current-engine.ts';

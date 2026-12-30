@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 
+import { describe, test } from '@testrig/parameterized';
+
 import { Latch, untilAborted } from '@zukhruf/async';
-import { describe, test } from '@zukhruf/parameterized-test';
 import { NodeCommand } from '@zukhruf/process';
 import { waitFor } from '@zukhruf/testing/async';
 
