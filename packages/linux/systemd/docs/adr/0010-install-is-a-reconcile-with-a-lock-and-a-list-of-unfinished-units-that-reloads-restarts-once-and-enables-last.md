@@ -121,7 +121,7 @@ What an install does not promise:
 
 ## Confirmation
 
-The tests are in `src/local-manager.test.ts`. Each one below runs as root for the system manager and as a user for the user manager, on systemd 263 and 259.
+The tests are in three files, so that CI can give each a machine of its own (#12101): the kill tests in `src/local-manager-killed.test.ts`, the tests of the units outside a call that need one of its units in `src/local-manager-dependents.test.ts`, and the others in `src/local-manager.test.ts`. Each one below runs as root for the system manager and as a user for the user manager, on systemd 263 and 259.
 
 The kill tests end a call with SIGKILL after its first change, then after its second, and so on until a call ends before the kill. A change is a write, a rename or a removal of a file, or a verb of systemctl that is no question. Then they make the next call. Each behavior runs in four parts, and the title of a part ends with its kills, such as ", kills 1, 5, 9 and on". Together the parts make every kill. The table has each behavior of `install()` and `uninstall()` that has a kill test. The kill test of the drop-ins runs in one part and is not in it:
 
