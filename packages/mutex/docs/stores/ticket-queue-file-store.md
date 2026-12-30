@@ -68,7 +68,7 @@ On a file system that ignores the case of letters (the macOS default), the keys 
 - **A holder process or thread stops:** a waiter removes the ticket at its next poll. This is also true for a zombie process, and for a holder in another container on the same machine.
 - **A holder freezes:** its presence stays, so it keeps the key. Only a [fenced resource](../concepts/fencing-tokens.md) can refuse its late writes.
 - **A waiter stops during a reclaim:** the kernel ends its reclaim lock, and the next waiter removes the stopped caller.
-- **A ticket or a reclaim file of an older version:** the acquire fails with an error that gives the names of the files. Stop the processes that use the older version. Then delete the files.
+- **A ticket of an older version:** the acquire fails with an error that gives the names of the lock file and the missing presence file. Stop the processes that use the older version. Then delete the lock file.
 - **Windows refuses the lock file for a moment:** another program holds the file open with no sharing, for example a virus scanner, or a delete of the file is in progress. The lock store tries again for up to 1 second. Then it reports the error, because Windows gives the same error for a real permission denial.
 
 See [failure modes](../concepts/failure-modes.md).

@@ -66,10 +66,7 @@ export class HolderRecord {
       basename(this.#path),
       basename(CallerPresence.pathOf(this.#path, me)),
     ]);
-    const names = await readdir(this.#folder).catch((error: unknown) => {
-      if (isErrno(error, 'ENOENT')) return [];
-      throw error;
-    });
+    const names = await readdir(this.#folder);
     await Promise.all(
       names
         .filter((name) => !mine.has(name))

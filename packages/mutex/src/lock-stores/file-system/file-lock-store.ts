@@ -5,7 +5,6 @@ import { type Clock, poll } from '@zukhruf/async';
 import type { TokenSource } from '@zukhruf/fencing';
 import { FileTokenSource } from '@zukhruf/fencing/file';
 import { FileLock, assertLocalDirectory, safeFileName } from '@zukhruf/fs';
-import { SQLITE_NOTADB, sqliteResultCode } from '@zukhruf/sqlite-open';
 
 import { type LockHandle, leaseFor } from '../../mutex/lease.ts';
 import type { AcquireOptions, LockStore } from '../../mutex/lock-store.ts';
@@ -101,9 +100,8 @@ export abstract class FileLockStore implements LockStore {
    * it would let two of them lock two different files.
    */
   protected async withReclaimLock(path: string, task: () => Promise<void>) {
-    const reclaimPath = `${path}.reclaim`;
-    using reclaim = FileLock.open(reclaimPath);
-    if (!claim(reclaim, reclaimPath)) return;
+    using reclaim = FileLock.open(`${path}.reclaim`);
+    if (!reclaim.tryLock()) return;
     await task();
   }
 
@@ -122,20 +120,5 @@ export abstract class FileLockStore implements LockStore {
   #pathFor(key: string): string {
     const name = safeFileName(key, '.lock'.length + this.longestSuffix);
     return join(this.#directory, `${name}.lock`);
-  }
-}
-
-/** Whether this handle now holds the reclaim lock; another waiter is evicting if not. */
-function claim(reclaim: FileLock, path: string): boolean {
-  try {
-    return reclaim.tryLock();
-  } catch (error) {
-    if (sqliteResultCode(error)?.code === SQLITE_NOTADB) {
-      throw new Error(
-        `The reclaim file ${JSON.stringify(path)} was left by an older version of @zukhruf/mutex. Stop the processes that run that version, then delete the file.`,
-        { cause: error },
-      );
-    }
-    throw error;
   }
 }

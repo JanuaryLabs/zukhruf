@@ -101,27 +101,6 @@ function digestOf(key: string): string {
   return keyDigest(key).toHex();
 }
 
-/**
- * The microseconds since 1970 of a time that the engine wrote: RFC 3339 with
- * the offset of the time zone of the engine and 0 to 9 digits of a fraction
- * of a second.
- */
-function microsecondsOf(time: string | undefined): bigint {
-  // Any other text gives no parts, and the empty date that is left is not a number.
-  const [, seconds = '', digits = '', offset = ''] =
-    /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}:\d{2})$/.exec(
-      time ?? '',
-    ) ?? [];
-  const milliseconds = Date.parse(`${seconds}${offset}`);
-  if (Number.isNaN(milliseconds)) {
-    throw new Error(
-      `The engine gave the SystemTime ${JSON.stringify(time)}, which is not an RFC 3339 time.`,
-    );
-  }
-  const fraction = digits.padEnd(6, '0').slice(0, 6);
-  return BigInt(milliseconds) * 1000n + BigInt(fraction);
-}
-
 /** A lease that has the name of the key: it mints and confirms, then holds with a heartbeat. */
 class Claim {
   readonly #lease: DockerLease;
@@ -195,7 +174,10 @@ class Claim {
         },
       }),
     ]);
-    let rung = microsecondsOf(SystemTime);
+    if (SystemTime === undefined) {
+      throw new Error('The engine gave no SystemTime.');
+    }
+    let rung = Temporal.Instant.from(SystemTime).epochNanoseconds / 1000n;
     for (const { Name } of rungs) {
       if (!Name.startsWith(prefix)) continue;
       const number = Number(Name.slice(prefix.length));
