@@ -515,7 +515,7 @@ The three have only leaves: no branded class of theirs has a subclass, so the fa
 
 `@zukhruf/compose-stack` uses the package from its first version (b134e42f8, #6585): one module-private `new ErrorScope('@zukhruf/compose-stack')` in `src/errors.ts` brands `ComposeStackStartError` and `ComposeCommandError`, two leaves.
 
-`@zukhruf/model-middleware` uses it for `ModelCallError` (8feb9784e). Eight more packages of zukhruf use it for the classes that a person can fix (#10165), each operational:
+Each error class of a package of zukhruf that has an `ErrorScope` has a brand, and the lint rule `zukhruf/require-error-brand` holds that (#12040). A person can fix what stopped the program in these, so they are operational (#10165):
 
 - `@zukhruf/incremental`: `LockFileError` and `PipelineBusyError`, and `DiskNameError` and `FileIdentityError` (1f8ce5e37, #10207).
 - `@zukhruf/process`: `ExitError`, `OutputCutError`, `ProgramNotFoundError` and `ProgramNotExecutableError`.
@@ -523,7 +523,7 @@ The three have only leaves: no branded class of theirs has a subclass, so the fa
 - `@zukhruf/launchd`: `LaunchdUnavailableError` (010b7290f, #10419).
 - `@zukhruf/batch`: `BatchMismatchError`, `UnknownStartError`, `UnknownPriceError` and `NoRouteStartedError` (f165ff193, #10151).
 - `@zukhruf/journal`: `CorruptJournalError` (#10773).
-- `@zukhruf/evals`: `RefusedDataError` (ff6188d88, #10865).
+- `@zukhruf/evals`: `RefusedDataError` (ff6188d88, #10865) and `UnscoredAnswerError`.
 - `@zukhruf/retrieval`: `ModelUnavailableError` (#6629).
 
 The last two of `@zukhruf/process` are leaves of its family `StartError` (`brandFamily`), whose other leaves, `WorkingDirectoryError` and `SpawnRefusedError`, are branded and not operational (c7d9507b5).
@@ -550,7 +550,7 @@ The last two of `@zukhruf/process` are leaves of its family `StartError` (`brand
 
 `@zukhruf/nx` uses `quote` in the two lines that the script of its `dataset` target writes itself, on stderr: for a config that declares no `data_files`, and for a data file that no split names (#11604). They are lines of a check and no errors.
 
-Every other error class of zukhruf, about 150 classes in 31 packages, is backlog #6274, which Ezz parked on 2026-11-28. It is not part of this package's first release. Docker is the first tree among them: it throws `DockerError` and `DockerEngineError` themselves today (`container-process.ts`, `containers.ts` and `multiplexed-stream.ts` throw `DockerError`; `engine-client.ts`, `progress.ts` and `build-progress.ts` throw `DockerEngineError`). When docker moves, each becomes a family, and the cases it threw get a new leaf, such as `EngineRequestError`.
+The error classes of the packages with no `ErrorScope` are backlog #6274, which Ezz parked on 2026-11-28. It is not part of this package's first release. Docker is the first tree among them: it throws `DockerError` and `DockerEngineError` themselves today (`container-process.ts`, `containers.ts` and `multiplexed-stream.ts` throw `DockerError`; `engine-client.ts`, `progress.ts` and `build-progress.ts` throw `DockerEngineError`). When docker moves, each becomes a family, and the cases it threw get a new leaf, such as `EngineRequestError`.
 
 ## Layer
 
