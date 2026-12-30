@@ -273,12 +273,12 @@ The machine needs the Docker CLI with the Compose v2 plugin ([ADR 0004](./docs/a
 
 No maintained JavaScript implementation of Compose exists, so each candidate runs the CLI (read on 2026-12-22).
 
-| Package                            | Why it does not fit                                                                                                                          |
-| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `docker-compose` 1.5.0             | Takes no `AbortSignal` and starts no process group, so a killed process leaves `compose up` running. It waits 500 ms after each exit         |
-| `@terascope/docker-compose-js` 2.4 | Takes no signal, and gives the environment of the process to the stack                                                                       |
-| `dockerode-compose` 1.4.0          | Implements Compose again; last changed on 2023-10-11                                                                                         |
-| Testcontainers                     | Its handle gives the container, so a test can reach inside. Ezz also ruled it out on 2026-12-22, because `@zukhruf/testing` competes with it |
+| Package                            | Why it does not fit                                                                                                                                                       |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `docker-compose` 1.5.0             | Takes no `AbortSignal` and starts no process group, so a killed process leaves `compose up` running. It waits 500 ms after each exit                                      |
+| `@terascope/docker-compose-js` 2.4 | Takes no signal, and gives the environment of the process to the stack                                                                                                    |
+| `dockerode-compose` 1.4.0          | Implements Compose again; last changed on 2023-10-11                                                                                                                      |
+| Testcontainers                     | Its handle gives the container, so a test can reach inside. Ezz also ruled it out on 2026-12-22, because `@testrig/containers` (then `@zukhruf/testing`) competes with it |
 
 ## Decisions
 

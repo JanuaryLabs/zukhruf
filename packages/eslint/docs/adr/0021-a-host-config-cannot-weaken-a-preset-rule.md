@@ -2,6 +2,8 @@
 
 # A host config cannot weaken a preset rule: a check compares each file's config with the preset's
 
+Changed on 2026-12-30 (#9618, zukhruf c95b10ca9) for step 3: an owner can be a package of another repo. `@testrig/sqlserver` owns `no-mssql`, and the name of an owner is taken only outside the repo of its scope: `zukhruf` for `@zukhruf`, and `@testrig/source` for `@testrig`.
+
 Tests changed on 2026-12-30 (#11966): the test of the inferred target `lint:overrides`, with its `--project {projectName}` and its cache, is deleted from `packages/nx/src/lint/plugin.test.ts`. "lint:overrides runs again when a file that targetDefaults gives lint changes" stays.
 
 Superseded in part on 2026-12-24 (#9837) for the rule `no-short-test-timeout`. It is `tests/no-own-test-timeout` now, and it reports each `timeout` option of a test, so it reads no limit from `nx.json`. It still takes no options, and it still acts only in a workspace whose `nx.json` has the `@zukhruf/nx/test` entry ([ADR 0032](./0032-a-test-sets-no-time-limit-of-its-own.md)).
