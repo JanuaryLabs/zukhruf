@@ -48,6 +48,8 @@ format    2 staged files are not formatted:
 ✖ commit stopped by the pre-commit hook
 ```
 
+When Prettier itself fails, for example because its config cannot be read or a plugin is not installed, the commit stops too, and the hook prints what Prettier said.
+
 The step changes no file and stages nothing. A file that is partly staged is judged as the commit holds it.
 
 ## Stage the files that nx sync writes

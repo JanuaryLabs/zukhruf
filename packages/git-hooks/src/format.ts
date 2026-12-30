@@ -17,10 +17,13 @@ export class Format extends Step<Commit> {
     if (files.length === 0) return this.pass('no staged file to check');
     const snapshot = await commit.snapshot({ packages: true });
     // --ignore-unknown skips a file that .prettierignore names or that
-    // Prettier cannot format, so no list of extensions here.
-    const { stdout, stderr } = await snapshot.bin('prettier', [
+    // Prettier cannot format, so no list of extensions here. Prettier never
+    // reads a file under node_modules, and without the last flag it fails when
+    // it is left with no file.
+    const { status, stdout, stderr } = await snapshot.bin('prettier', [
       '--list-different',
       '--ignore-unknown',
+      '--no-error-on-unmatched-pattern',
       '--',
       ...files,
     ]);
@@ -41,8 +44,15 @@ export class Format extends Step<Commit> {
         return different.has(path) ? [{ path }] : [];
       },
     );
-    if (unformatted.length === 0)
+    if (unformatted.length === 0) {
+      // Prettier exits with 1 for files that differ and also for a plugin that
+      // it cannot load, so a failure that names no staged file is its own.
+      if (status !== 0)
+        return this.fail(
+          `prettier exited with ${String(status)}:\n${`${stdout}${stderr}`.trimEnd()}`,
+        );
       return this.pass('the staged files are formatted');
+    }
     const paths = unformatted.map(({ path }) => path);
     const one = unformatted.length === 1;
     return this.fail(
