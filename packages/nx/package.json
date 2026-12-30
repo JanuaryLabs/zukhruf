@@ -217,7 +217,7 @@
   "devDependencies": {
     "@sdk-it/cli": "0.53.43",
     "@sdk-it/hono": "0.53.43",
-    "@testrig/parameterized": "^0.1.2",
+    "@testrig/parameterized": "^0.1.3",
     "@zukhruf/eslint": "^0.8.70",
     "@zukhruf/evlog": "^0.8.70",
     "@zukhruf/shutdown": "^0.8.70",

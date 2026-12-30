@@ -50,7 +50,7 @@
     "@zukhruf/sql": "^0.8.70"
   },
   "devDependencies": {
-    "@testrig/parameterized": "^0.1.2",
+    "@testrig/parameterized": "^0.1.3",
     "@types/mssql": "^12.3.2",
     "@types/pg": "^8.23.1",
     "@zukhruf/fs": "^0.8.70",
