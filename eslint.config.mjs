@@ -148,7 +148,8 @@ export default defineConfig(
     },
   },
   // The workspace root project's lint lints the lockfile (ADR 0035 of
-  // @zukhruf/nx).
+  // @zukhruf/nx). The packages of the testrig repo take released @zukhruf
+  // packages, and npm locks those below them (#9618).
   {
     files: ['package-lock.json'],
     languageOptions: { parser: jsonc },
@@ -157,7 +158,7 @@ export default defineConfig(
         'error',
         {
           selector:
-            "JSONProperty[key.value=/.node_modules.@zukhruf./] > JSONObjectExpression > JSONProperty[key.value='resolved'][value.value=/^https?:/]",
+            "JSONProperty[key.value=/^(?!.*node_modules.@testrig.).+node_modules.@zukhruf./] > JSONObjectExpression > JSONProperty[key.value='resolved'][value.value=/^https?:/]",
           message:
             'A workspace package is locked from the registry: its range stopped matching the workspace version. Fix the range and drop this entry (#3438).',
         },
