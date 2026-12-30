@@ -696,6 +696,10 @@ const BEHAVIORS: {
   },
   {
     behavior: 'runtime keeps the file and its links in /run',
+    runs: [
+      { distribution: DEBIAN, login: ROOT },
+      { distribution: DEBIAN, login: RUNNER },
+    ],
     module: `
       assert.equal(await manager.folder({ runtime: true }), runtime);
       await manager.install([counter('brief.service')], { runtime: true });
@@ -2020,6 +2024,158 @@ const BEHAVIORS: {
       assert.equal(await stateOf('new.service'), 'active enabled');
     `,
   },
+  {
+    behavior:
+      'the next call removes the draft of a write that was killed, and no other file',
+    module: `
+      await manager.install([sleeper('here.service')]);
+      const draft = (name) => name + '.' + crypto.randomUUID() + '.tmp';
+      const others = [draft('other.service'), 'here.service.mine.tmp'];
+      for (const name of [draft('here.service'), draft('gone.service'), ...others]) await writeFile(folder + '/' + name, '');
+
+      await manager.install([sleeper('here.service')]);
+      await manager.uninstall(['gone.service']);
+
+      const left = (await readdir(folder)).filter((name) => name.endsWith('.tmp'));
+      assert.deepEqual(left.toSorted(), others.toSorted());
+    `,
+  },
+  {
+    behavior:
+      'installDropIns() and uninstallDropIns() wait for a call on the same manager, a signal ends the wait, and calls at the same time leave the result of one',
+    module: `
+      const slow = file('slow.service', '[Service]\\nType=oneshot\\nExecStart=/bin/sleep 2\\n' + WANTED);
+      const first = manager.install([slow, sleeper('own.service', '')]);
+      await delay(700);
+      const id = { unit: 'own.service', name: '10-a.conf' };
+      const late = named('own.service', '10-a.conf', 'late');
+      await assert.rejects(manager.installDropIns([late], { signal: AbortSignal.timeout(200) }), { name: 'TimeoutError' });
+      await assert.rejects(manager.uninstallDropIns([id], { signal: AbortSignal.timeout(200) }), { name: 'TimeoutError' });
+      assert.equal(await isThere(folder + '/own.service.d'), false);
+      await first;
+
+      const pair = (word) => [named('own.service', '10-a.conf', word), named('own.service', '20-b.conf', word)];
+      for (let round = 0; round < 6; round++) {
+        await Promise.all([
+          manager.installDropIns(pair('one')),
+          manager.installDropIns(pair('two')),
+          manager.uninstallDropIns(pair('')),
+        ]);
+        const texts = await Promise.all(
+          (await manager.installedDropIns()).map(({ unit, name }) => readFile(pathOf(unit, name), 'utf8')),
+        );
+        assert.ok(texts.length === 0 || (texts.length === 2 && texts[0] === texts[1]), texts.join());
+        const { Description } = await loadedFrom('own.service');
+        assert.equal(Description, texts.length === 0 ? 'own.service' : texts[0].split('=')[1].trim());
+      }
+
+      const reason = new Error('enough');
+      const signal = AbortSignal.abort(reason);
+      const isReason = (error) => error === reason;
+      const left = await leftOf('10-a.conf', '20-b.conf');
+      await assert.rejects(manager.installDropIns([late], { signal }), isReason);
+      await assert.rejects(manager.uninstallDropIns([id], { signal }), isReason);
+      await assert.rejects(manager.installedDropIns({ signal }), isReason);
+      assert.deepEqual(await leftOf('10-a.conf', '20-b.conf'), left);
+    `,
+  },
+  {
+    behavior:
+      'install() rejects when a unit of the call goes just before its start',
+    module: `
+      ${TRANSIENT}
+      const down = sleeper('down.service');
+      await manager.install([door(7340), sleeper('door.service', ''), down]);
+      await putOutside('own.service');
+      await new Service(manager, 'down.service').stop();
+      beforeStart(async (run) => {
+        await rm(folder + '/down.service');
+        await run(['daemon-reload']);
+      });
+
+      await assert.rejects(manager.install([door(7341), down]), (error) => error instanceof ProgramFailedError && error.exitCode === 5);
+
+      assert.equal(await stateOf('door.socket'), 'active disabled');
+    `,
+  },
+  {
+    runs: [{ distribution: UBUNTU, login: ROOT }],
+    behavior:
+      'install() of unchanged files starts a socket and its service that are down, in whatever order the caller gives the files',
+    module: `
+      ${TRANSIENT}
+      const free = 'StartLimitIntervalSec=0\\n';
+      const service = withUnit('door.service', free);
+      // systemd 259 refuses the socket only when its service is active already. These come between the two, so it is.
+      const between = Array.from({ length: 6 }, (_, index) => withUnit('between' + index + '.service', free));
+      const shapes = {
+        'its service': [door(7450), ...between, service],
+        'one that requires its service': [door(7450), withUnit('door.service', free, ''), ...between, withUnit('c.service', free + DOOR)],
+        'a service of another name': [file('door.socket', door(7450).text + '\\n[Socket]\\nService=other.service'), ...between, withUnit('other.service', free)],
+        'its service, which alone starts the Requisite= unit of the socket': [file('door.socket', '[Unit]\\nRequisite=b.service\\n' + door(7450).text), ...between, withUnit('door.service', free + 'Requires=b.service'), withUnit('b.service', free, '')],
+      };
+      for (const [shape, files] of Object.entries(shapes))
+        for (const order of [files, files.toReversed()]) {
+          const names = order.map(({ name }) => name);
+          const label = shape + ': ' + names.join(' ');
+          await manager.install(order);
+          await manager.systemctl(['stop', '--', ...names]);
+
+          await assert.doesNotReject(manager.install(order), label);
+
+          for (const { name, text } of order) assert.equal(await stateOf(name), text.includes('[Install]') ? 'active enabled' : 'active static', label + ', ' + name);
+          assert.deepEqual(await readdir(kept), ['lock'], label);
+          await manager.uninstall(names);
+        }
+    `,
+  },
+  {
+    behavior:
+      'uninstall() of a service takes it off the list of what an unfinished socket stops, so a later unit of that name goes on',
+    module: `
+      const socket = (service) => file('door.socket', '[Socket]\\nListenStream=127.0.0.1:7170\\nService=' + service + '\\n' + WANTED);
+      const next = [socket('two.service'), sleeper('two.service', '')];
+      await manager.install([socket('one.service'), sleeper('one.service', '')]);
+      await new Service(manager, 'one.service').start();
+      await assert.rejects(manager.install([...next, REFUSED]), UnitRefusedError);
+      assert.deepEqual((await readdir(kept)).toSorted(), ['lock', 'stop-list', 'unfinished']);
+
+      await manager.uninstall(['one.service']);
+
+      assert.deepEqual((await readdir(kept)).toSorted(), ['lock', 'unfinished']);
+      await manager.install([sleeper('one.service')]);
+      await manager.install(next);
+      assert.equal(await stateOf('one.service'), 'active enabled');
+      assert.equal(await stateOf('door.socket'), 'active enabled');
+    `,
+  },
+  ...inParts({
+    behavior:
+      'install() of a unit that lost its [Install], killed after any change and made again, takes it off the list of what an unfinished call starts, and leaves the list of what that one stops',
+    module: `
+      const door = (port) => file('door.socket', '[Socket]\\nListenStream=127.0.0.1:' + port + '\\n' + WANTED);
+      const ends = (program) => file('ends.service', '[Service]\\nType=oneshot\\nExecStart=/bin/' + program + '\\n' + WANTED);
+      const outside = (install) => file('outside.service', '[Unit]\\nRequires=door.service\\nAfter=door.service\\n' + sleeper('outside.service', install).text);
+      const next = [door(7241), sleeper('door.service', '')];
+      const changes = await eachKill(async (after) => {
+        await manager.install([door(7240), sleeper('door.service', ''), outside(WANTED)]);
+        await assert.rejects(manager.install([...next, ends('false')]), ProgramFailedError);
+        assert.equal(await readFile(kept + '/start-list', 'utf8'), 'door.socket outside.service');
+        const changesMade = changesOf('install', after, [outside('')]);
+
+        await manager.install([outside('')]);
+
+        assert.deepEqual((await readdir(kept)).toSorted(), ['lock', 'stop-list', 'unfinished'], 'after ' + after);
+        assert.equal(await readFile(kept + '/stop-list', 'utf8'), 'door.socket door.service');
+        await manager.install([...next, ends('true')]);
+        assert.equal(await stateOf('outside.service'), 'inactive static', 'after ' + after);
+        assert.deepEqual(await readdir(kept), ['lock'], 'after ' + after);
+        await manager.uninstall(['outside.service', 'door.socket', 'door.service', 'ends.service']);
+        return changesMade;
+      });
+      assert.ok(changes >= 8, String(changes));
+    `,
+  }),
   {
     behavior: 'an aborted signal rejects with its reason and changes nothing',
     module: `

@@ -1,5 +1,13 @@
+import assert from 'node:assert/strict';
+
 import { test } from '@zukhruf/parameterized-test';
 
+import type {
+  ExecKeys,
+  ResourceControlKeys,
+  SystemExecKeys,
+} from './directives.generated.ts';
+import { SystemdRun, type UnreadKey } from './systemd-run.ts';
 import {
   DEBIAN,
   type Login,
@@ -9,6 +17,8 @@ import {
   startMachine,
 } from './testing/machine.ts';
 import { WAIT_FOR } from './testing/wait-for.ts';
+
+const OPTIONS = { env: {}, clock: globalThis };
 
 /** `module` gets `run`, a SystemdRun of the manager of `scope`, `manager`, `show(unit, ...names)`, `tied(command, input)`, which runs a command to its end, and the waits of `WAIT_FOR`, and asserts what the calls give. */
 const OUTCOMES: {
@@ -255,5 +265,52 @@ void test.each(OUTCOMES, ({ outcome, login, scope, module }) =>
           ${module}
         `,
     );
+  }),
+);
+
+/** A value for each key that a reload loses: without one of them the table does not compile. */
+const UNREAD_VALUES: Required<
+  Pick<ExecKeys & SystemExecKeys & ResourceControlKeys, UnreadKey>
+> = {
+  SetCredentialEncrypted: { secret: new Uint8Array([1]) },
+  CPUPressureThresholdSec: 1,
+  IOPressureThresholdSec: 1,
+  MemoryPressureThresholdSec: 1,
+  ExtensionImages: ['/secret'],
+  MountImages: [{ source: '/secret', destination: '/x' }],
+  RootImageOptions: { root: 'secret' },
+};
+
+const HIDDEN: { key: string; hidden: object }[] = [
+  ...Object.entries(UNREAD_VALUES).map(([key, value]) => ({
+    key,
+    hidden: { [key]: value },
+  })),
+  { key: 'NUMAPolicy', hidden: { NUMAPolicy: 'bind', NUMAMask: [0] } },
+];
+
+void test.each(HIDDEN, ({ key, hidden }) =>
+  test(`${key} in a value of a wider type is a RangeError that names the key and not the value`, async () => {
+    const run = new SystemdRun(['--user'], OPTIONS);
+    const service = {
+      name: 'a.service',
+      Service: { ExecStart: ['/bin/x'], ...hidden },
+    } as const;
+    const refused = (section: string) => (error: unknown) => {
+      assert.ok(error instanceof RangeError);
+      assert.ok(
+        error.message.startsWith(`${key} of [${section}]: systemd keeps`),
+        error.message,
+      );
+      assert.doesNotMatch(error.message, /secret|bind/);
+      return true;
+    };
+
+    const start = run.service(service);
+    const command = () =>
+      run.command({ name: 'a.scope', Scope: hidden, run: ['/bin/x'] }, 'scope');
+
+    await assert.rejects(start, refused('Service'));
+    assert.throws(command, refused('Scope'));
   }),
 );

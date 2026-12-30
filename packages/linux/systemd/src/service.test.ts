@@ -1,7 +1,7 @@
 import { test } from '@zukhruf/parameterized-test';
 
 import { type HandleRow, proveOnMachine } from './testing/handle-rows.ts';
-import { RUNNER_MANAGER } from './testing/machine.ts';
+import { RUNNER_MANAGER, SYSTEM_MANAGER } from './testing/machine.ts';
 
 /** What each module of this file also gets. */
 const IMPORTS = `import { access } from 'node:fs/promises';`;
@@ -56,6 +56,143 @@ const OUTCOMES: HandleRow[] = [
       });
       await service.kill('SIGTERM', { whom: 'main', wait: true });
       assert.equal((await service.state()).activeState, 'inactive');
+    `,
+  },
+  {
+    outcome:
+      'state() names the signal that ended the main process as systemd does, also a realtime one, until the next start',
+    running: RUNNER_MANAGER,
+    files: [
+      {
+        name: 'a.service',
+        text: "[Service]\nExecStart=node -e 'setInterval(() => {}, 1000)'\n",
+      },
+    ],
+    module: `
+      const service = new systemd.Service(manager, 'a.service');
+      const signals = { SIGUSR2: 'SIGUSR2', SIGSTKFLT: 'SIGSTKFLT', SIGIO: 'SIGIO', SIGPWR: 'SIGPWR', 'RTMIN+0': 'RTMIN+0', 'RTMIN+1': 'RTMIN+1', 'RTMAX-1': 'RTMIN+29', 64: 'RTMIN+30' };
+      for (const [sent, signal] of Object.entries(signals)) {
+        await service.start();
+        assert.equal((await service.state()).lastExit, undefined);
+        await service.kill(sent, { wait: true });
+        assert.deepEqual((await service.state()).lastExit, { signal });
+        await service.resetFailed();
+      }
+      await service.start();
+      await service.kill('RTMIN+2', { value: 7, wait: true });
+      assert.deepEqual((await service.state()).lastExit, { signal: 'RTMIN+2' });
+      await assert.rejects(service.kill('RTMIN+2', { whom: 'control', value: 7 }), (error) => {
+        assert.ok(error instanceof systemd.ProgramFailedError, error);
+        assert.deepEqual(error.args.slice(3), ['kill', '--signal=RTMIN+2', '--kill-whom=control', '--kill-value=7', '--', 'a.service']);
+        return true;
+      });
+    `,
+  },
+  {
+    outcome:
+      'reload() runs ExecReload= and keeps the process, and rejects for a service that has none',
+    running: RUNNER_MANAGER,
+    files: [
+      {
+        name: 'a.service',
+        text: '[Service]\nExecStart=sleep infinity\nExecReload=touch /tmp/reloaded\n',
+      },
+      { name: 'b.service', text: '[Service]\nExecStart=sleep infinity\n' },
+    ],
+    module: `
+      const service = new systemd.Service(manager, 'a.service');
+      const plain = new systemd.Service(manager, 'b.service');
+      await service.start();
+      const { mainPid } = await service.state();
+      await service.reload({ jobMode: 'fail' });
+      await access('/tmp/reloaded');
+      assert.equal((await service.state()).mainPid, mainPid);
+      await plain.start();
+      await assert.rejects(plain.reload({ jobMode: 'fail', noBlock: true }), (error) => {
+        assert.ok(error instanceof systemd.ProgramFailedError, error);
+        assert.deepEqual(error.args.slice(3), ['reload', '--job-mode=fail', '--no-block', '--', 'b.service']);
+        return true;
+      });
+    `,
+  },
+  {
+    outcome: 'freeze() stops the processes from running, and thaw() lets them',
+    running: RUNNER_MANAGER,
+    files: [
+      { name: 'a.service', text: '[Service]\nExecStart=sleep infinity\n' },
+    ],
+    module: `
+      const service = new systemd.Service(manager, 'a.service');
+      await service.start();
+      await service.freeze();
+      assert.deepEqual(await service.show(['FreezerState']), { FreezerState: 'frozen' });
+      await service.thaw();
+      assert.deepEqual(await service.show(['FreezerState']), { FreezerState: 'running' });
+    `,
+  },
+  {
+    outcome:
+      'clean() removes the folders that it names, and rejects while the service runs',
+    running: RUNNER_MANAGER,
+    files: [
+      {
+        name: 'a.service',
+        text: '[Service]\nType=exec\nExecStart=sleep infinity\nStateDirectory=a\nCacheDirectory=a\nLogsDirectory=a\n',
+      },
+    ],
+    module: `
+      const service = new systemd.Service(manager, 'a.service');
+      await service.start();
+      await assert.rejects(service.clean(['state']), systemd.ProgramFailedError);
+      await service.stop();
+      const folders = ['/home/runner/.local/state/a', '/home/runner/.cache/a'];
+      for (const path of folders) await access(path);
+      await service.clean(['state', 'cache']);
+      for (const path of folders) await assert.rejects(access(path), { code: 'ENOENT' });
+      await access('/home/runner/.local/state/log/a');
+    `,
+  },
+  {
+    outcome:
+      'logLevel() and logTarget() read what setLogLevel() and setLogTarget() set, and a service with no bus name rejects',
+    running: SYSTEM_MANAGER,
+    files: [
+      { name: 'a.service', text: '[Service]\nExecStart=sleep infinity\n' },
+    ],
+    module: `
+      const logind = new systemd.Service(manager, 'systemd-logind.service');
+      await logind.setLogLevel('debug');
+      assert.equal(await logind.logLevel(), 'debug');
+      await logind.setLogLevel('info');
+      assert.equal(await logind.logLevel(), 'info');
+      await logind.setLogTarget('console');
+      assert.equal(await logind.logTarget(), 'console');
+      const plain = new systemd.Service(manager, 'a.service');
+      await assert.rejects(plain.logLevel(), systemd.ProgramFailedError);
+      await assert.rejects(new systemd.Service(manager, 'nope.service').logTarget(), systemd.UnitNotFoundError);
+    `,
+  },
+  {
+    outcome:
+      'bind() and mountImage() of a service with no mount namespace reject, and their `args` have the paths and the options that the caller gave',
+    running: SYSTEM_MANAGER,
+    files: [
+      { name: 'a.service', text: '[Service]\nExecStart=sleep infinity\n' },
+    ],
+    module: `
+      const service = new systemd.Service(manager, 'a.service');
+      await service.start();
+      const args = async (call) => {
+        const error = await call.then(() => assert.fail('resolved'), (reason) => reason);
+        assert.ok(error instanceof systemd.ProgramFailedError, error);
+        assert.match(error.stderr, /not running in private mount namespace/);
+        return error.args.slice(3);
+      };
+      const all = { readOnly: true, mkdir: true };
+      assert.deepEqual(await args(service.bind('/etc/hostname')), ['bind', '--', 'a.service', '/etc/hostname']);
+      assert.deepEqual(await args(service.bind('/etc/hostname', { ...all, destination: '/run/h' })), ['bind', '--mkdir', '--read-only', '--', 'a.service', '/etc/hostname', '/run/h']);
+      assert.deepEqual(await args(service.mountImage('/x.raw', '/run/x')), ['mount-image', '--', 'a.service', '/x.raw', '/run/x']);
+      assert.deepEqual(await args(service.mountImage('/x.raw', '/run/x', all)), ['mount-image', '--mkdir', '--', 'a.service', '/x.raw', '/run/x', 'ro']);
     `,
   },
 ];

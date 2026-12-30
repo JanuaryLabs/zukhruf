@@ -126,20 +126,52 @@ void test('read() of an answer that is no JSON rejects with an error that has no
   });
 });
 
-void test('set() of a value with a NUL rejects with a RangeError that has the name and no value', async () => {
-  // Arrange: a call that reaches systemctl rejects with SystemdUnavailableError.
-  const environment = new ManagerEnvironment(
-    new Manager(['--user'], { env: { PATH: '/nowhere' }, clock: globalThis }),
-  );
+const MISREAD: {
+  what: string;
+  call: (environment: ManagerEnvironment) => Promise<void>;
+}[] = [
+  {
+    what: 'set() of a value with a NUL',
+    call: (environment) => environment.set({ TOKEN: 'hunter2\0' }),
+  },
+  {
+    what: 'set() of a value with half of a surrogate pair',
+    call: (environment) => environment.set({ TOKEN: 'hunter2\ud800' }),
+  },
+  {
+    what: 'set() of a name with a "="',
+    call: (environment) => environment.set({ 'TOKEN=hunter2': '' }),
+  },
+  {
+    what: 'set() of a name with a NUL',
+    call: (environment) => environment.set({ 'TOKEN\0': 'hunter2' }),
+  },
+  {
+    what: 'unset() of a name with a "="',
+    call: (environment) => environment.unset(['OTHER', 'TOKEN=hunter2']),
+  },
+  {
+    what: 'unset() of a name with half of a surrogate pair',
+    call: (environment) => environment.unset(['TOKEN\ud800']),
+  },
+];
 
-  // Act
-  const refusal = environment.set({ TOKEN: 'hunter2\0' });
+void test.each(MISREAD, ({ what, call }) =>
+  test(`${what} rejects with a RangeError that has the name and no value`, async () => {
+    // Arrange: a call that reaches systemctl rejects with SystemdUnavailableError.
+    const environment = new ManagerEnvironment(
+      new Manager(['--user'], { env: { PATH: '/nowhere' }, clock: globalThis }),
+    );
 
-  // Assert
-  await assert.rejects(refusal, (error) => {
-    assert.ok(error instanceof RangeError);
-    assert.match(error.message, /"TOKEN/);
-    assert.doesNotMatch(error.message, /hunter2/);
-    return true;
-  });
-});
+    // Act
+    const refusal = call(environment);
+
+    // Assert
+    await assert.rejects(refusal, (error) => {
+      assert.ok(error instanceof RangeError);
+      assert.match(error.message, /"TOKEN/);
+      assert.doesNotMatch(error.message, /hunter2/);
+      return true;
+    });
+  }),
+);

@@ -1,6 +1,6 @@
 # The order of lines is said by one list, only where systemd reads it
 
-Tests changed on 2026-12-29 (#11961): of the tests that this document names, these stay: "the lines of a list with more than one directive stay in its order, at the place of its key", "the order of the keys changes no byte", "every reset of a section is written before its first value", "DefaultInstance is written before Also, also when it is given after it" in `src/render.test.ts`; and "systemd … gives a service its sockets in the order of the list, and each connection an instance of a template" in `src/socket-file.test.ts`. The others are deleted. No test shows any more the order of the lines of an assignment.
+Tests changed on 2026-12-29 (#11961): of the tests that this document names, these stay: "the lines of a list with more than one directive stay in its order, at the place of its key", "the order of the keys changes no byte", "every reset of a section is written before its first value", "DefaultInstance is written before Also, also when it is given after it" in `src/render.test.ts`; "the keys and the lines of a list have the order of a unit file" in `src/assignment.test.ts`; and "systemd … gives a service its sockets in the order of the list, and each connection an instance of a template" in `src/socket-file.test.ts`. The others are deleted.
 
 Status: Accepted 2026-12-25 (backlog #10186).
 

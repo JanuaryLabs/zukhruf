@@ -13,7 +13,7 @@ import {
 import { instanceName } from './names.ts';
 import { render } from './render.ts';
 import { DISTRIBUTIONS, ROOT, startMachine } from './testing/machine.ts';
-import { TimeSpanExpression, specified } from './values.ts';
+import { type Specified, TimeSpanExpression, specified } from './values.ts';
 
 void test('a service file has its sections in one order, its keys by name, and a line for each value of a list', () => {
   const text = render({
@@ -203,36 +203,312 @@ interface Refused {
   what: string;
   key: string;
   value: unknown;
+  section?: keyof typeof SECTIONS;
+  /** The key that holds the line of `key`. */
+  given?: string;
   /** The other keys of the section. */
-  beside?: Record<string, unknown>;
+  beside?: object;
 }
+/** For each key that systemd writes for the process that starts the service with no escape, a value with the text. */
+const UNESCAPED_VALUES: Record<string, (text: Specified) => unknown> = {
+  IPCNamespacePath: (text) => text,
+  LoadCredential: (path) => ['a', { id: 'id', path }],
+  LoadCredentialEncrypted: (path) => [{ id: 'id', path }],
+  LogExtraFields: (text) => ({ A: 'secret', B: text }),
+  NetworkNamespacePath: (text) => text,
+  PAMName: (text) => text,
+  RootVerity: (text) => text,
+  StandardError: (truncate) => ({ truncate }),
+  StandardInput: (file) => ({ file }),
+  StandardOutput: (append) => ({ append }),
+  SyslogIdentifier: (text) => text,
+  TTYPath: (text) => text,
+  TemporaryFileSystem: (path) => ['/a', path, { path, options: 'ro' }],
+  UserNamespacePath: (text) => text,
+  UtmpIdentifier: (text) => text,
+};
+
+/** A value that systemd reads as another one, and does not say so, with the text that it would have. */
+const CHANGED: Pick<Refused, 'section' | 'key' | 'value'>[] = [
+  ...Object.entries({
+    MemoryMax: [4096.9],
+    LimitFSIZE: [
+      { soft: 1.5, hard: 2.5 },
+      { soft: 0, hard: '0.0001K' },
+    ],
+    IOReadBandwidthMax: [[{ device: '/dev/null', value: 1.5 }]],
+    // 259 reads the last one as octal, and 263 reports it.
+    StateDirectoryQuota: [1.5, '0.0001K', '010%'],
+    // A size with a unit that is above 0 and below one byte.
+    MemorySwapMax: ['0.0001K', '0.0001 K'],
+    CPUAffinity: [['010-011']],
+    AllowedCPUs: [['010-011']],
+    NUMAMask: [['010-011']],
+    SocketBindAllow: [[{ family: 'ipv4', protocol: 'tcp', ports: '010-011' }]],
+    IPAddressAllow: [['10.0.0.0/010']],
+    LimitCPU: ['0.1us'],
+    TimerSlackNSec: ['0.5ns'],
+    CPUQuota: ['010.5%'],
+    // `systemd-analyze timespan` takes each, and more spellings than a plain text has.
+    RestartSec: [
+      '0.0000009s',
+      ...['0.5us', '0.5usec', '0.5 us', '0.4us 0.4us'].map(
+        (text) => new TimeSpanExpression(text, 0n),
+      ),
+    ],
+    WatchdogSec: [new TimeSpanExpression('0.5usec', 0n)],
+    IODeviceLatencyTargetSec: [[{ device: '/dev/null', value: '0.1us' }]],
+    TimeoutSec: [0],
+    TimeoutStartSec: ['0min'],
+    TimeoutStopSec: ['0s'],
+  }).flatMap(([key, values]) => values.map((value) => ({ key, value }))),
+  { section: 'Unit', key: 'JobTimeoutSec', value: 0 },
+  { section: 'Unit', key: 'JobRunningTimeoutSec', value: 0 },
+  { section: 'Socket', key: 'ReceiveBuffer', value: 1.5 },
+  { section: 'Socket', key: 'PipeSize', value: '0.0001K' },
+  { section: 'Socket', key: 'MessageQueueMessageSize', value: 16.9 },
+];
+
+/** The same for an address, whose key is a line of `Listen`. */
+const CHANGED_ADDRESSES: [line: string, address: string | Specified][] = [
+  ['ListenStream', '127.0.0.1:010'],
+  ['ListenStream', '[::1]:010'],
+  ['ListenStream', '[::1]:010%lo'],
+  ['ListenStream', specified`010`],
+  ['ListenStream', 'vsock-stream:010:7000'],
+  ['ListenDatagram', 'vsock:010:7000'],
+  ['ListenNetlink', 'route 010'],
+  ['ListenStream', specified`vsock-dgram:2:7000`],
+  ['ListenStream', specified`vsock-seqpacket:2:7000`],
+  ['ListenDatagram', specified`vsock-stream:2:7000`],
+  ['ListenDatagram', specified`vsock-seqpacket:2:7000`],
+];
 
 /** "What systemd cannot write" of the design, and what else would say something else than it does. */
 const REFUSED: Refused[] = [
-  {
-    what: 'a search for the program "+x"',
+  ...[';', '-x', '@x', ':x', '|x', '+x', '!x'].map((name) => ({
+    what: `a search for the program ${JSON.stringify(name)}`,
     key: 'ExecStart',
-    value: [[{ search: '+x' }]],
+    value: [[{ search: name }]],
+  })),
+  // systemd 259 runs the program of the first one, and 263 refuses the unit.
+  ...[
+    [['/opt/secret\uFFFE']],
+    [['/bin/true', 'secret\uFFFE']],
+    [['/bin/true', specified`secret\uFFFE`]],
+    [{ command: ['/bin/true'], argv0: 'secret\uFFFE' }],
+    [{ shell: 'plain', script: 'secret\uFFFE' }],
+  ].map((value, index) => ({
+    what: `command ${index} with a noncharacter, which systemctl then cannot show`,
+    key: 'ExecStart',
+    value,
+  })),
+  {
+    what: 'a program whose specifiers begin with a prefix',
+    key: 'ExecStart',
+    value: [[specified`-%h/x`]],
   },
   {
-    what: 'a field of the journal with a newline',
+    what: 'an argument with a NUL',
+    key: 'ExecStart',
+    value: [['/bin/true', 'secret\0']],
+  },
+  {
+    what: 'an argument with half of a surrogate pair',
+    key: 'ExecStart',
+    value: [['/bin/true', 'secret\uD800']],
+  },
+  {
+    what: 'a variable of a command with no name',
+    key: 'ExecStart',
+    value: [['/bin/true', { variable: 'A}B' }]],
+  },
+  ...['Environment', 'LogExtraFields'].map((key) => ({
+    what: `a name of ${key} with a "="`,
+    key,
+    value: { 'A=B': 'secret' },
+  })),
+  ...['a\nexec-context-umask=0777', 'a\rb', '\n'].map((text) => ({
+    what: `a field of the journal with ${JSON.stringify(text)}`,
     key: 'LogExtraFields',
-    value: { A: 'secret\nexec-context-umask=0777' },
-  },
+    value: { A: `secret${text}` },
+  })),
+  ...Object.entries(UNESCAPED_VALUES).flatMap(([key, value]) =>
+    [
+      specified`/dev/%I`,
+      specified`/a%Jb`,
+      specified`/%i%P`,
+      specified`/%%%f`,
+    ].map((text) => ({
+      what: `a value of ${key} with ${text.text}`,
+      key,
+      value: value(text),
+    })),
+  ),
+  ...['"', '\n'].map((character) => ({
+    what: `a path to bind with ${JSON.stringify(character)}`,
+    key: 'BindPaths',
+    value: [`/a${character}b`],
+  })),
   {
-    what: 'a value of TTYPath with /dev/%I',
-    key: 'TTYPath',
-    value: specified`/dev/%I`,
+    what: "the place of a bound path with a '\"'",
+    key: 'BindReadOnlyPaths',
+    value: [{ source: '/a', destination: '/a"b' }],
   },
+  ...['"', "'"].flatMap((quote) => [
+    {
+      what: `an image with ${quote} in its path`,
+      key: 'MountImages',
+      value: [{ source: `/a${quote}b`, destination: '/m' }],
+    },
+    {
+      what: `an image with ${quote} in its place`,
+      key: 'MountImages',
+      value: [{ source: '/a', destination: `/m${quote}b` }],
+    },
+    {
+      what: `an extension image with ${quote} in its path`,
+      key: 'ExtensionImages',
+      value: [`/a${quote}b`],
+    },
+  ]),
+  ...['a b', ' ro', 'ro ', 'a\tb', 'a\nb', 'a\x01b', 'a\x7Fb', String.raw`a\b`]
+    .concat(String.raw`context=a\:b`, 'ro\\', '', 'ro:', ':ro')
+    .concat('root:ro:usr:')
+    .flatMap((options) => [
+      {
+        what: `an image with the options ${JSON.stringify(options)}`,
+        key: 'MountImages',
+        value: [{ source: '/a', destination: '/m', options: { usr: options } }],
+      },
+      {
+        what: `an extension image with the options ${JSON.stringify(options)}`,
+        key: 'ExtensionImages',
+        value: [{ source: '/a', options: { usr: options } }],
+      },
+      {
+        what: `the options ${JSON.stringify(options)} of the root image`,
+        key: 'RootImageOptions',
+        value: { usr: options },
+      },
+    ]),
+  ...['ro:nosuid', 'ro:usr:rw', `a"b`, `a'b`].flatMap((options) => [
+    {
+      what: `an image with the options ${options} of a partition`,
+      key: 'MountImages',
+      value: [{ source: '/a', destination: '/m', options: { root: options } }],
+    },
+    {
+      what: `an extension image with the options ${options} of a partition`,
+      key: 'ExtensionImages',
+      value: [{ source: '/a', options: { root: options } }],
+    },
+  ]),
+  ...[{}, { options: {} }].map((options) => ({
+    what: `an image with a space at the end of its place and ${JSON.stringify(options)}`,
+    key: 'MountImages',
+    value: [{ source: '/a', destination: '/m ', ...options }],
+  })),
+  ...['/a:b', '/a '].map((path) => ({
+    what: `the extension image ${JSON.stringify(path)}`,
+    key: 'ExtensionImages',
+    value: [path],
+  })),
+  ...['/a:b', String.raw`/a\sb`, String.raw`/a\yb`, '/a\\', '/a ', '/a\t'].map(
+    (path) => ({
+      what: `the temporary file system ${JSON.stringify(path)}`,
+      key: 'TemporaryFileSystem',
+      value: [path],
+    }),
+  ),
+  ...['/a:b', String.raw`/a\sb`].map((path) => ({
+    what: `the temporary file system ${JSON.stringify(path)} with options`,
+    key: 'TemporaryFileSystem',
+    value: [{ path, options: 'ro' }],
+  })),
+  ...(
+    [
+      'RuntimeDirectory',
+      'StateDirectory',
+      'CacheDirectory',
+      'LogsDirectory',
+      'ConfigurationDirectory',
+    ] as const
+  ).map((key) => ({
+    what: `a folder of ${key} with a '"'`,
+    key,
+    value: ['a"b'],
+  })),
   {
-    what: 'a raw value that ends in "\\"',
+    what: "the symlink of a folder with a '\"'",
+    key: 'StateDirectory',
+    value: [{ path: 'a', symlink: 'a"b' }],
+  },
+  ...['end\\', 'end\\\\\\'].map((text) => ({
+    what: `a raw value that ends in ${text.slice(3)}`,
     key: 'SyslogIdentifier',
-    value: 'end\\',
+    value: text,
+  })),
+  ...[
+    ...['', ' a', 'a ', '\ta', 'a\t'],
+    ...['a\nUser=root', 'a\rUser=root', 'a\0b', '\uDC00'],
+  ].map((text) => ({
+    what: `the raw value ${JSON.stringify(text)}`,
+    key: 'SyslogIdentifier',
+    value: text,
+  })),
+  {
+    what: 'an empty member of a list of words',
+    key: 'ReadWritePaths',
+    value: ['/a', ''],
   },
   {
-    what: 'a raw value with a newline',
-    key: 'SyslogIdentifier',
-    value: 'a\nUser=root',
+    what: 'a path with a newline between words',
+    key: 'ReadWritePaths',
+    value: ['/a\nb'],
+  },
+  {
+    what: 'the name of a unit with a space',
+    section: 'Unit',
+    key: 'After',
+    value: ['a b.service'],
+  },
+  ...['/a b', String.raw`/a\b`].map((path) => ({
+    what: `the credential in ${path}`,
+    key: 'LoadCredential',
+    value: [{ id: 'id', path }],
+  })),
+  ...['a b', String.raw`a\b`, 'a:b'].map((name) => ({
+    what: `a credential with the name ${name}`,
+    key: 'SetCredential',
+    value: { [name]: 'secret' },
+  })),
+  ...['a b*', 'a.*:b c', String.raw`a.*:b\c`].map((glob) => ({
+    what: `the credentials ${glob} to import`,
+    key: 'ImportCredential',
+    value: [glob],
+  })),
+  {
+    what: 'input with no byte',
+    key: 'StandardInputData',
+    given: 'StandardInput',
+    value: { data: [{ StandardInputData: new Uint8Array() }] },
+  },
+  {
+    what: 'a text where a list belongs',
+    section: 'Unit',
+    key: 'After',
+    value: 'secret.service',
+  },
+  {
+    what: 'input whose data is no list',
+    key: 'StandardInput',
+    value: { data: 'secret' },
+  },
+  {
+    what: 'an allowed pattern that begins with "~"',
+    key: 'LogFilterPatterns',
+    value: ['~x'],
   },
   {
     what: 'an allowed name that begins with "~"',
@@ -240,49 +516,130 @@ const REFUSED: Refused[] = [
     value: ['~eth0'],
   },
   {
-    what: 'a first delay of 1min that no step makes longer',
+    what: 'two names in one',
+    key: 'RestrictNetworkInterfaces',
+    value: ['eth0 eth1'],
+  },
+  ...['!x', '|x'].map((value) => ({
+    what: `a check of the text ${value}`,
+    section: 'Unit' as const,
+    key: 'ConditionHost',
+    value: [value],
+  })),
+  {
+    what: 'an attribute with "=" in its name',
+    section: 'Socket',
+    key: 'XAttrListen',
+    value: { 'user.a=b': 'c' },
+  },
+  {
+    what: 'each interface in one name',
+    section: 'Socket',
+    key: 'BindToDevice',
+    value: '*',
+  },
+  ...[
+    { RestartSec: 0, RestartMaxDelaySec: 5 },
+    { RestartSec: '1min', RestartMaxDelaySec: 60 },
+  ].map(({ RestartSec, ...given }) => ({
+    what: `a first delay of ${RestartSec} that no step makes longer`,
     key: 'RestartSec',
-    value: '1min',
-    beside: { RestartMaxDelaySec: 60 },
-  },
-  {
-    what: 'a size of 0.0001K, which systemd reads as 0,',
-    key: 'MemorySwapMax',
-    value: '0.0001K',
-  },
-  {
-    what: 'a range of 010-011, which systemd reads as octal,',
-    key: 'CPUAffinity',
-    value: ['010-011'],
-  },
-  {
-    what: 'a time of 0.5us, which systemd reads as 0,',
-    key: 'RestartSec',
-    value: new TimeSpanExpression('0.5us', 0n),
-  },
-  {
-    what: 'a time of 0, which systemd reads as infinity,',
-    key: 'TimeoutSec',
-    value: 0,
-  },
-  {
-    what: 'PrivateNetwork with a NetworkNamespacePath, which wins,',
-    key: 'PrivateNetwork',
-    value: true,
-    beside: { NetworkNamespacePath: '/run/secret' },
-  },
+    value: RestartSec,
+    beside: given,
+  })),
+  ...['x-systemd.device-bound', 'discard,x-systemd.graceful-option=secret'].map(
+    (value, index) => ({
+      what: `option list ${index} of a swap with an option of a mount`,
+      section: 'Swap' as const,
+      key: 'Options',
+      value,
+    }),
+  ),
+  ...[0, -1].flatMap((value) =>
+    (['MessageQueueMaxMessages', 'MessageQueueMessageSize'] as const).map(
+      (key) => ({
+        what: `${key} of ${value}`,
+        section: 'Socket' as const,
+        key,
+        value,
+      }),
+    ),
+  ),
+  ...CHANGED.map((row) => ({
+    ...row,
+    what: `the value ${JSON.stringify(row.value instanceof TimeSpanExpression ? row.value.text : row.value)}, which systemd changes,`,
+  })),
+  ...['MemoryMax', 'TasksMax', 'ManagedOOMMemoryPressureLimit'].map((key) => ({
+    what: `a ${key} of 010%, which 259 reads as octal,`,
+    key,
+    value: '010%',
+  })),
+  ...['Memory', 'CPU', 'IO'].flatMap((resource) =>
+    [
+      '0120%',
+      '0120%/5min',
+      'system.slice:0120%/1min',
+      '01200‰',
+      '012000‱',
+      'system.slice:01200‰/1min',
+    ].map((value) => ({
+      what: `the check ${value}, which 259 reads as octal,`,
+      section: 'Unit' as const,
+      key: `Condition${resource}Pressure`,
+      value: [value],
+    })),
+  ),
+  ...[0.5, '0.0001K'].map((than) => ({
+    what: `a check for ${than} of memory`,
+    section: 'Unit' as const,
+    key: 'ConditionMemory',
+    value: [{ is: '>=', than }],
+  })),
+  ...['IPTTL', 'Mark', 'Priority'].map((key) => ({
+    what: `a ${key} below -1, which systemd keeps and never applies,`,
+    section: 'Socket' as const,
+    key,
+    value: -5,
+  })),
+  ...(['Service', 'Socket', 'Mount', 'Swap'] as const).flatMap((section) =>
+    [
+      ['PrivateNetwork', 'NetworkNamespacePath'] as const,
+      ['PrivateIPC', 'IPCNamespacePath'] as const,
+    ].map(([key, path]) => ({
+      what: `${key} in [${section}] with a ${path}, which wins,`,
+      section,
+      key,
+      value: true,
+      beside: { [path]: '/run/secret' },
+    })),
+  ),
+  { what: 'a key of another section', key: 'OnBootSec', value: [5] },
 ];
 
-void test.each(REFUSED, ({ what, key, value, beside }) =>
-  test(`${what} is a RangeError that names ${key} and not the value`, () => {
+void test.each(
+  REFUSED,
+  ({ what, section = 'Service', key, given, value, beside }) =>
+    test(`${what} is a RangeError that names ${key} and not the value`, () => {
+      assert.throws(
+        () => render({ [section]: { ...beside, [given ?? key]: value } }),
+        (error) => {
+          assert.ok(error instanceof RangeError, String(error));
+          assert.ok(error.message.includes(key), error.message);
+          assert.ok(!error.message.includes('secret'), error.message);
+          return true;
+        },
+      );
+    }),
+);
+
+void test.each(CHANGED_ADDRESSES, ([line, address]) =>
+  test(`${line}=${typeof address === 'string' ? address : address.text}, which systemd changes, is a RangeError without the address`, () => {
     assert.throws(
-      () => render({ Service: { ...beside, [key]: value } }),
-      (error) => {
-        assert.ok(error instanceof RangeError, String(error));
-        assert.ok(error.message.includes(key), error.message);
-        assert.ok(!error.message.includes('secret'), error.message);
-        return true;
-      },
+      () => render({ Socket: { Listen: [{ [line]: address }] } }),
+      (error) =>
+        error instanceof RangeError &&
+        error.message.startsWith('Listen') &&
+        !/010|7000/.test(error.message),
     );
   }),
 );

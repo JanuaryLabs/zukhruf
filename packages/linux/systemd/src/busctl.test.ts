@@ -125,17 +125,44 @@ void test.each(OUTCOMES, ({ outcome, login, scope, module }) =>
   }),
 );
 
-void test('a newline in the description, which begins a setting on systemd 259, is a RangeError', async () => {
-  const busctl = new Busctl(['--user'], OPTIONS);
-
-  const call = busctl.scope({
-    name: 'a.scope',
-    pids: [7],
-    Description: 'secret\nSlice=x.slice',
-  });
-
-  await assert.rejects(call, {
-    name: 'RangeError',
+const REFUSED: {
+  what: string;
+  definition: Partial<Parameters<Busctl['scope']>[0]>;
+  message: RegExp;
+}[] = [
+  {
+    what: 'a PID of 0, which is busctl itself',
+    definition: { pids: [7, 0] },
+    message: /^pids has a 0/,
+  },
+  {
+    what: 'a newline in the description, which begins a setting on systemd 259',
+    definition: { Description: 'secret\nSlice=x.slice' },
     message: /^Description of \[Unit\]: (?!.*secret)/,
-  });
-});
+  },
+  {
+    what: 'an empty description, which systemd ignores',
+    definition: { Description: '' },
+    message: /^Description of \[Unit\]: /,
+  },
+  {
+    what: 'the name of no scope',
+    definition: { name: 'a b.scope' },
+    message: /is not the name of a unit/,
+  },
+  {
+    what: 'the name of no slice',
+    definition: { Slice: 'a b.slice' },
+    message: /is not the name of a unit/,
+  },
+];
+
+void test.each(REFUSED, ({ what, definition, message }) =>
+  test(`${what} is a RangeError`, async () => {
+    const busctl = new Busctl(['--user'], OPTIONS);
+
+    const call = busctl.scope({ name: 'a.scope', pids: [7], ...definition });
+
+    await assert.rejects(call, { name: 'RangeError', message });
+  }),
+);
