@@ -49,6 +49,10 @@ void test.each([1], (row) => test(String(row), () => {}));
     'docs/adr/0001-tables.md',
     'We use @zukhruf/parameterized-test.\n',
   );
+  // nx migrate holds the plan of its run here, with the text of this migration.
+  writeJson(tree, 'migrations.json', {
+    migrations: [{ description: '@zukhruf/parameterized-test moves' }],
+  });
 
   const { nextSteps } = await moveParameterizedTestToTestrig(tree);
 

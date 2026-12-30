@@ -24,6 +24,9 @@ const NAMED = /@zukhruf\/parameterized-test(?![\w-])/g;
 
 const DOCUMENT = /\.(?:mdx?|jsonc?|ya?ml)$/;
 
+/** The plan that `nx migrate` writes for its run, with the description of each migration. */
+const PLAN = 'migrations.json';
+
 const HOOK = '.husky/pre-push.ts';
 
 /** The words of the hook of init about NewestRelease, before and after it lists two scopes. */
@@ -64,7 +67,8 @@ export default async function moveParameterizedTestToTestrig(
   const documents: string[] = [];
   visitNotIgnoredFiles(tree, '', (path) => {
     const file = path.slice(path.lastIndexOf('/') + 1);
-    if (file === 'package-lock.json' || !DOCUMENT.test(file)) return;
+    if (path === PLAN || file === 'package-lock.json') return;
+    if (!DOCUMENT.test(file)) return;
     if (file === 'package.json') movePin(tree, path);
     if ((tree.read(path, 'utf8') ?? '').includes(FROM)) documents.push(path);
   });
