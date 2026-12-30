@@ -2,7 +2,7 @@
 
 Set up [evlog](https://github.com/hugorcd/evlog) the same way in every Node server that uses Hono. evlog writes one **wide event** for each request: one structured record with every field that the request collected. This package gives the parts that each server wrote again for itself: the log level from the HTTP status, the redaction rules, the sinks that send events to a log store, the route template on each event, and one wide event for work outside a request. An app keeps only its own facts: its service name, its excluded routes, its own redaction paths and the field list that it sends to a remote store.
 
-For the logs, the package uses only evlog's own extension points: an evlog config that an app `extends` (`defineEvlog`), plugins (`definePlugin`, `enricherPlugin`, `drainPlugin`), evlog's adapters, and evlog's toolkit for a unit of work. `removeErrorText()` and `sendLogRecordsToEvlog()` are processors for spans and for log records that the app gives to its own OpenTelemetry SDK. Where evlog has no extension point for a need, the package works around it until evlog fixes it upstream. [Workarounds until evlog fixes them](#workarounds-until-evlog-fixes-them) lists each one.
+For the logs, the package uses only evlog's own extension points: an evlog config that an app `extends` (`defineEvlog`), plugins (`definePlugin`, `enricherPlugin`, `drainPlugin`), evlog's adapters, and evlog's toolkit for a unit of work. `removeErrorText()` and `logSpanAttributes()` are processors for spans, and `sendLogRecordsToEvlog()` is one for log records, that the app gives to its own OpenTelemetry SDK. Where evlog has no extension point for a need, the package works around it until evlog fixes it upstream. [Workarounds until evlog fixes them](#workarounds-until-evlog-fixes-them) lists each one.
 
 The words in these documents have one meaning each. See the glossary in [CONTEXT.md](./CONTEXT.md).
 
@@ -320,7 +320,7 @@ The package uses evlog as it is designed. It works around a gap only where evlog
 ## What the package does not do
 
 - **It has no adapter for a service that evlog covers.** Better Stack, Sentry, OTLP, Axiom, Datadog, Loki and the others are evlog's adapters, and `RemoteSink` takes them.
-- **It does not set up OpenTelemetry tracing.** The NodeSDK and its instrumentations are traces, not logs; each app starts them, and gives `removeErrorText()` and `sendLogRecordsToEvlog()` to its own SDK.
+- **It does not set up OpenTelemetry tracing.** The NodeSDK and its instrumentations are traces, not logs; each app starts them, and gives `removeErrorText()`, `logSpanAttributes()` and `sendLogRecordsToEvlog()` to its own SDK.
 - **It has no browser logger.** The browser side is `evlog/http`.
 - **It does not choose an app's fields that leave the machine.** Each app lists them in its own `AllowedFields`. The package adds only `timestamp`, `level`, `service` and `environment`, and lets an object leave only through its listed scalar keys.
 - **It does not route alerts.** An alert channel, such as ntfy, is a `RemoteSink` over the app's own adapter.
@@ -424,6 +424,7 @@ export function clientLogs(options: {
 // @zukhruf/evlog/opentelemetry: @opentelemetry/api, @opentelemetry/sdk-trace and @opentelemetry/sdk-logs are optional peers
 export function traceContext(): EvlogPlugin;
 export function removeErrorText(): SpanProcessor; // @opentelemetry/sdk-trace
+export function logSpanAttributes(names: readonly string[]): SpanProcessor; // @opentelemetry/sdk-trace
 export function sendLogRecordsToEvlog(): LogRecordProcessor; // @opentelemetry/sdk-logs
 
 // @zukhruf/evlog/better-auth: better-auth and hono are optional peers (it loads hono/context-storage)
@@ -462,3 +463,4 @@ export function createCloudLoggingDrain(options: {
 - [ADR 0014](./docs/adr/0014-the-error-text-of-a-span-is-removed-by-a-span-processor-of-this-package.md): the error text of a span is removed by a span processor of this package.
 - [ADR 0015](./docs/adr/0015-the-route-template-stands-for-the-address-of-a-request.md): the route template stands for the address of a request.
 - [ADR 0016](./docs/adr/0016-the-log-records-of-opentelemetry-go-through-evlog.md): the log records of OpenTelemetry go through evlog.
+- [ADR 0017](./docs/adr/0017-a-span-processor-copies-named-span-attributes-to-the-log-event-of-the-request.md): a span processor copies named span attributes to the log event of the request.
