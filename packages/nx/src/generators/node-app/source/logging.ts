@@ -37,6 +37,8 @@ const otlp = new RemoteSink(
     // The defaults of evlog 3: evlog 2.41 without them sends its old shape.
     recordShape: 'compact',
     semanticConventions: true,
+    // evlog's protobuf encoder blocks the event loop about 40 times longer.
+    protocol: 'http/json',
     resourceAttributes,
   }),
 );

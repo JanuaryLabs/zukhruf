@@ -1,10 +1,12 @@
-export const instrumentationTs = `import { OTLPTraceExporter as JsonTraceExporter } from '@opentelemetry/exporter-trace-otlp-http';
-import { OTLPTraceExporter as ProtobufTraceExporter } from '@opentelemetry/exporter-trace-otlp-proto';
+export const instrumentationTs = `import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-proto';
 import { RuntimeNodeInstrumentation } from '@opentelemetry/instrumentation-runtime-node';
 import { startNodeSdk } from '@opentelemetry/sdk-node';
 import { BatchSpanProcessor } from '@opentelemetry/sdk-trace';
 import { timeout, untilAborted } from '@zukhruf/async';
-import { removeErrorText } from '@zukhruf/evlog/opentelemetry';
+import {
+  removeErrorText,
+  sendLogRecordsToEvlog,
+} from '@zukhruf/evlog/opentelemetry';
 
 import { lastExportMs, log, resourceAttributes } from './logging.ts';
 
@@ -13,17 +15,11 @@ const sdk = startNodeSdk({
   // A list here replaces the SDK's own processors, so it must name the exporter too.
   spanProcessors: [
     removeErrorText(),
-    new BatchSpanProcessor({
-      exporter:
-        process.env.OTEL_EXPORTER_OTLP_PROTOCOL === 'http/json'
-          ? new JsonTraceExporter()
-          : new ProtobufTraceExporter(),
-    }),
+    new BatchSpanProcessor({ exporter: new OTLPTraceExporter() }),
   ],
   // Add each library to trace, such as new PgInstrumentation().
   instrumentations: [new RuntimeNodeInstrumentation()],
-  // evlog sends the logs.
-  logRecordProcessors: [],
+  logRecordProcessors: [sendLogRecordsToEvlog()],
 });
 
 /** Sends the spans still batched. Lost spans never make a clean stop a crash. */

@@ -29,15 +29,39 @@ const standIn = (name: string, source: string) => ({
   [`node_modules/${name}/index.js`]: source,
 });
 
+const sdkThatPrintsItsResource =
+  'export function startNodeSdk({ resourceAttributes }) { console.log(JSON.stringify(resourceAttributes)); }\n';
+
+/** The start of the SDK with an instrumentation that emits one log record in a span. */
+const sdkWithALogRecord = `import { ROOT_CONTEXT, trace } from '@opentelemetry/api';
+import { LoggerProvider } from '@opentelemetry/sdk-logs';
+
+export function startNodeSdk({ logRecordProcessors }) {
+  new LoggerProvider({ processors: logRecordProcessors }).getLogger('copier').emit({
+    eventName: 'copy.finished',
+    attributes: { rows: 7 },
+    context: trace.setSpanContext(ROOT_CONTEXT, {
+      traceId: '0af7651916cd43dd8448eb211c80319c',
+      spanId: 'b7ad6b7169203331',
+      traceFlags: 1,
+    }),
+  });
+}
+`;
+
 /**
  * Runs `probe` beside the modules that node-app writes, in a child process on
  * the packages they import, @zukhruf/evlog from its source. The environment is
  * the one that the generated image sets, with `env`. NODE_ENV is production
  * there (ADR 0016), so evlog keeps whole stacks. The middleware of @hono/otel
- * makes no span and the SDK prints its resource: the e2e:image target runs the
+ * makes no span and `sdk` stands in for the SDK, by default one that prints its resource: the e2e:image target runs the
  * real ones. `written` has each file that the run left in the folder.
  */
-async function runProbe(probe: string, env: NodeJS.ProcessEnv) {
+async function runProbe(
+  probe: string,
+  env: NodeJS.ProcessEnv,
+  sdk = sdkThatPrintsItsResource,
+) {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
   const generated = (path: string) => ({
@@ -61,10 +85,7 @@ async function runProbe(probe: string, env: NodeJS.ProcessEnv) {
       '@opentelemetry/exporter-trace-otlp-proto',
       'export class OTLPTraceExporter {}\n',
     ),
-    ...standIn(
-      '@opentelemetry/sdk-node',
-      'export function startNodeSdk({ resourceAttributes }) { console.log(JSON.stringify(resourceAttributes)); }\n',
-    ),
+    ...standIn('@opentelemetry/sdk-node', sdk),
     'probe.ts': probe,
   };
   await using folder = await new TemporaryFiles().directory('zukhruf-nx-', {
@@ -74,7 +95,7 @@ async function runProbe(probe: string, env: NodeJS.ProcessEnv) {
     '@zukhruf/async',
     '@zukhruf/evlog',
     '@opentelemetry/api',
-    '@opentelemetry/exporter-trace-otlp-http',
+    '@opentelemetry/sdk-logs',
     '@opentelemetry/sdk-trace',
     '@opentelemetry/semantic-conventions',
     'evlog',
@@ -144,6 +165,8 @@ function onlyRecord(logs: readonly ReceivedLog[]) {
   assert.equal(logs.length, 1, JSON.stringify(logs));
   return {
     resource: log.resource,
+    traceId: log.traceId,
+    spanId: log.spanId,
     attributes: Object.fromEntries(
       log.attributes.map(({ key, value }): [string, unknown] => [
         key,
@@ -208,6 +231,37 @@ test('the logs and the spans name the same service, version and environment', as
     'deployment.environment.name': 'test',
   });
   assert.partialDeepStrictEqual(receiver.logs[0]?.resource, spans);
+});
+
+test('a log record that an instrumentation emits reaches the collector as one event with the ids of its span', async () => {
+  await using receiver = await otlpReceiver();
+
+  await runProbe(
+    `import './src/instrumentation.ts';
+import { flushLogs } from './src/logging.ts';
+
+await flushLogs();
+`,
+    { OTEL_EXPORTER_OTLP_ENDPOINT: receiver.endpoint },
+    sdkWithALogRecord,
+  );
+
+  assert.partialDeepStrictEqual(onlyRecord(receiver.logs), {
+    traceId: '0af7651916cd43dd8448eb211c80319c',
+    spanId: 'b7ad6b7169203331',
+    attributes: { event: 'copy.finished', rows: '7' },
+  });
+});
+
+test('the logs leave as JSON whatever OTEL_EXPORTER_OTLP_PROTOCOL says', async () => {
+  await using receiver = await otlpReceiver();
+
+  await runProbe(oneEvent, {
+    OTEL_EXPORTER_OTLP_ENDPOINT: receiver.endpoint,
+    OTEL_EXPORTER_OTLP_PROTOCOL: 'http/protobuf',
+  });
+
+  assert.equal(onlyRecord(receiver.logs).attributes['event'], 'order.placed');
 });
 
 test('logs that the collector refuses are one line on stderr and no event, which the collector would refuse too', async () => {

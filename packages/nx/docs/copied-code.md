@@ -134,3 +134,8 @@ Both read `CONNECTION_STRING` from an `environment`, which Compose takes as a ma
 
 **`src/migrations/update-0-8-587/remove-root-lint-hook-steps.ts` (`deletion`) → `src/migrations/remove-fix-test/remove-fix-test.ts` (`deleteItem`).**
 Both delete an item of a comma-separated list with its comma. `deletion` also deletes the comments around the item. `deleteItem` keeps them, because a comment on the line before belongs to the previous item. A third migration that needs it moves it to `src/migrations/typescript-rewrite/syntax.ts` (#11980).
+
+## The settings that name a variable (migration)
+
+**`src/migrations/remove-error-text-from-spans/remove-error-text-from-spans.ts` → `src/migrations/send-log-records-and-one-otlp-format/send-log-records-and-one-otlp-format.ts`: `settingsWithNoEffect`.**
+Both look for variables that no longer have an effect in the env files, the `Dockerfile` and `compose.yml` of a backend, with the comments taken out, and name them in one next step. The copy looks for a name anywhere in each file, where the source wants the start of an entry in an env file, and it has other variables and another text. A third migration that looks for such settings extracts the search.

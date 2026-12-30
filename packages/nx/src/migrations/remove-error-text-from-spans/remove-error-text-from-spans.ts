@@ -28,8 +28,7 @@ const sdkTrace = '@opentelemetry/sdk-trace';
 
 // The packages that the frozen imports below name.
 const imported = {
-  '@opentelemetry/exporter-trace-otlp-http':
-    versions['@opentelemetry/exporter-trace-otlp-http'],
+  '@opentelemetry/exporter-trace-otlp-http': '0.303.0',
   '@opentelemetry/exporter-trace-otlp-proto':
     versions['@opentelemetry/exporter-trace-otlp-proto'],
   [sdkTrace]: versions[sdkTrace],

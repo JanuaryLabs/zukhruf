@@ -112,7 +112,6 @@ async function appOnDisk({
   await linkPackages(folder.path, [
     '@hono/node-server',
     '@opentelemetry/api',
-    '@opentelemetry/exporter-trace-otlp-http',
     '@opentelemetry/sdk-trace',
     '@opentelemetry/semantic-conventions',
     '@zukhruf/async',
@@ -441,24 +440,4 @@ test('a start with no HOST and a collector that never answers exits 1 and says t
   const logged = loggedIn(run.stderr);
   assert.equal(logged[0]?.event, 'environment.validation.failed');
   assertLostLogs(logged);
-});
-
-test('a start with OTEL_EXPORTER_OTLP_PROTOCOL=grpc, over which evlog sends no log, exits 1 and names the variable', async (t) => {
-  await using receiver = await otlpReceiver();
-  await using app = await appOnDisk();
-
-  const run = await new Command('./src/server.ts', [], {
-    env: {
-      ...environment(receiver.endpoint),
-      ['OTEL_EXPORTER_OTLP_PROTOCOL']: 'grpc',
-    },
-    clock: globalThis,
-    cwd: app.root,
-  }).run({ signal: t.signal });
-
-  assert.equal(run.exitCode, 1, run.stderr);
-  // Below it, evlog says in plain text that it cannot send this event.
-  const [refusal] = run.stderr.split('\n');
-  assert.match(refusal ?? '', /"event":"environment\.validation\.failed"/);
-  assert.match(refusal ?? '', /\bOTEL_EXPORTER_OTLP_PROTOCOL\b/);
 });

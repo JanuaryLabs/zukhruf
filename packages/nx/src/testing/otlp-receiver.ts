@@ -19,7 +19,12 @@ interface LogsRequest {
   resourceLogs: {
     resource: { attributes: Attribute[] };
     scopeLogs: {
-      logRecords: { body: Value; attributes: Attribute[] }[];
+      logRecords: {
+        body: Value;
+        attributes: Attribute[];
+        traceId?: string;
+        spanId?: string;
+      }[];
     }[];
   }[];
 }
@@ -29,6 +34,8 @@ export interface ReceivedLog {
   resource: Record<string, string | undefined>;
   body: string;
   attributes: Attribute[];
+  traceId: string | undefined;
+  spanId: string | undefined;
 }
 
 /**
@@ -84,12 +91,14 @@ function receivedLogs({ resourceLogs }: LogsRequest): ReceivedLog[] {
   return resourceLogs.flatMap(({ resource, scopeLogs }) =>
     scopeLogs
       .flatMap(({ logRecords }) => logRecords)
-      .map(({ body, attributes }) => ({
+      .map(({ body, attributes, traceId, spanId }) => ({
         resource: Object.fromEntries(
           resource.attributes.map(({ key, value }) => [key, value.stringValue]),
         ),
         body: body.stringValue ?? '',
         attributes,
+        traceId,
+        spanId,
       })),
   );
 }

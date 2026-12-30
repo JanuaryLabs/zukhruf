@@ -25,13 +25,6 @@ ${envSchemaMarker}  PORT: z.string().optional().default('${port}'),
   LOG_PRETTY: z.enum(['true', 'false']).optional(),
   // The OTLP collector of the logs, the spans and the metrics.
   OTEL_EXPORTER_OTLP_ENDPOINT: z.url({ protocol: /^https?$/ }),
-  // The SDK also takes grpc, over which evlog sends no log.
-  OTEL_EXPORTER_OTLP_PROTOCOL: z
-    .enum(['http/json', 'http/protobuf'])
-    .optional(),
-  OTEL_EXPORTER_OTLP_LOGS_PROTOCOL: z
-    .enum(['http/json', 'http/protobuf'])
-    .optional(),
 });
 
 const parsed = env.safeParse(process.env);

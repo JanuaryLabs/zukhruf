@@ -16,7 +16,7 @@ A server that sends its logs with evlog starts OpenTelemetry with `logRecordProc
 - `traceId` and `spanId` come from the record's own span context. evlog runs no enricher on an event of `log`, so `traceContext()` does not give them.
 - `forceFlush` and `shutdown` do nothing, because each sink of evlog has its own flush.
 - `@opentelemetry/sdk-logs` is an optional peer, and only its types are imported, as with `@opentelemetry/sdk-trace` in [ADR 0014](./0014-the-error-text-of-a-span-is-removed-by-a-span-processor-of-this-package.md).
-- This is an early extraction. The Rule of Three asks for three places, and one host needs it today. The node-app template of `@zukhruf/nx` has the same `logRecordProcessors: []`.
+- This is an early extraction. The Rule of Three asks for three places, and one host needed it on that day. The node-app template of `@zukhruf/nx` writes it for each new backend too (#12026).
 
 ## Considered Options
 

@@ -207,16 +207,51 @@ function lockedVersions(root: string, name: string): string[] {
 /** An address that refuses at once, for a server whose telemetry no test reads. */
 const noCollector = 'OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:2';
 
-/** A receiver of OTLP over HTTP on port 4318: it prints the body of each request as one line, and answers each with STATUS. */
-const receiverSource = `
-require('node:http').createServer(async (request, response) => {
-  console.log(Buffer.concat(await request.toArray()).toString());
-  response.writeHead(Number(process.env.STATUS), { 'content-type': 'application/json' }).end('{}');
-}).listen(4318, () => console.log('receiver.started'));
-`;
+const toStdout = { receivers: ['otlp'], exporters: ['file'] };
 
-/** A server that sends its spans to a receiver, which answers each batch with `status`. */
-async function serveTraced(image: string, status: number) {
+/** A receiver of OTLP over HTTP on port 4318 that writes each batch, JSON or protobuf, as one line of JSON. It holds lines back until it stops. */
+const printingReceiver = {
+  Image: 'otel/opentelemetry-collector-contrib:latest',
+  // Only root may open the stdout of a container by its path.
+  User: '0',
+  Cmd: [
+    // JSON is YAML too.
+    `--config=yaml:${JSON.stringify({
+      receivers: {
+        otlp: { protocols: { http: { endpoint: '0.0.0.0:4318' } } },
+      },
+      exporters: { file: { path: '/dev/stdout' } },
+      service: {
+        pipelines: { traces: toStdout, logs: toStdout, metrics: toStdout },
+      },
+    })}`,
+  ],
+  started: 'Everything is ready',
+};
+
+/** A receiver on port 4318 that answers each request with 401. */
+const refusingReceiver = {
+  Image: 'node:lts-alpine',
+  Cmd: [
+    'node',
+    '--eval',
+    `require('node:http').createServer((request, response) => {
+  request.resume();
+  response.writeHead(401, { 'content-type': 'application/json' }).end('{}');
+}).listen(4318, () => console.log('receiver.started'));
+`,
+  ],
+  started: 'receiver.started',
+};
+
+/** A server that sends its telemetry to a receiver. */
+async function serveTraced(
+  image: string,
+  {
+    started: ready,
+    ...container
+  }: typeof printingReceiver | typeof refusingReceiver,
+) {
   await using resources = new AsyncDisposableStack();
   const network = resources.use(
     await docker.networks.create({
@@ -225,14 +260,9 @@ async function serveTraced(image: string, status: number) {
     }),
   );
   const receiver = resources.use(
-    await testbed.start(
-      {
-        Image: 'node:lts-alpine',
-        Cmd: ['node', '--eval', receiverSource],
-        Env: [`STATUS=${status}`],
-      },
-      { wait: { until: forLogMessage('receiver.started'), timeout: 60_000 } },
-    ),
+    await testbed.start(container, {
+      wait: { until: forLogMessage(ready), timeout: 60_000 },
+    }),
   );
   await network.connect(receiver, { Aliases: ['collector'] });
   const server = resources.use(
@@ -242,8 +272,6 @@ async function serveTraced(image: string, status: number) {
         Env: [
           'DEPLOYMENT_ENVIRONMENT=test',
           'OTEL_EXPORTER_OTLP_ENDPOINT=http://collector:4318',
-          // The receiver reads no protobuf.
-          'OTEL_EXPORTER_OTLP_PROTOCOL=http/json',
         ],
         HostConfig: { NetworkMode: network.id },
       },
@@ -536,7 +564,7 @@ ${noCollector}
         await t.test(
           'a request gives one server span with the name of its route and no query, whose ids its log event holds, the health route gives none, and the span of a failed request holds no text of its error',
           async () => {
-            await using traced = await serveTraced(image.tag, 200);
+            await using traced = await serveTraced(image.tag, printingReceiver);
 
             await fetch(`${traced.origin}/api/healthz`);
             await fetch(`${traced.origin}/api/duration?token=secret`);
@@ -544,6 +572,7 @@ ${noCollector}
 
             // A stopped server has sent all of its spans.
             await traced.server.container.stop();
+            await traced.receiver.stop();
             const received = await traced.receiver.logs();
             const { output } = await traced.server.container.logs();
             const spans = jsonLines(received.output)
@@ -586,7 +615,7 @@ ${noCollector}
         await t.test(
           'docker stop ends the server with exit code 143 when the receiver refuses its spans with 401',
           async () => {
-            await using traced = await serveTraced(image.tag, 401);
+            await using traced = await serveTraced(image.tag, refusingReceiver);
             await fetch(`${traced.origin}/api/duration`);
 
             await traced.server.container.stop();

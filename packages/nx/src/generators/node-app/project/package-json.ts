@@ -56,8 +56,6 @@ export const testDependencies = {
 
 /** What the span processors of src/instrumentation.ts import. */
 export const spanDependencies = {
-  '@opentelemetry/exporter-trace-otlp-http':
-    versions['@opentelemetry/exporter-trace-otlp-http'],
   '@opentelemetry/exporter-trace-otlp-proto':
     versions['@opentelemetry/exporter-trace-otlp-proto'],
   '@opentelemetry/sdk-trace': versions['@opentelemetry/sdk-trace'],

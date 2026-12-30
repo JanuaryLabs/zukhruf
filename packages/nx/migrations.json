@@ -471,6 +471,10 @@
     "move-chaos-to-testrig": {
       "description": "@zukhruf/chaos is @testrig/chaos, from the testrig repo, with the same exports (#9618). The new name takes the place of the old one in each JavaScript and TypeScript file, also in a comment and in a string, and in each package.json, where the pin keeps its style, exact, ^ or ~. A Markdown, JSON or YAML file that names the old package stays, because it can record the past, and one next step lists those files. A repo that does not use the package stays with no step.",
       "implementation": "./dist/migrations/move-chaos-to-testrig/move-chaos-to-testrig.js"
+    },
+    "send-log-records-and-one-otlp-format": {
+      "description": "Each backend that node-app wrote keeps the log records of its instrumentations, and sends its spans as protobuf and its logs as JSON (#12026, #12029). src/instrumentation.ts gives the SDK sendLogRecordsToEvlog() of @zukhruf/evlog/opentelemetry in place of the empty logRecordProcessors, and one span exporter, @opentelemetry/exporter-trace-otlp-proto. src/logging.ts gives createOTLPDrain protocol: 'http/json'. src/env.ts loses OTEL_EXPORTER_OTLP_PROTOCOL and OTEL_EXPORTER_OTLP_LOGS_PROTOCOL, once both files name their format. An older @zukhruf/evlog moves up, and @opentelemetry/exporter-trace-otlp-http leaves the dependencies when no file of the backend imports it, with a next step to install. A file that lost the lines of node-app stays, with a next step that gives the change, and one next step names each env file, Dockerfile and compose.yml that still sets a removed variable.",
+      "implementation": "./dist/migrations/send-log-records-and-one-otlp-format/send-log-records-and-one-otlp-format.js"
     }
   },
   "packageJsonUpdates": {
