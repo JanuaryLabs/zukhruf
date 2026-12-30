@@ -283,6 +283,16 @@ export interface ContainerSummary {
   Mounts?: MountPoint[];
 }
 
+/** One reading of what a container uses, the answer of GET /containers/{id}/stats. */
+export interface ContainerStatsResponse {
+  cpu_stats: {
+    cpu_usage: {
+      /** The CPU time of all processes of the container since its start, in nanoseconds; 0 when it does not run. */
+      total_usage: number;
+    };
+  };
+}
+
 /** The answer of POST /containers/{id}/wait. */
 export interface ContainerWaitResponse {
   StatusCode: number;

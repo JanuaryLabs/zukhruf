@@ -429,6 +429,17 @@ await postgres.remove({ force: true, v: true });
 
 The engine gives a name to one container at a time. `rename()` to a name that another container has rejects with `NameConflictError`, and the container keeps its own name.
 
+## Read what a container uses
+
+`container.stats()` gives one reading of a running container. The engine answers at once, where `docker stats` waits a second to compare two readings.
+
+```ts
+const { cpu_stats } = await postgres.stats();
+const cpuSeconds = cpu_stats.cpu_usage.total_usage / 1e9; // since the start of the container
+```
+
+The engine counts only while the container runs. A stopped container gives 0, also when it used CPU time before, so read it before the stop.
+
 ## Commit a container to an image
 
 `container.commit()` makes an image of the filesystem and the configuration of a created, running or stopped container, as `docker commit` does, and gives its `ImageID` (`{ ID }`). Prepare a container once, commit it, and start each new container from the image.
@@ -950,6 +961,8 @@ export class Container {
   unpause(options?: RequestOptions): Promise<void>;
   /** Rejects with NameConflictError when another container has the name. */
   rename(name: string, options?: RequestOptions): Promise<void>;
+  /** What the container uses, read once. One that does not run has used 0. */
+  stats(options?: RequestOptions): Promise<ContainerStatsResponse>;
   wait(
     options?: RequestOptions & {
       condition?: 'not-running' | 'next-exit' | 'removed';
@@ -1424,6 +1437,7 @@ Each call sends these requests of the Engine API:
 | `containers.find()`, `containers.inspect()`, `container.inspect()`, `container.port()`   | `GET /containers/{id}/json`                                                                                                                                                                                                       |
 | `containers.list()`                                                                      | `GET /containers/json`                                                                                                                                                                                                            |
 | `start()`, `stop()`, `restart()`, `kill()`, `pause()`, `unpause()`, `rename()`, `wait()` | `POST /containers/{id}/start`, `/stop`, `/restart`, `/kill`, `/pause`, `/unpause`, `/rename`, `/wait`                                                                                                                             |
+| `container.stats()`                                                                      | `GET /containers/{id}/stats`                                                                                                                                                                                                      |
 | `container.remove()`                                                                     | `DELETE /containers/{id}`                                                                                                                                                                                                         |
 | `container.commit()`                                                                     | `POST /commit`                                                                                                                                                                                                                    |
 | `container.logs()`, `readLogs()`, `followLogs()`                                         | `GET /containers/{id}/logs`                                                                                                                                                                                                       |

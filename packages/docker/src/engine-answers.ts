@@ -1,5 +1,6 @@
 import type {
   ContainerInspectResponse,
+  ContainerStatsResponse,
   ContainerSummary,
   ContainerWaitResponse,
   ExecInspectResponse,
@@ -128,6 +129,15 @@ export const isContainerInspect = answerGuard(
 export const isContainerList = answerGuard(
   'a list of containers',
   (body): body is ContainerSummary[] => isListWith(body, hasId),
+);
+
+export const isContainerStats = answerGuard(
+  'the `cpu_stats.cpu_usage.total_usage` of a container',
+  (body): body is ContainerStatsResponse =>
+    isRecord(body) &&
+    isRecord(body['cpu_stats']) &&
+    isRecord(body['cpu_stats']['cpu_usage']) &&
+    typeof body['cpu_stats']['cpu_usage']['total_usage'] === 'number',
 );
 
 export const isContainerWait = answerGuard(

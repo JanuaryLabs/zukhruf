@@ -150,6 +150,7 @@ export class Container {
     }): Promise<ExecProcess>;
     start(options?: RequestOptions): Promise<void>;
     stat(path: string, options?: RequestOptions): Promise<ContainerPathStat | undefined>;
+    stats(options?: RequestOptions): Promise<ContainerStatsResponse>;
     stop(options?: RequestOptions & {
         t?: number;
     }): Promise<void>;
@@ -386,6 +387,16 @@ export interface ContainerState {
     StartedAt?: string;
     // (undocumented)
     Status?: 'created' | 'running' | 'paused' | 'restarting' | 'removing' | 'exited' | 'dead';
+}
+
+// @public
+export interface ContainerStatsResponse {
+    // (undocumented)
+    cpu_stats: {
+        cpu_usage: {
+            total_usage: number;
+        };
+    };
 }
 
 // @public

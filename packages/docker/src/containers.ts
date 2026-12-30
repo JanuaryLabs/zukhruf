@@ -9,6 +9,7 @@ import { ContainerProcess, ExecProcess } from './container-process.ts';
 import {
   isContainerInspect,
   isContainerList,
+  isContainerStats,
   isContainerWait,
   isCreated,
   isExecInspect,
@@ -17,6 +18,7 @@ import type {
   ContainerCreateRequest,
   ContainerInspectResponse,
   ContainerPathStat,
+  ContainerStatsResponse,
   ContainerSummary,
   ContainerWaitResponse,
   ExecConfig,
@@ -531,6 +533,23 @@ export class Container {
       );
     }
     this.#throwUnless(response, method, path);
+  }
+
+  /**
+   * What the container uses, read once. The engine reads it from the running
+   * container, so one that does not run has used 0, also after it ran.
+   */
+  async stats(options: RequestOptions = {}): Promise<ContainerStatsResponse> {
+    const method = 'GET';
+    const path = `${this.#path}/stats`;
+    const response = await this.#client.exchange(method, path, {
+      // Without one-shot, the engine waits a second for a reading to compare with.
+      query: { stream: false, 'one-shot': true },
+      signal: options.signal,
+      ref: options.ref,
+    });
+    this.#throwUnless(response, method, path);
+    return parseBody(response, isContainerStats);
   }
 
   async wait(

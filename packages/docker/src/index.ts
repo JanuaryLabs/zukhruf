@@ -73,6 +73,7 @@ export type {
   ContainerInspectResponse,
   ContainerPathStat,
   ContainerState,
+  ContainerStatsResponse,
   ContainerSummary,
   ContainerWaitResponse,
   DeviceMapping,

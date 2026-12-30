@@ -321,3 +321,72 @@ describe('a request that the engine refuses for one container', () => {
     assert.equal((await container.inspect()).State?.Running, true);
   });
 });
+
+describe('container.stats()', () => {
+  test('of a container that was removed rejects with ContainerNotFoundError', async (t) => {
+    // Arrange
+    await using docker = await connect(t.signal);
+    await using container = await docker.containers.create(
+      await containerBody(t.signal),
+    );
+    await container.start();
+    await container.remove({ force: true });
+
+    // Act
+    const read = container.stats({ signal: t.signal });
+
+    // Assert
+    await assert.rejects(read, ContainerNotFoundError);
+  });
+
+  test('gives the CPU time in nanoseconds that the cgroup of the container counted', async (t) => {
+    // Arrange: a container that keeps a CPU busy, so that its count grows.
+    await using docker = await connect(t.signal);
+    await using container = await docker.containers.create(
+      await containerBody(t.signal, {
+        Cmd: ['timeout', '60', 'sh', '-c', 'while :; do :; done'],
+      }),
+    );
+    await container.start();
+    const counted = async () => {
+      const { stdout } = await container.exec(
+        { Cmd: ['cat', '/sys/fs/cgroup/cpu.stat'] },
+        { signal: t.signal },
+      );
+      const [, usec] = /^usage_usec (\d+)$/m.exec(stdout) ?? [];
+      assert.notEqual(usec, undefined, stdout);
+      return Number(usec) * 1000;
+    };
+    const before = await counted();
+
+    // Act
+    const { cpu_stats } = await container.stats({ signal: t.signal });
+
+    // Assert
+    const after = await counted();
+    const used = cpu_stats.cpu_usage.total_usage;
+    assert.ok(before > 0, 'The container used no CPU time');
+    assert.ok(before <= used, `${before} <= ${used}`);
+    assert.ok(used <= after, `${used} <= ${after}`);
+  });
+
+  test('answers without a wait for a second reading', async (t) => {
+    // Arrange
+    await using docker = await connect(t.signal);
+    await using container = await docker.containers.create(
+      await containerBody(t.signal),
+    );
+    await container.start();
+
+    // Act: the engine waits a full second for each reading that it compares.
+    const times: number[] = [];
+    for (let reading = 0; reading < 3; reading += 1) {
+      const from = performance.now();
+      await container.stats({ signal: t.signal });
+      times.push(performance.now() - from);
+    }
+
+    // Assert: the quickest of three, because a busy host can hold up one.
+    assert.ok(Math.min(...times) < 900, times.join(' ms, '));
+  });
+});
