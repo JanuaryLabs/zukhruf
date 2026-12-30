@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, readFile, readdir, symlink } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rm, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
 
@@ -11,6 +11,7 @@ import { type Message, NodeCommand } from '@zukhruf/process';
 import { waitFor } from '@zukhruf/testing/async';
 
 import { Mutex } from '../../mutex/mutex.ts';
+import { directorySocket } from '../../testing/directory-socket.ts';
 import { FencedRegister } from '../../testing/fenced-register.ts';
 import { modesUrl, mutexUrl } from '../../testing/module-urls.ts';
 import { succeedLastLeader } from '../../testing/succeed-last-leader.ts';
@@ -464,6 +465,52 @@ describe('Socket store disposal', () => {
 });
 
 describe('Socket store lock server failure', () => {
+  test(
+    'a leader whose lock server cannot start reports why and ends its term',
+    {
+      skip:
+        process.platform === 'win32'
+          ? 'A named pipe has no file that a directory can block'
+          : false,
+    },
+    async () => {
+      // Arrange: a directory where the socket file must go makes the lock server fail to start.
+      await using directory = await new TemporaryFiles().directory(
+        'mutex-test-',
+      );
+      const socketPath = directorySocket(directory.path).address.path;
+      // The folder of @zukhruf/pipes takes only its user's permissions.
+      await mkdir(socketPath, { recursive: true, mode: 0o700 });
+      try {
+        await using store = new SocketStore(directory.path, {
+          clock: globalThis,
+        });
+
+        // Act
+        const failure = await store.acquire('product:42').then(
+          () => undefined,
+          (error: unknown) => error,
+        );
+
+        // Assert
+        const other = `The acquire must fail with the lock server's own start error, got ${String(failure)}`;
+        assert.ok(Error.isError(failure), other);
+        assert.ok('path' in failure, other);
+        assert.equal(failure.path, socketPath, other);
+        await using term = await socketElection(
+          directory.path,
+          globalThis,
+        ).campaign();
+        assert.ok(
+          term,
+          'A leader whose lock server failed to start must end its term',
+        );
+      } finally {
+        await rm(socketPath, { recursive: true });
+      }
+    },
+  );
+
   test('a leader whose role listener throws closes its lock server before ending its term', async () => {
     // Arrange: the first acquire in the directory makes this store the leader.
     await using directory = await new TemporaryFiles().directory('mutex-test-');

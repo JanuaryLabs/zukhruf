@@ -11,6 +11,7 @@ import { TestClock } from '@zukhruf/testing/clock';
 import { MutexWarning } from '../index.ts';
 import { MemoryStore } from '../lock-stores/memory/memory-store.ts';
 import { hold } from '../testing/hold.ts';
+import { watch } from '../testing/watch.ts';
 import type { AcquireMode } from './acquire-mode.ts';
 import { Modes } from './acquire-modes/modes.ts';
 import { Mutex } from './mutex.ts';
@@ -83,6 +84,49 @@ describe('Cancelling a wait', () => {
     } finally {
       await holder.release();
     }
+  });
+
+  test("each built-in mode passes the caller's signal on to the lock store, so the store stops waiting", async (t) => {
+    // Arrange: a lock store that records the signal of each wait, and a holder outside it.
+    await using clock = new TestClock(t, 0);
+    const inner = new MemoryStore();
+    const signals: (AbortSignal | undefined)[] = [];
+    const mutex = new Mutex({
+      acquire: (key, options) => {
+        signals.push(options?.signal);
+        return inner.acquire(key, options);
+      },
+      tryAcquire: (key) => inner.tryAcquire(key),
+      isHeld: (key) => inner.isHeld(key),
+    });
+    await using _holder = await inner.acquire('report:daily');
+    const cancel = new AbortController();
+    const calls = Promise.allSettled([
+      mutex.acquire('report:daily', async () => {}, {
+        mode: Modes.wait(),
+        signal: cancel.signal,
+      }),
+      mutex.acquire('report:daily', async () => {}, {
+        mode: Modes.skipIfBusy({ waitAtMost: 10_000, clock }),
+        signal: cancel.signal,
+      }),
+    ]);
+    const watched = watch(calls);
+    // The mutex and its store work in memory only, so after a tick each call
+    // is in the line, and the limit of the second one ends 1 ms later.
+    await clock.tick(9_999);
+    assert.equal(await inner.waiting('report:daily'), 2);
+    assert.equal(watched.now.status, 'pending');
+
+    // Act
+    cancel.abort(new Error('cancelled'));
+    await calls;
+
+    // Assert
+    assert.deepEqual(
+      signals.map((signal) => signal?.aborted),
+      [true, true],
+    );
   });
 
   test('a mode that does not pass the signal on still rejects at once, and gives back the key it gets later', async () => {

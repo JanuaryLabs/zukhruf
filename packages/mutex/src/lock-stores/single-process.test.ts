@@ -10,6 +10,7 @@ import { Mutex } from '../mutex/mutex.ts';
 import { label, longKey } from '../testing/contract/keys.ts';
 import { strictlyIncreases } from '../testing/strictly-increases.ts';
 import * as dockerEngine from '../testing/subjects/docker-engine.ts';
+import * as lockFile from '../testing/subjects/lock-file.ts';
 import * as memory from '../testing/subjects/memory.ts';
 import * as mysql from '../testing/subjects/mysql.ts';
 import * as postgres from '../testing/subjects/postgres.ts';
@@ -116,8 +117,8 @@ describe('Single-process mutex with MemoryStore', () => {
   });
 });
 
-// The stores that name a lock by a digest of the key. The digest is one code
-// for all of them, so the lone surrogate has one row.
+// The digest of the key is one code for all of the stores that name a lock by
+// it, so the lone surrogate and the letter case have one row of them.
 // The rows run one after another: with every row at once, the server-backed
 // rows time out on CI's 4-processor runner (#6567).
 describe('Resource names', () => {
@@ -128,6 +129,9 @@ describe('Resource names', () => {
           [subject, `${longKey.slice(1)}1`, `${longKey.slice(1)}2`] as const,
       ),
       [postgres.subject, 'report-\uD800', 'report-�'] as const,
+      // Two codes name a lock from a key: the digest, and the file name of the stores on disk.
+      [postgres.subject, 'Sync', 'sync'] as const,
+      [lockFile.subject, 'Sync', 'sync'] as const,
     ],
     ([store, held, other]) =>
       test(`${store.name}: resource names ${label(held)} and ${label(other)} are separate locks`, async (t) => {
@@ -151,7 +155,7 @@ describe('Resource names', () => {
             mode: Modes.skipIfBusy(),
           });
 
-          // Assert: names that differ only near their end, or only in a lone surrogate, do not share a lock.
+          // Assert: names that differ only near their end, in a lone surrogate or in letter case do not share a lock.
           assert.deepEqual(
             result,
             { acquired: true, value: 'ran' },

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { readFile, readdir, writeFile } from 'node:fs/promises';
+import { chmod, readFile, readdir, writeFile } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 
@@ -42,7 +42,7 @@ const stores = [
 
 type Store = (typeof stores)[number];
 
-const ticketQueue = stores[1];
+const [lockFile, ticketQueue] = stores;
 
 /**
  * A caller in its own process that asks for the key, waiting as long as it
@@ -86,6 +86,49 @@ const ticketsIn = (queue: string) => {
     return 0;
   }
 };
+
+// TicketQueueFileStore and SqliteStore release with the same code.
+test(
+  'LockFileStore: a holder whose release cannot remove its record frees the key anyway',
+  {
+    skip:
+      process.platform === 'win32'
+        ? 'Windows has no read-only directories'
+        : false,
+  },
+  async (t) => {
+    // Arrange: a holder in another process holds the key, then the
+    // directory turns read-only, so its release cannot remove the record.
+    await using directory = await new TemporaryFiles().directory('mutex-test-');
+    await using holder = await new NodeCommand(
+      callerSource(lockFile, directory.path),
+      { name: 'holder', env: process.env, clock: globalThis },
+    ).start({ ready: { message: 'holding' }, signal: t.signal });
+    await chmod(directory.path, 0o555);
+    try {
+      // Act
+      holder.send({ type: 'release' });
+      await holder.next(
+        ({ type }) => type === 'release failed' || type === 'released',
+        { signal: t.signal },
+      );
+      assert.ok(
+        holder.messages.some((message) => message.type === 'release failed'),
+        'The release must fail while the directory is read-only',
+      );
+    } finally {
+      await chmod(directory.path, 0o755);
+    }
+
+    // Assert: the holder's process lives on, but it holds nothing any more.
+    const result = await new Mutex(lockFile.create(directory.path)).acquire(
+      'product-42',
+      async () => 'got it',
+      { signal: t.signal },
+    );
+    assert.equal(result, 'got it');
+  },
+);
 
 // TicketQueueFileStore judges the caller of a record with the same code.
 test('LockFileStore: a lock record without a presence file fails the acquire with both file names', async (t) => {

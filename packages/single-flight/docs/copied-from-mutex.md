@@ -87,6 +87,20 @@ Why: a coordinator process can also lead a flight. When it lands the flight and 
 
 As in the mutex, the server closes itself when its term is lost. A second `close` then does not wait for the connections of the first `close` (`c142572`, after the mutex's `5ac2a20`). Thus the disposal of a single flight can end before an old connection sent a `landed` answer. The election of a single flight never takes a term from a coordinator that runs, so this cannot occur with `SqliteElection`.
 
+## Tests copied
+
+Two test files test the copies above. Each one is a copy of a mutex test file, so a fix to a test goes into both files too.
+
+**`lock-stores/socket/socket-connection.test.ts` → `connection/socket-connection.test.ts`.**
+Only the import paths and the prefix of the Windows pipe differ.
+The test "a line that is not JSON closes the connection, and a send after it fails with ConnectionClosedError" is a copy too (backlog #4984). Only the prefix of the temporary folder and the prefix of the Windows pipe differ.
+The test "a message that JSON cannot encode throws its TypeError at the send, writes nothing, and the next message arrives" is a copy too (backlog #6336). Only the prefix of the temporary folder and the prefix of the Windows pipe differ.
+The tests "an empty line between two messages gives no message, and the connection stays open", "a null line is a message, and the message after it arrives" and "a message cut across two writes of the peer arrives once, whole" are copies too (backlog #9490). Only the prefix of the temporary folder and the prefix of the Windows pipe differ.
+The tests "a send after the peer ended its side fails with ConnectionClosedError" and "the sends that wait when the peer closes with unread bytes fail with ConnectionClosedError" are copies too (backlog #9980). Only the prefix of the temporary folder and the prefix of the Windows pipe differ.
+
+**`lock-stores/socket/electing-connector.test.ts` → `connection/electing-connector.test.ts`.**
+The tests use `flightElection` and `flight.sock`, and give no `connected` callback. The names say coordinator, not leader. Each `readline` interface on a peer of a stand-in server has an `error` listener, as the other tests of this package have. One test is only here: "a connect outlasts a coordinator that keeps its term and hangs up on each hello, for as long as that lasts". Each subscriber of the `net.client.socket` channel counts a socket only when `getTestContext()` is its own test, in both files, because the tests of a file run at the same time (backlog #6308).
+
 ## Test helpers copied
 
 The tests start real processes, so this package also copies two helpers from `packages/mutex/src/testing`. It is not part of the package: the build leaves `src/testing` out. The stand-in servers of both packages' tests are a `Server` of `@zukhruf/net` on a `PipeEndpoint` since backlog #6078, so `testing/stand-in-server.ts` is no longer a copy.

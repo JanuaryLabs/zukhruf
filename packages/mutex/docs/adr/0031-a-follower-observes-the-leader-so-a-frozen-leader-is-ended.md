@@ -1,6 +1,6 @@
 # A follower observes the leader, so a frozen leader is ended
 
-Tests changed on 2026-12-29 (#11961): the tests of a leader that froze before its server listened, of a leader that leaves after the welcome or before its answer, and of a process that lost its try are deleted. The tests of a leader frozen past its lease duration and of a killed leader stay.
+Tests changed on 2026-12-29 (#11961): the test of a leader that froze before its server listened is deleted. The tests of a leader frozen past its lease duration and of a killed leader stay, and those of a leader that leaves after the welcome or before its answer, and of a process that lost its try, are in `electing-connector.test.ts`.
 
 Superseded in part on 2026-11-23 (#5265) for the grace window in its consequences. A holder now reasserts its keys in the recovery of the new leader, which waits for each recorded session until that session sends its marker, stops, or misses its own `leaseDuration`. Thus the back-off no longer has to be shorter than a window, and `leaseDuration` also gives the silence that a new leader accepts from a session during its recovery ([ADR 0033](./0033-a-new-leader-grants-nothing-until-each-recorded-session-reasserted-its-keys-stopped-or-missed-its-lease.md)).
 
