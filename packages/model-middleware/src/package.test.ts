@@ -158,7 +158,7 @@ test('a consumer imports each subpath by its package name, the package declares 
       'dataloader',
     ],
     peerDependencies: {
-      '@opentelemetry/api': '^1.9.0',
+      '@opentelemetry/api': '^1.10.0',
     },
     peerDependenciesMeta: {
       '@opentelemetry/api': { optional: true },

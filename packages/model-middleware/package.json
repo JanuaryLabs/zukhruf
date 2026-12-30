@@ -80,7 +80,7 @@
     "dataloader": "^2.2.3"
   },
   "peerDependencies": {
-    "@opentelemetry/api": "^1.9.0"
+    "@opentelemetry/api": "^1.10.0"
   },
   "peerDependenciesMeta": {
     "@opentelemetry/api": {
@@ -90,8 +90,8 @@
   "devDependencies": {
     "@openrouter/ai-sdk-provider": "3.1.0",
     "@opentelemetry/api": "^1.10.0",
-    "@opentelemetry/context-async-hooks": "^3.1.2",
-    "@opentelemetry/sdk-trace": "^3.1.2",
+    "@opentelemetry/context-async-hooks": "^3.2.0",
+    "@opentelemetry/sdk-trace": "^3.2.0",
     "@testrig/parameterized": "^0.1.2",
     "@types/mssql": "^12.3.2",
     "@types/pg": "^8.23.1",

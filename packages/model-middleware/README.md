@@ -851,7 +851,7 @@ await generateText({
 
 The events take the shape of the AI SDK's speech events: an image is its `byteLength` and its `mediaType`, never its bytes. The prompt, the input images and the provider metadata are passed unless `recordInputs` or `recordOutputs` is `false`, as the AI SDK's telemetry does: `recordInputs: false` blanks the prompt, the provider options and the input images, and either one drops the provider metadata and gives `onError` the error `AI SDK operation failed` in place of the model's own. `isEnabled: false` calls no hook. A hook that throws is ignored, and the hooks of all integrations run at once.
 
-`imageOpenTelemetryMiddleware` of `@zukhruf/model-middleware/opentelemetry` writes one `generate_content {model}` span of kind CLIENT for each model call, after the [OpenTelemetry GenAI semantic conventions](https://github.com/open-telemetry/semantic-conventions-genai). It needs `@opentelemetry/api` `^1.9.0`, an optional peer that the root of the package never loads. The model call runs in the span's context, so the span of its HTTP request is a child of the image span, and the image span is a child of the active span. It reads no environment variable.
+`imageOpenTelemetryMiddleware` of `@zukhruf/model-middleware/opentelemetry` writes one `generate_content {model}` span of kind CLIENT for each model call, after the [OpenTelemetry GenAI semantic conventions](https://github.com/open-telemetry/semantic-conventions-genai). It needs `@opentelemetry/api` `^1.10.0`, an optional peer that the root of the package never loads. The model call runs in the span's context, so the span of its HTTP request is a child of the image span, and the image span is a child of the active span. It reads no environment variable.
 
 ```sh
 npm install @zukhruf/model-middleware ai @opentelemetry/api
@@ -1653,7 +1653,7 @@ function unavailableTranscriptionModel(
   options: UnavailableModelOptions,
 ): TranscriptionModelV4; // with doGenerateFromUrl and doStream
 
-// @zukhruf/model-middleware/opentelemetry (needs @opentelemetry/api ^1.9.0)
+// @zukhruf/model-middleware/opentelemetry (needs @opentelemetry/api ^1.10.0)
 // One 'generate_content {model}' CLIENT span for each image model call.
 type ImageOpenTelemetryOptions = {
   readonly tracer?: Tracer; // default trace.getTracer('@zukhruf/model-middleware')
