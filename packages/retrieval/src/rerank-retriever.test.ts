@@ -7,13 +7,12 @@ import type { RerankingModel } from 'ai';
 import { Latch } from '@zukhruf/async';
 
 import {
-  HostRetrieverUnavailableError,
   RerankRetriever,
   type Rescored,
   type RetrieveOptions,
-  type RetrieverUnavailableError,
   type ScoredPassage,
   type StoredPassage,
+  type UnavailableError,
 } from './index.ts';
 import { aloneAndPostprocessed } from './testing/alone-and-postprocessed.ts';
 import { LiveRetriever } from './testing/live-retriever.ts';
@@ -22,6 +21,7 @@ import {
   RecordingRetriever,
 } from './testing/recording-retriever.ts';
 import { settledThisTurn } from './testing/settled-this-turn.ts';
+import { SourceRefusedError } from './testing/source-refused-error.ts';
 import { stopsWhenReleased } from './testing/stops-when-released.ts';
 import { refusesUntypedQuery } from './testing/untyped-query.ts';
 
@@ -83,9 +83,10 @@ const passages = [
 
 // A host retriever that gives the scored passages above, in their order.
 const search = {
+  unavailable: [],
   retrieve: async () => ({
     passages,
-    failures: new Map<string, RetrieverUnavailableError>(),
+    failures: new Map<string, UnavailableError>(),
   }),
 };
 
@@ -120,6 +121,7 @@ test("the caller's abort while its retriever searches aborts the retriever's sig
   const started = new Latch();
   const rerank = new RerankRetriever({
     retriever: {
+      unavailable: [],
       retrieve: async (
         _query: string,
         options: RetrieveOptions<StoredPassage> = {},
@@ -167,6 +169,7 @@ test('an abort while its retriever runs makes no call to the reranking model, ev
   const reason = new Error('the caller left');
   const rerank = new RerankRetriever({
     retriever: {
+      unavailable: [],
       retrieve: async () => {
         controller.abort(reason);
         return search.retrieve();
@@ -307,11 +310,12 @@ test('the reranking model gets the text of each passage, not its id', async () =
   const calls: Call[] = [];
   const rerank = new RerankRetriever({
     retriever: {
+      unavailable: [],
       retrieve: async () => ({
         passages: [
           { passage: { id: 'p1', source: 'p1', text: 'beta', metadata: {} } },
         ],
-        failures: new Map<string, RetrieverUnavailableError>(),
+        failures: new Map<string, UnavailableError>(),
       }),
     },
     model: reranker(relevance, calls),
@@ -362,6 +366,7 @@ test('an empty list gives no passages and makes no call to the reranking model',
   const calls: Call[] = [];
   const rerank = new RerankRetriever({
     retriever: {
+      unavailable: [],
       retrieve: async () => ({ passages: [], failures: new Map() }),
     },
     model: reranker(relevance, calls),
@@ -378,7 +383,7 @@ test('an empty list gives no passages and makes no call to the reranking model',
 test('a list of order only comes back with a score on every passage, the relevance that the reranking model gives it, best first, and the failures of its retriever pass up unchanged', async () => {
   // Arrange: a live source that gives an order only and names one child
   // that was unavailable.
-  const unavailable = new HostRetrieverUnavailableError('HTTP 503');
+  const unavailable = new SourceRefusedError(503);
   const rerank = new RerankRetriever({
     retriever: new LiveRetriever(
       ['alpha', 'beta', 'gamma'],
@@ -441,6 +446,7 @@ test('the options of the call reach its retriever unchanged, and its abort signa
   const signals: (AbortSignal | undefined)[] = [];
   const rerank = new RerankRetriever({
     retriever: {
+      unavailable: [],
       retrieve: async (
         _query: string,
         options: RetrieveOptions<StoredPassage> = {},
@@ -585,6 +591,7 @@ void test.each(
       const rerank = around(
         new RerankRetriever({
           retriever: {
+            unavailable: [],
             retrieve: async () => ({ passages: items, failures: new Map() }),
           },
           model: reranker(relevance),

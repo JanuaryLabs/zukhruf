@@ -4,6 +4,7 @@ import { quoteIdentifier } from '@zukhruf/sql/sqlite';
 
 import type { PassageStore } from '../passage-store.ts';
 import type { Metadata, StoredPassage } from '../passage.ts';
+import type { UnavailableErrorClass } from '../unavailable-error.ts';
 import { passageRows } from './passage-rows.ts';
 
 /** The connection and the passages of a SqlitePassageStore, which the SQLite retrievers read through it. */
@@ -42,6 +43,7 @@ export function contractOf<M extends Metadata>(
 export class SqlitePassageStore<
   M extends Metadata = Metadata,
 > implements PassageStore<M> {
+  readonly unavailable: readonly UnavailableErrorClass[] = [];
   readonly #database: DatabaseSync;
   readonly #passages: string;
   readonly #metadata: (columns: Metadata) => M;

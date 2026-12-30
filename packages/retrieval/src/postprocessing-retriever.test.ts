@@ -12,7 +12,6 @@ import { install, toSql } from '@zukhruf/vectors/sqlite';
 
 import {
   Collapse,
-  HostRetrieverUnavailableError,
   MaximalMarginalRelevance,
   PostprocessingRetriever,
   type Postprocessor,
@@ -20,9 +19,9 @@ import {
   RerankRetriever,
   type RetrieveOptions,
   type Retriever,
-  type RetrieverUnavailableError,
   type ScoredPassage,
   type StoredPassage,
+  type UnavailableError,
 } from './index.ts';
 import {
   SqliteEmbeddingRetriever,
@@ -38,6 +37,7 @@ import {
 } from './testing/recording-retriever.ts';
 import { scores } from './testing/scores.ts';
 import { settledThisTurn } from './testing/settled-this-turn.ts';
+import { SourceRefusedError } from './testing/source-refused-error.ts';
 import { stopsWhenReleased } from './testing/stops-when-released.ts';
 
 // The passages and their vectors, as elt writes them. Each vector has length
@@ -131,6 +131,7 @@ test('a cutoff over a RerankRetriever cuts the scores of the reranking model, an
   // Arrange: a host's cutoff for a score whose scale it knows.
   using database = knowledge();
   const cutoff: Postprocessor<StoredPassage, ScoredPassage<StoredPassage>> = {
+    unavailable: [],
     postprocess: async (passages) =>
       passages.filter(({ score }) => score >= 0.5),
   };
@@ -170,6 +171,7 @@ test('the query and the abort signal of the call reach the retriever and each po
   const searched: (AbortSignal | undefined)[] = [];
   const seen: Seen[] = [];
   const recorder: Postprocessor<StoredPassage, ScoredPassage<StoredPassage>> = {
+    unavailable: [],
     postprocess: async (passages, query, options) => {
       seen.push({ query, abortSignal: options?.signal });
       return [...passages];
@@ -205,6 +207,7 @@ test('a retriever that needs its own field gets the query bundle unchanged, whil
     }),
     postprocessors: [
       {
+        unavailable: [],
         postprocess: async (passages, query) => {
           postprocessed.push(query);
           return [...passages];
@@ -278,9 +281,10 @@ test('with a rankWindowSize, MaximalMarginalRelevance picks from the whole windo
   using database = knowledge();
   const engine = search(database);
   const seen: RetrieveOptions<StoredPassage>[] = [];
-  const unavailable = new HostRetrieverUnavailableError('HTTP 503');
+  const unavailable = new SourceRefusedError(503);
   const retriever = new PostprocessingRetriever({
     retriever: {
+      unavailable: [],
       retrieve: async (
         query: string,
         options: RetrieveOptions<StoredPassage> = {},
@@ -319,6 +323,7 @@ test('with a rankWindowSize, MaximalMarginalRelevance picks from the whole windo
 test('a host postprocessor that gives more passages than it got still leaves the call with at most the topK of the call (ADR 0006)', async () => {
   // Arrange
   const doubling: Postprocessor = {
+    unavailable: [],
     postprocess: async (passages) => [...passages, ...passages],
   };
   const retriever = new PostprocessingRetriever({
@@ -365,7 +370,7 @@ test('a Collapse after MaximalMarginalRelevance keeps the order of its picks, no
 test('the failures of the retriever pass up unchanged, and a RerankRetriever under it gives a score to every passage of a list of order only', async () => {
   // Arrange: a live source that gives an order only and names one child
   // that was unavailable.
-  const unavailable = new HostRetrieverUnavailableError('HTTP 503');
+  const unavailable = new SourceRefusedError(503);
   const failures = new Map([['news', unavailable]]);
   const reranked = new PostprocessingRetriever({
     retriever: new RerankRetriever({
@@ -403,6 +408,7 @@ test("the caller's abort while a postprocessor runs aborts its signal with the r
     StoredPassage,
     ScoredPassage<StoredPassage>
   > = {
+    unavailable: [],
     postprocess: async (_passages, _query, options) => {
       signals.push(options?.signal);
       started.open();
@@ -454,6 +460,7 @@ test("the caller's abort while the retriever searches aborts its signal with the
   const started = new Latch();
   const retriever = new PostprocessingRetriever({
     retriever: {
+      unavailable: [],
       retrieve: async (
         _query: QueryType,
         options: RetrieveOptions<StoredPassage> = {},
@@ -522,12 +529,14 @@ test('an abort while a postprocessor runs stops the list there: the postprocesso
     retriever: new RecordingRetriever(['a']),
     postprocessors: [
       {
+        unavailable: [],
         postprocess: async (passages) => {
           controller.abort(reason);
           return [...passages];
         },
       },
       {
+        unavailable: [],
         postprocess: async (passages, query) => {
           later.push(query);
           return [...passages];
@@ -552,6 +561,7 @@ test('an abort while a postprocessor runs stops the list there: the postprocesso
 const ranked = (
   passages: readonly (readonly [id: string, source: string])[],
 ): Retriever<string, StoredPassage, ScoredPassage<StoredPassage>> => ({
+  unavailable: [],
   retrieve: async (
     _query: string,
     options: RetrieveOptions<StoredPassage> = {},
@@ -570,7 +580,7 @@ const ranked = (
         },
         score: 1 / (index + 1),
       })),
-    failures: new Map<string, RetrieverUnavailableError>(),
+    failures: new Map<string, UnavailableError>(),
   }),
 });
 

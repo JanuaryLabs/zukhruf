@@ -1,16 +1,22 @@
 import assert from 'node:assert/strict';
-import { addAbortListener } from 'node:events';
+import { addAbortListener, once } from 'node:events';
+import { createServer } from 'node:net';
 
 import { waitFor } from '@testrig/eventually';
 import { test } from '@testrig/parameterized';
 import { Postgres } from '@testrig/postgres';
-import type pg from 'pg';
+import pg from 'pg';
 
 import { NodePostgresQueryable } from '@zukhruf/sql/pg';
-import type { PostgresQueryable, PostgresRow } from '@zukhruf/sql/postgres';
+import {
+  PostgresConnectionClosedError,
+  type PostgresQueryable,
+  type PostgresRow,
+} from '@zukhruf/sql/postgres';
 
 import {
   FieldCollapse,
+  FusionRetriever,
   type GroupScore,
   InnerHits,
   type Metadata,
@@ -26,6 +32,7 @@ import {
   PostgresPassageStore,
 } from '../postgres.ts';
 import { ids } from '../testing/ids.ts';
+import { LiveRetriever } from '../testing/live-retriever.ts';
 import { RecordingMetadata } from '../testing/recording-metadata.ts';
 import { strings } from '../testing/strings.ts';
 
@@ -1828,4 +1835,38 @@ test('the grouping SQL of a keyword search states its scale, additive, which a g
   // Assert
   assert.deepEqual(ids(heads), ['a1']);
   assert.deepEqual(scales, ['additive']);
+});
+
+test('a fusion of a Postgres retriever whose server closes the connection and a live source answers with the live source, and names the first in failures with the PostgresConnectionClosedError', async () => {
+  // Arrange: a server that resets each connection.
+  await using server = createServer((socket) => {
+    socket.resetAndDestroy();
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  assert.ok(address instanceof Object);
+  const pool = new pg.Pool({ host: '127.0.0.1', port: address.port });
+  const fusion = new FusionRetriever({
+    retrievers: {
+      stored: {
+        retriever: new PgvectorKeywordRetriever({
+          matching: new AllWords(indexOver(pool)),
+        }),
+      },
+      web: { retriever: new LiveRetriever(['web-1']) },
+    },
+  });
+
+  try {
+    // Act
+    const { passages, failures } = await fusion.retrieve('rotate key');
+
+    // Assert
+    assert.deepEqual(ids(passages), ['web-1']);
+    assert.deepEqual([...failures.keys()], ['stored']);
+    assert.ok(failures.get('stored') instanceof PostgresConnectionClosedError);
+  } finally {
+    await pool.end();
+  }
 });

@@ -1,5 +1,7 @@
 # A search is composed of retrievers that wrap retrievers and a list of postprocessors
 
+Superseded in part on 2026-12-30 (#12062) for which retriever a `FusionRetriever` leaves out. The note of #5582 below says one that throws `RetrieverUnavailableError`; it is one that throws an error of a class in its own `unavailable` ([ADR 0037](./0037-a-retriever-declares-the-error-classes-that-mean-its-source-did-not-answer.md)).
+
 Superseded in part on 2026-12-02 (#6960, #6968) for what a composite does when it aborts. The 2026-11-25 note of #5587 and #5639 below says each composite rejects at once with its reason, whatever its parts do; since [ADR 0029](./0029-a-fan-out-rejects-only-when-every-search-has-settled.md) and [ADR 0030](./0030-a-call-settles-only-after-the-work-it-started-has-settled.md) every composite rejects with the signal's reason only once the work it started has settled.
 
 Superseded in part on 2026-12-01 (#5789) for `Collapse`. An engine retriever collapses in its own SQL: it holds a grouping, such as `FieldCollapse`, so `topK` counts groups. The `Collapse` postprocessor now serves only lists that no engine holds, such as a live source, a host retriever over an API or a fusion of mixed sources ([ADR 0028](./0028-field-collapsing-runs-in-the-sql-of-the-engine-and-topk-counts-groups.md)).

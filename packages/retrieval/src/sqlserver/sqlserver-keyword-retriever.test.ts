@@ -5,11 +5,14 @@ import { test } from '@testrig/parameterized';
 import { SqlServer } from '@testrig/sqlserver';
 
 import { MssqlDataSource } from '@zukhruf/sql/mssql';
+import { SqlServerDatabaseNotReachableError } from '@zukhruf/sql/sqlserver';
 
 import {
   FieldCollapse,
+  FusionRetriever,
   type GroupScore,
   InnerHits,
+  NoRetrieverAnsweredError,
   type ScoreScale,
   SumScore,
 } from '../index.ts';
@@ -22,6 +25,7 @@ import {
   SqlServerPassageStore,
 } from '../sqlserver.ts';
 import { ids } from '../testing/ids.ts';
+import { LiveRetriever } from '../testing/live-retriever.ts';
 import { RecordingMetadata } from '../testing/recording-metadata.ts';
 import { strings } from '../testing/strings.ts';
 
@@ -2218,3 +2222,64 @@ test(
     assert.deepEqual(scales, ['additive']);
   },
 );
+
+// No server listens on port 1.
+const unreachable = () =>
+  new MssqlDataSource({
+    server: '127.0.0.1',
+    port: 1,
+    user: 'sa',
+    password: 'none',
+  });
+
+test('a fusion of a SQL Server retriever whose server cannot be reached and a live source answers with the live source, and names the first in failures with the SqlServerDatabaseNotReachableError', async () => {
+  // Arrange
+  await using source = unreachable();
+  const fusion = new FusionRetriever({
+    retrievers: {
+      stored: {
+        retriever: new SqlServerKeywordRetriever({
+          matching: new ContainsAll(indexOver(source)),
+        }),
+      },
+      web: { retriever: new LiveRetriever(['web-1']) },
+    },
+  });
+
+  // Act
+  const { passages, failures } = await fusion.retrieve('rotate key');
+
+  // Assert
+  assert.deepEqual(ids(passages), ['web-1']);
+  assert.deepEqual([...failures.keys()], ['stored']);
+  assert.ok(
+    failures.get('stored') instanceof SqlServerDatabaseNotReachableError,
+  );
+});
+
+test('a fusion whose only retriever reads a SQL Server that cannot be reached throws NoRetrieverAnsweredError, with the error of the database in failures', async () => {
+  // Arrange
+  await using source = unreachable();
+  const fusion = new FusionRetriever({
+    retrievers: {
+      stored: {
+        retriever: new SqlServerKeywordRetriever({
+          matching: new ContainsAll(indexOver(source)),
+        }),
+      },
+    },
+  });
+
+  // Act
+  const outcome = fusion.retrieve('rotate key');
+
+  // Assert
+  await assert.rejects(outcome, (error) => {
+    assert.ok(error instanceof NoRetrieverAnsweredError);
+    assert.ok(
+      error.failures.get('stored') instanceof
+        SqlServerDatabaseNotReachableError,
+    );
+    return true;
+  });
+});

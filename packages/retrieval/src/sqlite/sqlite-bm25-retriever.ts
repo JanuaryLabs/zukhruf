@@ -16,6 +16,7 @@ import type { RetrieveOptions } from '../retrieve-options.ts';
 import type { Retriever } from '../retriever.ts';
 import type { ScoredPassage } from '../scored-passage.ts';
 import { where } from '../sql/where.ts';
+import type { UnavailableErrorClass } from '../unavailable-error.ts';
 import { dialect } from './dialect.ts';
 import { native, render, sqliteGroupingSql } from './grouping-sql.ts';
 import { passageRows } from './passage-rows.ts';
@@ -56,6 +57,7 @@ export class SqliteBM25Retriever<
   StoredPassage<M>,
   ItemOf<StoredPassage<M>, G>
 > {
+  readonly unavailable: readonly UnavailableErrorClass[] = [];
   readonly #match: SqliteMatch<M>;
   readonly #index: Fts5Index<M>;
   readonly #grouping:

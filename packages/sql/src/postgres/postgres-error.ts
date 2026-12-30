@@ -47,11 +47,11 @@ export class PostgresTooManyConnectionsError extends PostgresError {}
 
 /** The network or the server ended the connection under the call, or the host ended the driver's pool (Prisma kind ConnectionClosed): the server sent no SQLSTATE. */
 export class PostgresConnectionClosedError extends Error {
+  override readonly name = 'PostgresConnectionClosedError';
   override readonly cause: unknown;
 
   constructor(message: string, cause: unknown) {
     super(message, { cause });
-    this.name = new.target.name;
     this.cause = cause;
   }
 }

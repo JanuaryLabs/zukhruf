@@ -3,7 +3,7 @@ import type {
   RetrievalResult,
   RetrieveOptions,
   Retriever,
-  RetrieverUnavailableError,
+  UnavailableError,
 } from '../index.ts';
 
 /**
@@ -19,12 +19,13 @@ export class LiveRetriever<
   in out Q extends QueryType = QueryType,
 > implements Retriever<Q> {
   readonly queries: Q[] = [];
+  readonly unavailable = [];
   readonly #ids: readonly string[];
-  readonly #failures: ReadonlyMap<string, RetrieverUnavailableError>;
+  readonly #failures: ReadonlyMap<string, UnavailableError>;
 
   constructor(
     ids: readonly string[],
-    failures: ReadonlyMap<string, RetrieverUnavailableError> = new Map(),
+    failures: ReadonlyMap<string, UnavailableError> = new Map(),
   ) {
     this.#ids = ids;
     this.#failures = failures;

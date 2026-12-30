@@ -6,15 +6,20 @@ import { asksForNoPassages, callTopK, positiveInteger } from './count.ts';
 import { fusePassages } from './fuse-passages.ts';
 import type { Fusion, RankedDoc } from './fusion.ts';
 import { modelAnswer } from './model-answer.ts';
+import { ModelUnavailableError } from './model-unavailable-error.ts';
 import type { Passage } from './passage.ts';
 import { type QueryType, needOf, wordedNeed } from './query-bundle.ts';
 import { RankFusion } from './rank-fusion.ts';
 import type { RankedPassage } from './ranked-passage.ts';
 import type { RetrievalResult } from './retrieval-result.ts';
 import type { RetrieveOptions } from './retrieve-options.ts';
-import type { RetrieverUnavailableError } from './retriever-unavailable-error.ts';
 import type { Retriever } from './retriever.ts';
 import type { ScoredPassage } from './scored-passage.ts';
+import {
+  type UnavailableError,
+  type UnavailableErrorClass,
+  unavailableOf,
+} from './unavailable-error.ts';
 import { untilSettled } from './until-settled.ts';
 
 /**
@@ -43,7 +48,7 @@ import { untilSettled } from './until-settled.ts';
  * aborts during the searches, the call rejects with the signal's reason once
  * every search has settled, and while the model writes the versions, once
  * the model call has settled, and then starts no search (ADR 0029). It
- * goes on after no failed search, a `RetrieverUnavailableError` too: every
+ * goes on after no failed search, an unavailable retriever's too: every
  * search reads one retriever, so an unavailable retriever leaves nothing to
  * answer (ADR 0014). A failed call of the model is a `ModelUnavailableError`
  * (ADR 0036). An information
@@ -59,6 +64,7 @@ export class MultiQueryRetriever<
   /** The fields a doc of the fusion has besides its id: unknown for a rank fusion, `{ score: number }` for a score fusion. */
   F = unknown,
 > implements Retriever<QueryType, P, ScoredPassage<P>> {
+  readonly unavailable: readonly UnavailableErrorClass[];
   readonly #retriever: Retriever<QueryType, P, RankedPassage<P> & F>;
   readonly #model: LanguageModel;
   readonly #queryCount: number;
@@ -74,6 +80,13 @@ export class MultiQueryRetriever<
     readonly fusion?: Fusion<RankedDoc & F>;
   }) {
     this.#retriever = options.retriever;
+    this.unavailable = [
+      ...unavailableOf(
+        'The retriever of a MultiQueryRetriever',
+        options.retriever,
+      ),
+      ModelUnavailableError,
+    ];
     this.#model = options.model;
     this.#queryCount = positiveInteger('queryCount', options.queryCount ?? 4);
     this.#fusion = options.fusion ?? new RankFusion();
@@ -132,9 +145,9 @@ export class MultiQueryRetriever<
 }
 
 const firstByName = (
-  each: readonly ReadonlyMap<string, RetrieverUnavailableError>[],
-): ReadonlyMap<string, RetrieverUnavailableError> => {
-  const failures = new Map<string, RetrieverUnavailableError>();
+  each: readonly ReadonlyMap<string, UnavailableError>[],
+): ReadonlyMap<string, UnavailableError> => {
+  const failures = new Map<string, UnavailableError>();
   for (const [name, error] of each.flatMap((map) => [...map])) {
     if (!failures.has(name)) failures.set(name, error);
   }

@@ -47,6 +47,8 @@ export class Collapse<P extends Passage = StoredPassage, F extends PassageField<
     postprocess<I extends RankedPassage<PassageWithField<P, F>>>(passages: readonly I[], _query?: string, options?: {
         readonly signal?: AbortSignal;
     }): Promise<I[]>;
+    // (undocumented)
+    readonly unavailable: readonly UnavailableErrorClass[];
 }
 
 // @public
@@ -91,6 +93,8 @@ export class ContextWindow<M extends Metadata = Metadata> implements Postprocess
     postprocess<I extends RankedPassage<StoredPassage<M>>>(passages: readonly I[], _query: string, options?: {
         readonly signal?: AbortSignal;
     }): Promise<I[]>;
+    // (undocumented)
+    readonly unavailable: readonly UnavailableErrorClass[];
 }
 
 // @public
@@ -109,6 +113,8 @@ out I extends RankedPassage<P> = RankedPassage<P>> implements Retriever<Q, P, Re
     });
     // (undocumented)
     retrieve(query: Q, options?: RetrieveOptions<P>): Promise<RetrievalResult<P, Rescored<I>>>;
+    // (undocumented)
+    readonly unavailable: readonly UnavailableErrorClass[];
 }
 
 // @public
@@ -247,6 +253,8 @@ out I extends RankedPassage<P> = RankedPassage<P>> implements Retriever<Q, P, Re
     constructor(options: FusionRetrieverOptions<Q, P, F, K, I>);
     // (undocumented)
     retrieve(query: Q, options?: RetrieveOptions<P>): Promise<RetrievalResult<P, Rescored<I>>>;
+    // (undocumented)
+    readonly unavailable: readonly UnavailableErrorClass[];
 }
 
 // @public
@@ -352,16 +360,6 @@ export type HeadMembers<P extends StoredPassage, M extends MembersShape> = M ext
 };
 
 // @public
-export class HostRetrieverUnavailableError extends RetrieverUnavailableError {
-    constructor(reason: string, options?: {
-        readonly cause: unknown;
-    });
-    // (undocumented)
-    readonly name = "HostRetrieverUnavailableError";
-    readonly reason: string;
-}
-
-// @public
 export class HydeRetriever<in out P extends Passage = Passage, out I extends RankedPassage<P> = RankedPassage<P>> implements Retriever<QueryType, P, I> {
     constructor(options: {
         readonly retriever: Retriever<QueryBundle, P, I>;
@@ -369,6 +367,8 @@ export class HydeRetriever<in out P extends Passage = Passage, out I extends Ran
     });
     // (undocumented)
     retrieve(query: QueryType, options?: RetrieveOptions<P>): Promise<RetrievalResult<P, I>>;
+    // (undocumented)
+    readonly unavailable: readonly UnavailableErrorClass[];
 }
 
 // @public
@@ -393,6 +393,11 @@ export type InnerHitsOptions<F extends string, S extends ScoreScale, K extends L
     readonly size?: Z;
     readonly collapse?: CollapseLevel<F>;
 };
+
+// @public
+export const isUnavailableError: (error: unknown, source: {
+    readonly unavailable: readonly UnavailableErrorClass[];
+}) => error is UnavailableError;
 
 // @public
 export type IsUnion<T, U = T> = T extends unknown ? [U] extends [T] ? false : true : never;
@@ -433,6 +438,8 @@ export class LongContextReorder implements Postprocessor {
     postprocess<I extends RankedPassage>(passages: readonly I[], _query?: string, options?: {
         readonly signal?: AbortSignal;
     }): Promise<I[]>;
+    // (undocumented)
+    readonly unavailable: readonly UnavailableErrorClass[];
 }
 
 // @public
@@ -449,6 +456,8 @@ export class MaximalMarginalRelevance implements Postprocessor {
     postprocess<I extends RankedPassage>(passages: readonly I[], query: string, options?: {
         readonly signal?: AbortSignal;
     }): Promise<I[]>;
+    // (undocumented)
+    readonly unavailable: readonly UnavailableErrorClass[];
 }
 
 // @public
@@ -511,6 +520,8 @@ F = unknown> implements Retriever<QueryType, P, ScoredPassage<P>> {
     });
     // (undocumented)
     retrieve(query: QueryType, options?: RetrieveOptions<P>): Promise<RetrievalResult<P, ScoredPassage<P>>>;
+    // (undocumented)
+    readonly unavailable: readonly UnavailableErrorClass[];
 }
 
 // @public
@@ -518,9 +529,9 @@ export function none(): ScoreNormalizer;
 
 // @public
 export class NoRetrieverAnsweredError extends RetrieverUnavailableError {
-    constructor(failures: ReadonlyMap<string, RetrieverUnavailableError>);
+    constructor(failures: ReadonlyMap<string, UnavailableError>);
     // (undocumented)
-    readonly failures: ReadonlyMap<string, RetrieverUnavailableError>;
+    readonly failures: ReadonlyMap<string, UnavailableError>;
     // (undocumented)
     readonly name = "NoRetrieverAnsweredError";
 }
@@ -562,6 +573,7 @@ export interface PassageStore<M extends Metadata = Metadata> {
         readonly windowSize: number;
         readonly signal?: AbortSignal;
     }): Promise<StoredPassage<M>[]>;
+    readonly unavailable: readonly UnavailableErrorClass[];
 }
 
 // @public
@@ -587,6 +599,8 @@ export class PostprocessingRetriever<in Q extends QueryType = QueryType, in out 
     });
     // (undocumented)
     retrieve(query: Q, options?: RetrieveOptions<P>): Promise<RetrievalResult<P, I>>;
+    // (undocumented)
+    readonly unavailable: readonly UnavailableErrorClass[];
 }
 
 // @public
@@ -595,6 +609,7 @@ export interface Postprocessor<in out P extends Passage = Passage, in out I exte
     readonly postprocess: (passages: readonly I[], query: string, options?: {
         readonly signal?: AbortSignal;
     }) => Promise<I[]>;
+    readonly unavailable: readonly UnavailableErrorClass[];
 }
 
 // @public
@@ -651,6 +666,8 @@ out I extends RankedPassage<P> = RankedPassage<P>> implements Retriever<Q, P, Re
     });
     // (undocumented)
     retrieve(query: Q, options?: RetrieveOptions<P>): Promise<RetrievalResult<P, Rescored<I>>>;
+    // (undocumented)
+    readonly unavailable: readonly UnavailableErrorClass[];
 }
 
 // @public
@@ -664,7 +681,7 @@ export type Rescored<I extends RankedPassage> = {
 // @public
 export type RetrievalResult<P extends Passage = Passage, I extends RankedPassage<P> = RankedPassage<P>> = {
     readonly passages: readonly I[];
-    readonly failures: ReadonlyMap<string, RetrieverUnavailableError>;
+    readonly failures: ReadonlyMap<string, UnavailableError>;
 };
 
 // @public (undocumented)
@@ -679,6 +696,7 @@ export type RetrieveOptions<P extends Passage = Passage> = {
 export interface Retriever<in Q extends QueryType = QueryType, P extends Passage = Passage, out I extends RankedPassage<P> = RankedPassage<P>> {
     // (undocumented)
     readonly retrieve: (query: Q, options?: RetrieveOptions<P>) => Promise<RetrievalResult<P, I>>;
+    readonly unavailable: readonly UnavailableErrorClass[];
 }
 
 // @public
@@ -694,7 +712,7 @@ export type RetrieverNames<K extends string> = ([K] extends [never] ? {
 // @public
 export abstract class RetrieverUnavailableError extends Error {
     // (undocumented)
-    abstract readonly name: 'HostRetrieverUnavailableError' | 'ModelUnavailableError' | 'NoRetrieverAnsweredError';
+    abstract readonly name: 'ModelUnavailableError' | 'NoRetrieverAnsweredError';
 }
 
 // @public
@@ -749,6 +767,14 @@ export class SumScore implements GroupScore<'additive'> {
 }
 
 // @public
+export type UnavailableError = Error & {
+    readonly name: `${string}Error` | `${string}Exception`;
+};
+
+// @public
+export type UnavailableErrorClass = abstract new (...args: never[]) => UnavailableError;
+
+// @public
 export type Ungrouped<I extends RankedPassage> = Omit<I, 'collapse' | 'innerHits' | 'vector'> & {
     readonly vector?: readonly number[];
 };
@@ -760,6 +786,8 @@ export class UngroupRetriever<in Q extends QueryType, in out P extends StoredPas
     });
     // (undocumented)
     retrieve(query: Q, options?: RetrieveOptions<P>): Promise<RetrievalResult<P, Ungrouped<I>>>;
+    // (undocumented)
+    readonly unavailable: readonly UnavailableErrorClass[];
 }
 
 // @public

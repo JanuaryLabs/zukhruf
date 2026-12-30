@@ -28,6 +28,8 @@ export class PostgresConnectionClosedError extends Error {
     constructor(message: string, cause: unknown);
     // (undocumented)
     readonly cause: unknown;
+    // (undocumented)
+    readonly name = "PostgresConnectionClosedError";
 }
 
 // @public

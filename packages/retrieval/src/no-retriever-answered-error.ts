@@ -1,5 +1,6 @@
 import { errors } from './errors.ts';
 import { RetrieverUnavailableError } from './retriever-unavailable-error.ts';
+import type { UnavailableError } from './unavailable-error.ts';
 
 /**
  * No child of a fusion answered (ADR 0014). It is a RetrieverUnavailableError,
@@ -12,9 +13,9 @@ export class NoRetrieverAnsweredError extends RetrieverUnavailableError {
   static {
     errors.brand(this, 'NoRetrieverAnsweredError');
   }
-  readonly failures: ReadonlyMap<string, RetrieverUnavailableError>;
+  readonly failures: ReadonlyMap<string, UnavailableError>;
 
-  constructor(failures: ReadonlyMap<string, RetrieverUnavailableError>) {
+  constructor(failures: ReadonlyMap<string, UnavailableError>) {
     super(`No retriever answered: ${[...failures.keys()].join(', ')}`, {
       cause: new AggregateError([...failures.values()]),
     });

@@ -1,5 +1,6 @@
 import type { Passage } from './passage.ts';
 import type { RankedPassage } from './ranked-passage.ts';
+import type { UnavailableErrorClass } from './unavailable-error.ts';
 
 /**
  * Changes a result list after the search: it cuts, diversifies, groups,
@@ -23,4 +24,10 @@ export interface Postprocessor<
     query: string,
     options?: { readonly signal?: AbortSignal },
   ) => Promise<I[]>;
+  /**
+   * The error classes that mean "what this postprocessor calls did not
+   * answer", empty when no error does. A `PostprocessingRetriever` lists them
+   * beside those of its retriever, so a fusion goes on without it (ADR 0037).
+   */
+  readonly unavailable: readonly UnavailableErrorClass[];
 }

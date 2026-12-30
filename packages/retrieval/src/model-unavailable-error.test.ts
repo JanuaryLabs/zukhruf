@@ -104,6 +104,7 @@ function engine(model: EmbeddingModel) {
 
 /** A live source that gives a vector too, which MaximalMarginalRelevance needs. */
 const web: Retriever = {
+  unavailable: [],
   retrieve: async () => ({
     passages: [
       {
@@ -280,6 +281,37 @@ void test.each(
       assert.deepEqual(failure.cause.failure, kind);
     }),
 );
+
+test('a host postprocessor that calls a model through MaximalMarginalRelevance and does not declare ModelUnavailableError rejects the fusion', async () => {
+  // Arrange
+  const diversity = new MaximalMarginalRelevance({
+    model: embedding(),
+    topK: 1,
+  });
+  const fusion = new FusionRetriever({
+    retrievers: {
+      model: {
+        retriever: new PostprocessingRetriever({
+          retriever: web,
+          postprocessors: [
+            {
+              unavailable: [],
+              postprocess: (passages, query) =>
+                diversity.postprocess(passages, query),
+            },
+          ],
+        }),
+      },
+      words: { retriever: new LiveRetriever(['w1']) },
+    },
+  });
+
+  // Act
+  const error = await rejection(fusion.retrieve(QUERY));
+
+  // Assert
+  assert.ok(error instanceof ModelUnavailableError);
+});
 
 test('report of @zukhruf/errors gives the reason once and no stack, since a person can fix it, for the retriever alone and for a fusion of it only', async () => {
   // Arrange

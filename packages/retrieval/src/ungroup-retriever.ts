@@ -5,6 +5,10 @@ import type { RankedPassage } from './ranked-passage.ts';
 import type { RetrievalResult } from './retrieval-result.ts';
 import type { RetrieveOptions } from './retrieve-options.ts';
 import type { Retriever } from './retriever.ts';
+import {
+  type UnavailableErrorClass,
+  unavailableOf,
+} from './unavailable-error.ts';
 
 /** An item of a grouping: a head, with its groups and, under an `InnerHits`, its members. */
 export type GroupedPassage<P extends StoredPassage> = RankedPassage<P> & {
@@ -39,10 +43,15 @@ export class UngroupRetriever<
   in out P extends StoredPassage,
   out I extends GroupedPassage<P>,
 > implements Retriever<Q, P, Ungrouped<I>> {
+  readonly unavailable: readonly UnavailableErrorClass[];
   readonly #retriever: Retriever<Q, P, I>;
 
   constructor(options: { readonly retriever: Retriever<Q, P, I> }) {
     this.#retriever = options.retriever;
+    this.unavailable = unavailableOf(
+      'The retriever of an UngroupRetriever',
+      options.retriever,
+    );
   }
 
   async retrieve(

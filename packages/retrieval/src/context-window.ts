@@ -4,6 +4,10 @@ import type { PassageStore } from './passage-store.ts';
 import type { Metadata, StoredPassage } from './passage.ts';
 import type { Postprocessor } from './postprocessor.ts';
 import type { RankedPassage } from './ranked-passage.ts';
+import {
+  type UnavailableErrorClass,
+  unavailableOf,
+} from './unavailable-error.ts';
 
 /**
  * Widens each passage to its window: the passages of its source from
@@ -27,6 +31,7 @@ import type { RankedPassage } from './ranked-passage.ts';
 export class ContextWindow<
   M extends Metadata = Metadata,
 > implements Postprocessor<StoredPassage<M>> {
+  readonly unavailable: readonly UnavailableErrorClass[];
   readonly #store: PassageStore<M>;
   readonly #windowSize: number;
 
@@ -35,6 +40,10 @@ export class ContextWindow<
     /** How many passages before and after: 3 when absent, as Haystack's `window_size`. */
     readonly windowSize?: number;
   }) {
+    this.unavailable = unavailableOf(
+      'The store of a ContextWindow',
+      options.store,
+    );
     this.#store = options.store;
     this.#windowSize = positiveInteger('windowSize', options.windowSize ?? 3);
   }

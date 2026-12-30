@@ -309,6 +309,7 @@ export interface PassageStore<M extends Metadata = Metadata> {
         readonly windowSize: number;
         readonly signal?: AbortSignal;
     }): Promise<StoredPassage<M>[]>;
+    readonly unavailable: readonly UnavailableErrorClass[];
 }
 
 // @public
@@ -338,7 +339,7 @@ export type Rescored<I extends RankedPassage> = {
 // @public
 export type RetrievalResult<P extends Passage = Passage, I extends RankedPassage<P> = RankedPassage<P>> = {
     readonly passages: readonly I[];
-    readonly failures: ReadonlyMap<string, RetrieverUnavailableError>;
+    readonly failures: ReadonlyMap<string, UnavailableError>;
 };
 
 // @public (undocumented)
@@ -353,12 +354,7 @@ export type RetrieveOptions<P extends Passage = Passage> = {
 export interface Retriever<in Q extends QueryType = QueryType, P extends Passage = Passage, out I extends RankedPassage<P> = RankedPassage<P>> {
     // (undocumented)
     readonly retrieve: (query: Q, options?: RetrieveOptions<P>) => Promise<RetrievalResult<P, I>>;
-}
-
-// @public
-export abstract class RetrieverUnavailableError extends Error {
-    // (undocumented)
-    abstract readonly name: 'HostRetrieverUnavailableError' | 'ModelUnavailableError' | 'NoRetrieverAnsweredError';
+    readonly unavailable: readonly UnavailableErrorClass[];
 }
 
 // @public
@@ -384,6 +380,8 @@ export class SqlServerEmbeddingRetriever<in out M extends Metadata = Metadata, G
     retrieve(query: QueryType, options?: RetrieveOptions<StoredPassage<M>>): Promise<RetrievalResult<StoredPassage<M>, ItemOf<StoredPassage<M>, G>>>;
     // (undocumented)
     retrieveMany(queries: readonly QueryType[], options?: RetrieveOptions<StoredPassage<M>>): Promise<RetrievalResult<StoredPassage<M>, ItemOf<StoredPassage<M>, G>>[]>;
+    // (undocumented)
+    readonly unavailable: readonly UnavailableErrorClass[];
 }
 
 // @public
@@ -408,6 +406,8 @@ export class SqlServerKeywordRetriever<in out M extends Metadata = Metadata, G e
     });
     // (undocumented)
     retrieve(query: QueryType, options?: RetrieveOptions<StoredPassage<M>>): Promise<RetrievalResult<StoredPassage<M>, ItemOf<StoredPassage<M>, G>>>;
+    // (undocumented)
+    readonly unavailable: readonly UnavailableErrorClass[];
 }
 
 // @public
@@ -436,6 +436,8 @@ export class SqlServerPassageStore<M extends Metadata = Metadata> implements Pas
         readonly windowSize: number;
         readonly signal?: AbortSignal;
     }): Promise<StoredPassage<M>[]>;
+    // (undocumented)
+    readonly unavailable: readonly UnavailableErrorClass[];
 }
 
 // @public
@@ -466,6 +468,14 @@ export type StoredPassage<M extends Metadata = Metadata> = Passage<M> & {
     readonly start: number;
     readonly end: number;
 };
+
+// @public
+export type UnavailableError = Error & {
+    readonly name: `${string}Error` | `${string}Exception`;
+};
+
+// @public
+export type UnavailableErrorClass = abstract new (...args: never[]) => UnavailableError;
 
 // (No @packageDocumentation comment for this package)
 

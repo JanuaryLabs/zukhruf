@@ -1,6 +1,6 @@
 import type { Passage } from './passage.ts';
 import type { RankedPassage } from './ranked-passage.ts';
-import type { RetrieverUnavailableError } from './retriever-unavailable-error.ts';
+import type { UnavailableError } from './unavailable-error.ts';
 
 /**
  * What a retrieve call gives: the passages, best first, and each child that
@@ -15,5 +15,5 @@ export type RetrievalResult<
   I extends RankedPassage<P> = RankedPassage<P>,
 > = {
   readonly passages: readonly I[];
-  readonly failures: ReadonlyMap<string, RetrieverUnavailableError>;
+  readonly failures: ReadonlyMap<string, UnavailableError>;
 };

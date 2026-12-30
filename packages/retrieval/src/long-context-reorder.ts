@@ -1,5 +1,6 @@
 import type { Postprocessor } from './postprocessor.ts';
 import type { RankedPassage } from './ranked-passage.ts';
+import type { UnavailableErrorClass } from './unavailable-error.ts';
 
 /**
  * Puts the best passages at the two ends of the list and the worst in the
@@ -14,6 +15,8 @@ import type { RankedPassage } from './ranked-passage.ts';
  * longer sorted by them.
  */
 export class LongContextReorder implements Postprocessor {
+  readonly unavailable: readonly UnavailableErrorClass[] = [];
+
   async postprocess<I extends RankedPassage>(
     passages: readonly I[],
     _query?: string,

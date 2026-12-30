@@ -34,6 +34,9 @@ export type { KeywordQuery, QueryBundle, QueryType } from './query-bundle.ts';
 export type { RankedPassage } from './ranked-passage.ts';
 export type { RetrievalResult } from './retrieval-result.ts';
 export type { RetrieveOptions } from './retrieve-options.ts';
-export type { RetrieverUnavailableError } from './retriever-unavailable-error.ts';
 export type { Retriever } from './retriever.ts';
 export type { Rescored, ScoredPassage } from './scored-passage.ts';
+export type {
+  UnavailableError,
+  UnavailableErrorClass,
+} from './unavailable-error.ts';

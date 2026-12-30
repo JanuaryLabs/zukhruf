@@ -645,14 +645,15 @@ Under `max()`, `d2` gets 0.6, the 0.3 of `trials` times its weight 2, which is m
 
 The retrievers run at once, and the call answers with the retrievers that answered ([ADR 0014](./docs/adr/0014-a-retrieve-call-answers-with-the-retrievers-that-answered-and-names-those-that-were-unavailable.md)):
 
-- **A retriever that throws a `RetrieverUnavailableError` is left out**, and `failures` names it, as Elasticsearch's `skip_unavailable` skips a cluster. A host adapter throws `HostRetrieverUnavailableError(reason, { cause })`, one of that family, when its source cannot answer: HTTP 503 or 429, a timeout of its own, a refusal.
-- **A retriever whose model call failed is left out too.** Each class that calls a model rejects with `ModelUnavailableError`, a `RetrieverUnavailableError`, when the call is refused or gets no answer, when it has no key and when the provider does not know the model ([ADR 0036](./docs/adr/0036-a-failed-model-call-makes-the-retriever-that-made-it-unavailable.md)). So a hybrid search answers by words while the embedding service is down. Read `failures`, and tell the user what is missing.
+- **A retriever that throws an error of a class in its `unavailable` list is left out**, and `failures` holds that error by the retriever's name, as Elasticsearch's `skip_unavailable` skips a cluster. A host's retriever lists the host's own classes, for HTTP 503 or 429, a timeout of its own or a refusal, and an empty list when no error means it ([Name the errors of your own source](#name-the-errors-of-your-own-source), [ADR 0037](./docs/adr/0037-a-retriever-declares-the-error-classes-that-mean-its-source-did-not-answer.md)).
+- **An engine retriever whose database did not answer is left out too.** On SQL Server it lists `SqlServerDatabaseNotReachableError` and `SqlServerConnectionClosedError` of `@zukhruf/sql/sqlserver`, and on Postgres `PostgresConnectionClosedError` of `@zukhruf/sql/postgres`. A Postgres that a connect does not reach gives the driver's own error, which rejects the call. When every retriever reads the database that is down, the call throws `NoRetrieverAnsweredError` with each error in `failures`.
+- **A retriever whose model call failed is left out too.** Each class that calls a model rejects with `ModelUnavailableError`, which it lists in `unavailable`, when the call is refused or gets no answer, when it has no key and when the provider does not know the model ([ADR 0036](./docs/adr/0036-a-failed-model-call-makes-the-retriever-that-made-it-unavailable.md)). So a hybrid search answers by words while the embedding service is down. Read `failures`, and tell the user what is missing.
 - **A fusion inside a fusion names its failures by path**: `literature:pubmed` is the retriever `pubmed` of the retriever `literature`, as Elasticsearch writes `cluster:index`. So a name holds no `:`.
-- **When no retriever answered, the call throws `NoRetrieverAnsweredError`.** It is a `RetrieverUnavailableError`, so a fusion that got no answer is an unavailable retriever of the fusion above it. An empty list would read as "nothing found".
+- **When no retriever answered, the call throws `NoRetrieverAnsweredError`.** A fusion lists it in `unavailable`, so a fusion that got no answer is an unavailable retriever of the fusion above it. An empty list would read as "nothing found".
 - **Any other error is a bug.** It aborts the signal of every other retriever, with the error as the reason, as Go's `errgroup.WithContext` cancels with its cause, and the call rejects with it when every other retriever has settled ([ADR 0029](./docs/adr/0029-a-fan-out-rejects-only-when-every-search-has-settled.md)).
 - **When the caller aborts, the call rejects with the signal's reason when every retriever has settled.** A retriever that ignores its signal keeps the call pending until it ends; the [recipe](./docs/recipes/make-your-own-retriever-store-or-session-stop-when-the-signal-aborts.md) makes a retriever of your own stop on the signal.
 
-`MultiQueryRetriever` asks a language model for `queryCount` other versions of the query, 4 when absent. It searches the query and each version, and fuses the lists as the inputs `query`, `version 1` … `version n`, each with a weight of 1, with `new RankFusion()` when it has no `fusion` ([ADR 0008](./docs/adr/0008-a-search-is-composed-of-retrievers-that-wrap-retrievers-and-a-list-of-postprocessors.md)). It searches a query bundle as the caller gives it, first, and each version as a plain string, so its retriever takes a plain query ([ADR 0013](./docs/adr/0013-a-query-is-a-string-or-a-query-bundle-with-a-text-for-each-kind-of-search.md)). It gives scored passages, the fused scores, and its retriever follows the rule of `FusionRetriever`: any retriever under a `RankFusion`, a scored one under a `ScoreFusion`. The searches run at once as the retrievers of a `FusionRetriever` do: an error of one search aborts the others with the error as the reason, and on that error and on the caller's abort the call rejects when every search has settled. It goes on after no failed search, a `RetrieverUnavailableError` too: every search reads the one retriever, so the call rejects with it. A failed call of its language model rejects with `ModelUnavailableError` ([ADR 0036](./docs/adr/0036-a-failed-model-call-makes-the-retriever-that-made-it-unavailable.md)). This program continues the one above.
+`MultiQueryRetriever` asks a language model for `queryCount` other versions of the query, 4 when absent. It searches the query and each version, and fuses the lists as the inputs `query`, `version 1` … `version n`, each with a weight of 1, with `new RankFusion()` when it has no `fusion` ([ADR 0008](./docs/adr/0008-a-search-is-composed-of-retrievers-that-wrap-retrievers-and-a-list-of-postprocessors.md)). It searches a query bundle as the caller gives it, first, and each version as a plain string, so its retriever takes a plain query ([ADR 0013](./docs/adr/0013-a-query-is-a-string-or-a-query-bundle-with-a-text-for-each-kind-of-search.md)). It gives scored passages, the fused scores, and its retriever follows the rule of `FusionRetriever`: any retriever under a `RankFusion`, a scored one under a `ScoreFusion`. The searches run at once as the retrievers of a `FusionRetriever` do: an error of one search aborts the others with the error as the reason, and on that error and on the caller's abort the call rejects when every search has settled. It goes on after no failed search, an unavailable retriever's too: every search reads the one retriever, so the call rejects with it. A failed call of its language model rejects with `ModelUnavailableError` ([ADR 0036](./docs/adr/0036-a-failed-model-call-makes-the-retriever-that-made-it-unavailable.md)). This program continues the one above.
 
 ```ts
 import { MockLanguageModelV4 } from 'ai/test';
@@ -710,6 +711,85 @@ Output:
 ```
 
 `HydeRetriever { retriever, model }` asks the language model for a passage that answers the `query`, and gives that passage to the embedding search only, as `customEmbeddings: [passage]`. The `query` and the `keywords` stay, so a reranker below it still ranks against the question. Its retriever takes any query bundle: a host source that needs its own field is fused beside it, `new FusionRetriever({ retrievers: { issues: { retriever: new IssueRetriever() }, hyde: { retriever: new HydeRetriever({ retriever: embeddings, model }) } } })`, since only an embedding search reads the passage ([ADR 0013](./docs/adr/0013-a-query-is-a-string-or-a-query-bundle-with-a-text-for-each-kind-of-search.md)). The passage replaces any `customEmbeddings` of the caller, so the embedding search reads the passage alone, as LangChain's [`HydeRetriever`](https://raw.githubusercontent.com/langchain-ai/langchainjs/main/libs/langchain-classic/src/retrievers/hyde.ts) and Haystack's [HyDE recipe](https://docs.haystack.deepset.ai/docs/hypothetical-document-embeddings-hyde) do; LlamaIndex's [`HyDEQueryTransform`](https://raw.githubusercontent.com/run-llama/llama_index/main/llama-index-core/llama_index/core/indices/query/query_transform/base.py) keeps them by default (`include_original=True`). A `HydeRetriever` gives the kind of passage that its retriever gives: scored over an engine, ranked over a host's retriever of order only ([ADR 0021](./docs/adr/0021-a-retriever-says-whether-it-gives-scores-a-ranked-passage-has-none-and-a-scored-passage-always-has-one.md)).
+
+### Name the errors of your own source
+
+Every retriever has `unavailable`: the error classes that mean "this source did not answer, go on without it". Throw your own error, with the fields that its reader needs, and list its class; an abstract class stands for each of its subclasses. A retriever without the list does not compile, and neither does a list with `Error` or `TypeError`, which would hide a bug. A class in the list needs `override readonly name = '…Error'` or `'…Exception'`: without `readonly`, or set in the constructor, the name has the type `string` and the list does not compile. From JavaScript, a retriever, postprocessor or store without the list is a `TypeError` when the composite is made.
+
+```ts title="name-your-errors.ts"
+import {
+  FusionRetriever,
+  type Passage,
+  type RetrievalResult,
+  type Retriever,
+} from '@zukhruf/retrieval';
+
+class ThrottledError extends Error {
+  override readonly name = 'ThrottledError';
+  readonly retryAfter: number;
+
+  constructor(retryAfter: number) {
+    super(`The source asks to wait ${retryAfter} ms`);
+    this.retryAfter = retryAfter;
+  }
+}
+
+class Papers implements Retriever<string, Passage> {
+  readonly unavailable = [ThrottledError];
+
+  async retrieve(): Promise<RetrievalResult<Passage>> {
+    throw new ThrottledError(5000); // the source answered HTTP 429
+  }
+}
+
+const notes: Retriever<string, Passage> = {
+  unavailable: [], // no error of this source means that it did not answer
+  retrieve: async () => ({
+    passages: [
+      {
+        passage: {
+          id: 'note-1',
+          text: 'Rotate the old key.',
+          source: 'note-1',
+          metadata: {},
+        },
+      },
+    ],
+    failures: new Map(),
+  }),
+};
+
+const search = new FusionRetriever({
+  retrievers: {
+    papers: { retriever: new Papers() },
+    notes: { retriever: notes },
+  },
+});
+const { passages, failures } = await search.retrieve('rotate the old key');
+console.log(passages.map(({ passage }) => passage.id));
+for (const [name, error] of failures) {
+  if (error instanceof ThrottledError)
+    console.log(`${name}: ask again in ${error.retryAfter} ms`);
+}
+```
+
+Output:
+
+```
+[ 'note-1' ]
+papers: ask again in 5000 ms
+```
+
+A retriever that calls another one lists the classes of that one too. A postprocessor and a passage store of your own have the same required list: `PostprocessingRetriever` lists the classes of its retriever and of each postprocessor, and `ContextWindow` those of its store, so a fusion leaves out a retriever whose postprocessor or store is down. When you run one of them yourself, `isUnavailableError(error, source)` makes the decision that a fusion makes ([ADR 0037](./docs/adr/0037-a-retriever-declares-the-error-classes-that-mean-its-source-did-not-answer.md)).
+
+When the queryable that you give an engine throws a class of your own for a database that is down, wrap the retriever and list the class there:
+
+```ts
+const keywords: Retriever<QueryType, StoredPassage> = {
+  unavailable: [...engine.unavailable, DatabaseDownError],
+  retrieve: (query, options) => engine.retrieve(query, options),
+};
+```
 
 ## Rerank and post-process the results
 
@@ -789,7 +869,7 @@ The score of each passage is the relevance of the reranking model. `RerankRetrie
 
 `MaximalMarginalRelevance` compares the vectors of the passages, so its retriever runs with `includeVectors: true`. Its `model` embeds the query, and the relevance of a passage is the cosine similarity of the two vectors ([ADR 0008](./docs/adr/0008-a-search-is-composed-of-retrievers-that-wrap-retrievers-and-a-list-of-postprocessors.md), the amendment of 2026-11-23). It gives the passages in the order in which it picks them, so its list is not sorted by score, as after `LongContextReorder` ([ADR 0005](./docs/adr/0005-a-score-is-higher-for-a-better-passage.md)).
 
-A host writes its own postprocessor for its passage type and kind: `Postprocessor<P, I>`, where `I` is `RankedPassage<P>` or `ScoredPassage<P>`. A postprocessor of order only, such as a pin that adds a passage without a score, does not compile over a scored retriever, because a scored list would then hold a passage without a score. Type the retriever as `Retriever<Q, P>` first, an order only, and then it compiles. The package's postprocessors keep the kind they get, so they go over a list of either kind.
+A host writes its own postprocessor for its passage type and kind: `Postprocessor<P, I>`, where `I` is `RankedPassage<P>` or `ScoredPassage<P>`. A postprocessor of order only, such as a pin that adds a passage without a score, does not compile over a scored retriever, because a scored list would then hold a passage without a score. Type the retriever as `Retriever<Q, P>` first, an order only, and then it compiles. It lists in `unavailable` the errors that mean that a service it calls did not answer ([Name the errors of your own source](#name-the-errors-of-your-own-source)). The package's postprocessors keep the kind they get, so they go over a list of either kind.
 
 ## Rank documents by their best passage
 
@@ -1189,6 +1269,7 @@ const pages = [
   'Rotate the old key, then move each token to the new key.',
 ];
 const web: Retriever<string, Passage> = {
+  unavailable: [], // no error of this source means that it did not answer
   retrieve: async () => ({
     passages: pages.map((text, index) => ({
       passage: {
@@ -1259,6 +1340,7 @@ import { PostprocessingRetriever } from '@zukhruf/retrieval';
 // The web search above, now giving the first topK pages, as the page size of
 // a search API does.
 const paged: Retriever<string, Passage> = {
+  unavailable: web.unavailable,
   retrieve: async (query, options = {}) => {
     const { passages, failures } = await web.retrieve(query);
     return { passages: passages.slice(0, options.topK ?? 10), failures };
@@ -1281,6 +1363,7 @@ const screened = new PostprocessingRetriever({
   rankWindowSize: 4,
   postprocessors: [
     {
+      unavailable: [], // it calls nothing that can be down
       postprocess: async (passages) =>
         passages.filter(({ passage }) => passage.id !== 'web-2'),
     },
@@ -1323,6 +1406,7 @@ type CollapsedHit = RankedPassage<Passage> & {
   };
 };
 const handbook: Retriever<string, Passage, CollapsedHit> = {
+  unavailable: [],
   retrieve: async () => ({
     passages: [
       {
@@ -1425,6 +1509,7 @@ console.log(
 type IssueQueryBundle = QueryBundle & { readonly jql: string };
 type Issue = Passage<z.infer<typeof Doc>>;
 class IssueRetriever implements Retriever<IssueQueryBundle, Issue> {
+  readonly unavailable = []; // no error of this source means that it did not answer
   async retrieve(
     query: IssueQueryBundle,
     options: RetrieveOptions<Issue> = {},
@@ -1553,9 +1638,8 @@ The queryables of `@zukhruf/sql` cancel the query on the server when the signal 
 | `DimensionMismatchError` (`@zukhruf/vectors`) | The query vector has other dimensions than the stored vectors, after the model call. `expected` and `actual`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `VectorMissingError`                          | `MaximalMarginalRelevance` gets a passage without a vector: the call did not ask for vectors. `passageId`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `PassageGapError`                             | `ContextWindow` gets a window whose passages leave a gap in their source: the writer of the contract broke it. `source`, and `start` and `end` of the gap                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| `ModelUnavailableError`                       | A model call of an embedding retriever, a reranker, `HydeRetriever`, `MultiQueryRetriever` or `MaximalMarginalRelevance` failed. The message says why, and `cause` is the `ModelCallError` of `@zukhruf/model-middleware/calls`, whose `failure` gives the kind. It is a `RetrieverUnavailableError`, so a fusion leaves the retriever out                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `HostRetrieverUnavailableError`               | A host adapter throws it when its source cannot answer. `reason` is what the host gave, such as `HTTP 503`. It is a `RetrieverUnavailableError`, so a fusion leaves the retriever out                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `NoRetrieverAnsweredError`                    | No retriever of a `FusionRetriever` answered: each threw a `RetrieverUnavailableError`. `failures` names each, by path when nested, and the cause is an `AggregateError` of them. It is a `RetrieverUnavailableError`, so the fusion above leaves it out                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `ModelUnavailableError`                       | A model call of an embedding retriever, a reranker, `HydeRetriever`, `MultiQueryRetriever` or `MaximalMarginalRelevance` failed. The message says why, and `cause` is the `ModelCallError` of `@zukhruf/model-middleware/calls`, whose `failure` gives the kind. Each of them lists it in `unavailable`, so a fusion leaves the retriever out                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `NoRetrieverAnsweredError`                    | No retriever of a `FusionRetriever` answered: each threw an error that it lists in `unavailable`. `failures` names each, by path when nested, and the cause is an `AggregateError` of them. A fusion lists it in `unavailable`, so the fusion above leaves it out                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `ApproximateSearchUnavailableError`           | SQL Server refused the SQL of `ApproximateSearch`, as SQL Server 2025 does: the engine has no DiskANN vector index of version 3. The cause is the engine's `SqlServerError` 102 near `APPROXIMATE`, the first error of the statement. Use `ExactSearch` there                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `RangeError`                                  | An option out of its range: on the Postgres path, a schema, table or column name over 63 bytes in UTF-8, a `metadata.<column>` filter key included (Postgres would cut it short); on the SQLite path, a table or column name that holds a NUL, a `metadata.<column>` filter key included (`quoteIdentifier` of `@zukhruf/sql/sqlite`); a `FusionRetriever` of no retriever or with a name that holds `:`; a `rankWindowSize` of `FusionRetriever`, `RerankRetriever`, `EmbeddingRerankRetriever` or `PostprocessingRetriever` that is not a positive integer, when it is made, or that is smaller than the `topK` of the call, before any retriever or model is called; a `queryCount`, `topK` of MMR or `windowSize` that is not a positive integer; a `lambda` outside 0 to 1; a `topN` of `RerankRetriever` or `EmbeddingRerankRetriever` that is not a positive integer; a `scoreThreshold` of an embedding retriever, of `RerankRetriever` or of `EmbeddingRerankRetriever` that is not a finite number; a weight of a fusion input or of a `FusionRetriever` entry that is not a finite number of 0 or more (the message names the input or the retriever), or weights of which none is above 0; a `k` of `reciprocalRank` that is not an integer of 1 or more; a `k1` of `SqliteBM25Retriever` that is not a finite number of 0 or more, or a `b` outside 0 to 1; a `scored` of a host `SqliteMatch` that is not a whole number of 1 or more, or a weight of its hits that is not a finite number of 0 or more, before any statement; a `topK` of a call that is not a whole number of 0 or more (a negative, 2.5, NaN, Infinity), to any retriever, before any statement, retriever or model call; an information need that is empty or white space only, to `EmbeddingRerankRetriever`, `RerankRetriever`, `HydeRetriever`, `MultiQueryRetriever` or `MaximalMarginalRelevance`, before any retriever or model call |
 | `TypeError`                                   | A filter field that is not a passage field or `metadata.<column>`, an `in` or `not in` value that is not an array, or a stored model identity that is not of the form `provider/model (n dimensions)`. A score that is not finite (NaN or an infinity): in an input of `ScoreFusion` (the message names the id and its input), from a normalizer (the id and its input) or a combination (the id and the inputs that hold it) of either fusion, or from the model of `RerankRetriever`; a cosine similarity that is not finite in `EmbeddingRerankRetriever`, as from a zero vector (the message names the passage). A host fusion in a `FusionRetriever` or a `MultiQueryRetriever` that gives an id of no input. A `SqliteKeywordIndex` over a connection that does not allow extensions: open it with `allowExtension: true` (the `cause` has the code `ERR_INVALID_STATE` of `node:sqlite`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
@@ -1671,8 +1755,12 @@ type RetrievalResult<
   I extends RankedPassage<P> = RankedPassage<P>, // the item of the list
 > = {
   readonly passages: readonly I[]; // best first
-  readonly failures: ReadonlyMap<string, RetrieverUnavailableError>; // by name; empty when none failed (ADR 0014)
+  readonly failures: ReadonlyMap<string, UnavailableError>; // by name; empty when none failed (ADR 0014)
 };
+type UnavailableError = Error & {
+  readonly name: `${string}Error` | `${string}Exception`;
+}; // of the host or of the package
+type UnavailableErrorClass = abstract new (...args: never[]) => UnavailableError; // Error and TypeError do not fit
 
 // The stored fields of P and metadata.<key> of its metadata, with their types.
 type StoredField = 'source' | 'seq' | 'start' | 'end';
@@ -1739,7 +1827,17 @@ interface Retriever<
     query: Q,
     options?: RetrieveOptions<P>,
   ) => Promise<RetrievalResult<P, I>>;
+  // The errors that mean "this source did not answer" (ADR 0037). A composite
+  // gives those of its retriever, and ModelUnavailableError when it calls a
+  // model; a PostprocessingRetriever adds those of its postprocessors, and a
+  // FusionRetriever gives NoRetrieverAnsweredError.
+  readonly unavailable: readonly UnavailableErrorClass[];
 } // a scored retriever is a ranked one; a ranked retriever is not a scored one
+// Whether the retriever, postprocessor or store lists the class of the error, for a caller that runs it itself.
+function isUnavailableError(
+  error: unknown,
+  source: { readonly unavailable: readonly UnavailableErrorClass[] },
+): error is UnavailableError;
 interface BatchRetriever<
   P extends Passage = Passage,
   I extends RankedPassage<P> = RankedPassage<P>,
@@ -1890,6 +1988,7 @@ interface Postprocessor<
     query: string, // the query of the query bundle
     options?: { readonly signal?: AbortSignal },
   ) => Promise<I[]>;
+  readonly unavailable: readonly UnavailableErrorClass[]; // the errors that mean that what it calls did not answer
 }
 class PostprocessingRetriever<
   in Q extends QueryType = QueryType,
@@ -2048,6 +2147,7 @@ class Collapse<
   ): Promise<I[]>;
 }
 class LongContextReorder implements Postprocessor {}
+// Its unavailable is that of its store.
 class ContextWindow<M extends Metadata = Metadata> implements Postprocessor<
   StoredPassage<M>
 > {
@@ -2068,6 +2168,7 @@ interface PassageStore<M extends Metadata = Metadata> {
     readonly windowSize: number;
     readonly signal?: AbortSignal;
   }): Promise<StoredPassage<M>[]>;
+  readonly unavailable: readonly UnavailableErrorClass[]; // the errors that mean that the store did not answer
 }
 
 type ModelName = Pick<ModelIdentity, 'provider' | 'modelId'>;
@@ -2091,18 +2192,11 @@ class ApproximateSearchUnavailableError extends Error {
   readonly name: 'ApproximateSearchUnavailableError';
   constructor(options: { readonly cause: unknown });
 }
-// A retriever could not answer: the family of the three classes below, never thrown itself (ADR 0014).
+// The package's own kinds of a retriever that could not answer: the family of the two classes below, never thrown itself (ADR 0014).
 abstract class RetrieverUnavailableError extends Error {
   abstract readonly name:
-    | 'HostRetrieverUnavailableError'
     | 'ModelUnavailableError'
     | 'NoRetrieverAnsweredError';
-}
-// A host adapter throws it when its source cannot answer (ADR 0014).
-class HostRetrieverUnavailableError extends RetrieverUnavailableError {
-  readonly name: 'HostRetrieverUnavailableError';
-  readonly reason: string; // such as 'HTTP 503'
-  constructor(reason: string, options?: { readonly cause: unknown });
 }
 // A model call of the package failed (ADR 0036).
 class ModelUnavailableError extends RetrieverUnavailableError {
@@ -2112,8 +2206,8 @@ class ModelUnavailableError extends RetrieverUnavailableError {
 }
 class NoRetrieverAnsweredError extends RetrieverUnavailableError {
   readonly name: 'NoRetrieverAnsweredError';
-  readonly failures: ReadonlyMap<string, RetrieverUnavailableError>; // cause: an AggregateError of them
-  constructor(failures: ReadonlyMap<string, RetrieverUnavailableError>);
+  readonly failures: ReadonlyMap<string, UnavailableError>; // cause: an AggregateError of them
+  constructor(failures: ReadonlyMap<string, UnavailableError>);
 }
 
 // Each engine entry also exports, as types only, every type of
@@ -2417,13 +2511,13 @@ class SqlServerKeywordRetriever<
 - [ADR 0005](./docs/adr/0005-a-score-is-higher-for-a-better-passage.md): a score is higher for a better passage (superseded in part by ADR 0016, ADR 0019, ADR 0021 and ADR 0034).
 - [ADR 0006](./docs/adr/0006-a-retriever-gives-10-passages-when-the-caller-gives-no-topk.md): a retriever gives 10 passages when the caller gives no topK.
 - [ADR 0007](./docs/adr/0007-reciprocal-rank-fusion-is-the-default-fusion-with-k-60-and-ranks-from-1.md): reciprocal rank fusion is the default fusion, with k 60 and ranks from 1 (superseded in part by ADR 0014, ADR 0016, ADR 0020 and ADR 0023, amended by ADR 0024).
-- [ADR 0008](./docs/adr/0008-a-search-is-composed-of-retrievers-that-wrap-retrievers-and-a-list-of-postprocessors.md): a search is composed of retrievers that wrap retrievers and a list of postprocessors (superseded in part by ADR 0013, ADR 0014, ADR 0016, ADR 0017, ADR 0019, ADR 0020, ADR 0021 and ADR 0023).
+- [ADR 0008](./docs/adr/0008-a-search-is-composed-of-retrievers-that-wrap-retrievers-and-a-list-of-postprocessors.md): a search is composed of retrievers that wrap retrievers and a list of postprocessors (superseded in part by ADR 0013, ADR 0014, ADR 0016, ADR 0017, ADR 0019, ADR 0020, ADR 0021, ADR 0023 and ADR 0037).
 - [ADR 0009](./docs/adr/0009-a-filter-has-the-shape-of-haystacks-filters.md): a filter has the shape of Haystack's filters (superseded in part by ADR 0015).
 - [ADR 0010](./docs/adr/0010-an-embedding-retriever-refuses-a-query-model-whose-identity-differs-from-the-stored-vectors.md): an embedding retriever refuses a query model whose identity differs from the stored vectors.
 - [ADR 0011](./docs/adr/0011-the-package-is-in-the-base-layer.md): the package is in the base layer (superseded in part by ADR 0020, amended by ADR 0036).
 - [ADR 0012](./docs/adr/0012-the-package-is-zukhruf-retrieval-and-its-port-is-retriever-with-retrieve-after-go.md): the package is @zukhruf/retrieval, and its port is Retriever with retrieve, after Go.
 - [ADR 0013](./docs/adr/0013-a-query-is-a-string-or-a-query-bundle-with-a-text-for-each-kind-of-search.md): a query is a string or a query bundle, with a text for each kind of search (superseded in part by ADR 0015, ADR 0018, ADR 0020 and ADR 0021).
-- [ADR 0014](./docs/adr/0014-a-retrieve-call-answers-with-the-retrievers-that-answered-and-names-those-that-were-unavailable.md): a retrieve call answers with the retrievers that answered and names those that were unavailable (superseded in part by ADR 0020, ADR 0029 and ADR 0036).
+- [ADR 0014](./docs/adr/0014-a-retrieve-call-answers-with-the-retrievers-that-answered-and-names-those-that-were-unavailable.md): a retrieve call answers with the retrievers that answered and names those that were unavailable (superseded in part by ADR 0020, ADR 0029, ADR 0036 and ADR 0037).
 - [ADR 0015](./docs/adr/0015-a-passage-is-typed-by-its-metadata-and-only-a-stored-passage-has-source-seq-start-and-end.md): a passage is typed by its metadata, and only a stored passage has source, seq, start and end (superseded in part by ADR 0020, ADR 0021, ADR 0031 and ADR 0033).
 - [ADR 0016](./docs/adr/0016-a-scored-passage-may-have-no-score-and-a-list-is-in-the-retrievers-order.md): a scored passage may have no score, and a list is in the retriever's order (superseded by ADR 0021).
 - [ADR 0017](./docs/adr/0017-every-async-port-takes-an-optional-abort-signal-and-a-composite-rejects-at-once-when-it-aborts.md): every async port takes an optional abort signal, and a composite rejects at once when it aborts (superseded in part by ADR 0021, ADR 0029 and ADR 0030).
@@ -2438,14 +2532,15 @@ class SqlServerKeywordRetriever<
 - [ADR 0026](./docs/adr/0026-the-sql-server-embedding-retriever-holds-a-vector-search-exact-or-approximate.md): the SQL Server embedding retriever holds a vector search, exact or approximate.
 - [ADR 0027](./docs/adr/0027-a-keyword-retriever-holds-a-match-of-its-engine-over-its-keyword-index.md): a keyword retriever holds a match of its engine over its keyword index (superseded in part by ADR 0028 and ADR 0034).
 - [ADR 0028](./docs/adr/0028-field-collapsing-runs-in-the-sql-of-the-engine-and-topk-counts-groups.md): field collapsing runs in the SQL of the engine, and topK counts groups.
-- [ADR 0029](./docs/adr/0029-a-fan-out-rejects-only-when-every-search-has-settled.md): a fan-out rejects only when every search has settled (superseded in part by ADR 0030).
+- [ADR 0029](./docs/adr/0029-a-fan-out-rejects-only-when-every-search-has-settled.md): a fan-out rejects only when every search has settled (superseded in part by ADR 0030 and ADR 0037).
 - [ADR 0030](./docs/adr/0030-a-call-settles-only-after-the-work-it-started-has-settled.md): a call settles only after the work it started has settled.
 - [ADR 0031](./docs/adr/0031-every-passage-carries-the-document-it-comes-from-as-its-source.md): every passage carries the document it comes from, as its source.
 - [ADR 0032](./docs/adr/0032-the-sqlite-embedding-retriever-holds-a-vector-search-in-sql-or-in-memory.md): the SQLite embedding retriever holds a vector search, in SQL or in memory.
 - [ADR 0033](./docs/adr/0033-a-collapse-checks-its-field-by-a-constraint-of-postprocess-so-a-generic-composition-holds-one.md): a Collapse checks its field by a constraint of postprocess, so a generic composition holds one.
 - [ADR 0034](./docs/adr/0034-the-sqlite-keyword-retriever-scores-with-lucenes-bm25-through-a-native-fts5-function-and-takes-k1-and-b.md): the SQLite keyword retriever scores with Lucene's BM25 through a native FTS5 function, and takes k1 and b (superseded in part by ADR 0035).
 - [ADR 0035](./docs/adr/0035-a-sqlite-match-states-per-column-weights-and-retrieval-bm25-applies-them-as-fts5-does.md): a SQLite match states per-column weights, and retrieval_bm25 applies them as FTS5 does.
-- [ADR 0036](./docs/adr/0036-a-failed-model-call-makes-the-retriever-that-made-it-unavailable.md): a failed model call makes the retriever that made it unavailable.
+- [ADR 0036](./docs/adr/0036-a-failed-model-call-makes-the-retriever-that-made-it-unavailable.md): a failed model call makes the retriever that made it unavailable (superseded in part by ADR 0037).
+- [ADR 0037](./docs/adr/0037-a-retriever-declares-the-error-classes-that-mean-its-source-did-not-answer.md): a retriever declares the error classes that mean its source did not answer.
 
 ## Development
 

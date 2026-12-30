@@ -6,8 +6,10 @@ import {
 
 import type { PassageStore } from '../passage-store.ts';
 import type { Metadata, StoredPassage } from '../passage.ts';
+import type { UnavailableErrorClass } from '../unavailable-error.ts';
 import { bind } from './bind.ts';
 import { passage, passageJson } from './passage-row.ts';
+import { postgresUnavailable } from './postgres-unavailable.ts';
 
 /** The connection and the relations of a PostgresPassageStore, which the Postgres retrievers read through it. */
 export type PostgresContract<M extends Metadata> = {
@@ -48,6 +50,7 @@ export function contractOf<M extends Metadata>(
 export class PostgresPassageStore<
   M extends Metadata = Metadata,
 > implements PassageStore<M> {
+  readonly unavailable: readonly UnavailableErrorClass[] = postgresUnavailable;
   readonly #queryable: Pick<PostgresQueryable, 'query'>;
   readonly #schema: string | undefined;
   readonly #passages: string;

@@ -3,11 +3,14 @@ import type { EmbeddingModel } from 'ai';
 import type { BatchRetriever } from '../batch-retriever.ts';
 import type { GroupKeys, Grouping, Head, ItemOf } from '../grouping.ts';
 import { IdentityCheckedSearch } from '../identity-checked-search.ts';
+import { ModelUnavailableError } from '../model-unavailable-error.ts';
 import type { Metadata, StoredPassage } from '../passage.ts';
 import type { QueryType } from '../query-bundle.ts';
 import type { RetrievalResult } from '../retrieval-result.ts';
 import type { RetrieveOptions } from '../retrieve-options.ts';
 import type { ScoredPassage } from '../scored-passage.ts';
+import type { UnavailableErrorClass } from '../unavailable-error.ts';
+import { postgresUnavailable } from './postgres-unavailable.ts';
 import type { PostgresVectorSearch } from './postgres-vector-search.ts';
 
 /**
@@ -24,6 +27,10 @@ export class PgvectorEmbeddingRetriever<
   G extends Grouping<StoredPassage<M>, 'similarity', GroupKeys> | undefined =
     undefined,
 > implements BatchRetriever<StoredPassage<M>, ItemOf<StoredPassage<M>, G>> {
+  readonly unavailable: readonly UnavailableErrorClass[] = [
+    ...postgresUnavailable,
+    ModelUnavailableError,
+  ];
   readonly #retrieval: IdentityCheckedSearch<
     StoredPassage<M>,
     | ScoredPassage<StoredPassage<M>>

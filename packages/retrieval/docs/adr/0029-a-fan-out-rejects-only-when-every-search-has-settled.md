@@ -1,5 +1,7 @@
 # A fan-out rejects only when every search has settled
 
+Superseded in part on 2026-12-30 (#12062) for the error that is no failure of a `FusionRetriever`: not a `RetrieverUnavailableError`, but an error of a class that the retriever which threw it lists in `unavailable` ([ADR 0037](./0037-a-retriever-declares-the-error-classes-that-mean-its-source-did-not-answer.md)).
+
 Superseded in part on 2026-12-02 (#6968) for the composites and steps that call one part. `HydeRetriever`, `RerankRetriever`, `PostprocessingRetriever`, the model call of `MultiQueryRetriever` and the retriever call of `EmbeddingRerankRetriever` no longer reject at once through `untilAborted`: each awaits its work, and on the caller's abort rejects with `signal.reason` once the work has settled, so the package has one rule ([ADR 0030](./0030-a-call-settles-only-after-the-work-it-started-has-settled.md)).
 
 Status: Accepted 2026-12-02 (backlog #6960).

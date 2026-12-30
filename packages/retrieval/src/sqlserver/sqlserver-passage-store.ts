@@ -6,9 +6,11 @@ import {
 
 import type { PassageStore } from '../passage-store.ts';
 import type { Metadata, StoredPassage } from '../passage.ts';
+import type { UnavailableErrorClass } from '../unavailable-error.ts';
 import { binary } from './binary.ts';
 import { bind } from './bind.ts';
 import { passage, passageJson } from './passage-row.ts';
+import { sqlServerUnavailable } from './sqlserver-unavailable.ts';
 
 /** The connection and the relations of a SqlServerPassageStore, which the SQL Server retrievers read through it. */
 export type SqlServerContract<M extends Metadata> = {
@@ -52,6 +54,7 @@ export function contractOf<M extends Metadata>(
 export class SqlServerPassageStore<
   M extends Metadata = Metadata,
 > implements PassageStore<M> {
+  readonly unavailable: readonly UnavailableErrorClass[] = sqlServerUnavailable;
   readonly #queryable: Pick<SqlServerQueryable, 'query'>;
   readonly #schema: string | undefined;
   readonly #passages: string;

@@ -5,6 +5,7 @@ import { Vector, cosineSimilarity } from '@zukhruf/vectors';
 
 import { positiveInteger } from './count.ts';
 import { modelAnswer } from './model-answer.ts';
+import { ModelUnavailableError } from './model-unavailable-error.ts';
 import type { Passage } from './passage.ts';
 import { type QueryType, needOf, wordedNeed } from './query-bundle.ts';
 import { RankWindow } from './rank-window.ts';
@@ -14,6 +15,10 @@ import type { RetrieveOptions } from './retrieve-options.ts';
 import type { Retriever } from './retriever.ts';
 import { type ScoreThreshold, scoreThreshold } from './score-threshold.ts';
 import type { Rescored } from './scored-passage.ts';
+import {
+  type UnavailableErrorClass,
+  unavailableOf,
+} from './unavailable-error.ts';
 import { untilSettled } from './until-settled.ts';
 
 /**
@@ -65,6 +70,7 @@ export class EmbeddingRerankRetriever<
   // parameters both ways, and a host composite widened to a plain one.
   out I extends RankedPassage<P> = RankedPassage<P>,
 > implements Retriever<Q, P, Rescored<I>> {
+  readonly unavailable: readonly UnavailableErrorClass[];
   readonly #retriever: Retriever<Q, P, I>;
   readonly #model: EmbeddingModel;
   readonly #topN: number | undefined;
@@ -91,6 +97,13 @@ export class EmbeddingRerankRetriever<
     this.#threshold = scoreThreshold(options.scoreThreshold);
     this.#window = new RankWindow(options.rankWindowSize);
     this.#retriever = options.retriever;
+    this.unavailable = [
+      ...unavailableOf(
+        'The retriever of an EmbeddingRerankRetriever',
+        options.retriever,
+      ),
+      ModelUnavailableError,
+    ];
     this.#model = options.model;
     this.#topN = topN;
   }

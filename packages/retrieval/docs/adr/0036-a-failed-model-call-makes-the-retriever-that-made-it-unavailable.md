@@ -1,5 +1,7 @@
 # A failed model call makes the retriever that made it unavailable
 
+Superseded in part on 2026-12-30 (#12062) for how a fusion knows the class: each retriever that calls a model lists `ModelUnavailableError` in its `unavailable`, and the base class alone no longer leaves a retriever out ([ADR 0037](./0037-a-retriever-declares-the-error-classes-that-mean-its-source-did-not-answer.md)).
+
 Status: Accepted 2026-12-26 (backlog #6629).
 
 Decision-makers: Ezz, on the public class: "ModelUnavailableError (Recommended)", over the plain `RetrieverUnavailableError`, in a dialog of 2026-12-26; the semantic-layer session of 2026-12-26, from the evidence below, on the kinds of failure that count and on a failed rerank.

@@ -25,6 +25,7 @@ export class RecordingRetriever<
   in out Q extends QueryType = QueryType,
 > implements Retriever<Q, StoredPassage, ScoredPassage<StoredPassage>> {
   readonly queries: Q[] = [];
+  readonly unavailable = [];
   readonly #ids: readonly string[];
 
   constructor(ids: readonly string[]) {

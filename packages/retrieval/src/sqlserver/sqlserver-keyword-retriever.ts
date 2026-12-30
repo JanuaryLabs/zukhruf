@@ -14,6 +14,7 @@ import type { RetrieveOptions } from '../retrieve-options.ts';
 import type { Retriever } from '../retriever.ts';
 import type { ScoredPassage } from '../scored-passage.ts';
 import { where } from '../sql/where.ts';
+import type { UnavailableErrorClass } from '../unavailable-error.ts';
 import { binary } from './binary.ts';
 import { bind } from './bind.ts';
 import { dialect } from './dialect.ts';
@@ -21,6 +22,7 @@ import { native, render, sqlServerGroupingSql } from './grouping-sql.ts';
 import { passage, passageJson } from './passage-row.ts';
 import { type FullTextIndex, indexOf } from './sqlserver-keyword-index.ts';
 import type { SqlServerMatch } from './sqlserver-match.ts';
+import { sqlServerUnavailable } from './sqlserver-unavailable.ts';
 
 /**
  * Ranks the passages by SQL Server full-text search over the keyword index
@@ -48,6 +50,7 @@ export class SqlServerKeywordRetriever<
   StoredPassage<M>,
   ItemOf<StoredPassage<M>, G>
 > {
+  readonly unavailable: readonly UnavailableErrorClass[] = sqlServerUnavailable;
   readonly #match: SqlServerMatch<M>;
   readonly #index: FullTextIndex<M>;
   readonly #grouping:

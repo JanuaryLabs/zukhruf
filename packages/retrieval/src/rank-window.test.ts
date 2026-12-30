@@ -6,7 +6,6 @@ import type { RerankingModel } from 'ai';
 import {
   EmbeddingRerankRetriever,
   FusionRetriever,
-  HostRetrieverUnavailableError,
   PostprocessingRetriever,
   type Postprocessor,
   RerankRetriever,
@@ -16,6 +15,7 @@ import {
 import { embeddingModel } from './testing/embedding-model.ts';
 import { ids } from './testing/ids.ts';
 import { LiveRetriever } from './testing/live-retriever.ts';
+import { SourceRefusedError } from './testing/source-refused-error.ts';
 
 // The rank window of every composite that reranks or diversifies a child
 // retriever, as Elasticsearch's text_similarity_reranker and diversify
@@ -43,7 +43,7 @@ const vectors = {
   ),
 };
 
-const unavailable = new HostRetrieverUnavailableError('HTTP 503');
+const unavailable = new SourceRefusedError(503);
 
 /**
  * A host retriever of the candidates, of order only, that records the options
@@ -54,6 +54,7 @@ const source = (ids: readonly string[] = candidates, ignoringTopK = false) => {
   const seen: RetrieveOptions[] = [];
   const live = new LiveRetriever(ids, new Map([['news', unavailable]]));
   const retriever: Retriever<string> = {
+    unavailable: [],
     retrieve: async (text, options = {}) => {
       seen.push(options);
       return live.retrieve(
@@ -160,6 +161,7 @@ const composites: readonly Composite[] = [
       const ranked: string[][] = [];
       // A host postprocessor that reranks by relevance.
       const rerank: Postprocessor = {
+        unavailable: [],
         postprocess: async (passages) => {
           ranked.push(passages.map(({ passage }) => passage.id));
           return passages.toSorted(

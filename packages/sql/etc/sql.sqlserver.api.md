@@ -45,6 +45,8 @@ export class SqlServerConnectionClosedError extends Error {
     constructor(message: string, cause: unknown);
     // (undocumented)
     readonly cause: unknown;
+    // (undocumented)
+    readonly name = "SqlServerConnectionClosedError";
 }
 
 // @public
@@ -60,6 +62,8 @@ export class SqlServerDatabaseNotReachableError extends Error {
     constructor(message: string, options: Required<ErrorOptions>);
     // (undocumented)
     readonly cause: unknown;
+    // (undocumented)
+    readonly name = "SqlServerDatabaseNotReachableError";
 }
 
 // @public

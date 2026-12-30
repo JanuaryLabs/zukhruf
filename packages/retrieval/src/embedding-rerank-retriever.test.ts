@@ -8,14 +8,13 @@ import { Latch } from '@zukhruf/async';
 
 import {
   EmbeddingRerankRetriever,
-  HostRetrieverUnavailableError,
   MaximalMarginalRelevance,
   type Passage,
   PostprocessingRetriever,
   type RankedPassage,
   type Rescored,
   type RetrieveOptions,
-  type RetrieverUnavailableError,
+  type UnavailableError,
 } from './index.ts';
 import { aloneAndPostprocessed } from './testing/alone-and-postprocessed.ts';
 import { embeddingModel } from './testing/embedding-model.ts';
@@ -23,6 +22,7 @@ import { LiveRetriever } from './testing/live-retriever.ts';
 import type { EntrezQueryBundle } from './testing/recording-retriever.ts';
 import { scores } from './testing/scores.ts';
 import { settledThisTurn } from './testing/settled-this-turn.ts';
+import { SourceRefusedError } from './testing/source-refused-error.ts';
 import { stopsWhenReleased } from './testing/stops-when-released.ts';
 import { refusesUntypedQuery } from './testing/untyped-query.ts';
 
@@ -97,6 +97,7 @@ test('a vector that the retriever gives is replaced with the one the model made,
   // Arrange: the source stored a vector of another model for alpha.
   const rerank = new EmbeddingRerankRetriever({
     retriever: {
+      unavailable: [],
       retrieve: async () => ({
         passages: [
           {
@@ -110,7 +111,7 @@ test('a vector that the retriever gives is replaced with the one the model made,
             vector: [0, 0, 5],
           },
         ],
-        failures: new Map<string, RetrieverUnavailableError>(),
+        failures: new Map<string, UnavailableError>(),
       }),
     },
     model: embeddingModel(vectors),
@@ -373,6 +374,7 @@ test("the caller's abort while its retriever searches aborts the retriever's sig
   const started = new Latch();
   const rerank = new EmbeddingRerankRetriever({
     retriever: {
+      unavailable: [],
       retrieve: async (
         _query: string,
         options: RetrieveOptions = {},
@@ -421,6 +423,7 @@ test('an abort while its retriever runs makes no call to the embedding model, ev
   const source = live();
   const rerank = new EmbeddingRerankRetriever({
     retriever: {
+      unavailable: [],
       retrieve: async (query: string) => {
         controller.abort(reason);
         return source.retrieve(query);
@@ -444,13 +447,14 @@ test('the options of the call reach its retriever unchanged but for includeVecto
   // Arrange
   const seen: RetrieveOptions[] = [];
   const signals: (AbortSignal | undefined)[] = [];
-  const unavailable = new HostRetrieverUnavailableError('HTTP 503');
+  const unavailable = new SourceRefusedError(503);
   const source = new LiveRetriever(
     ['alpha', 'beta'],
     new Map([['news', unavailable]]),
   );
   const rerank = new EmbeddingRerankRetriever({
     retriever: {
+      unavailable: [],
       retrieve: async (query: string, options: RetrieveOptions = {}) => {
         seen.push(options);
         return source.retrieve(query, options);
@@ -711,6 +715,7 @@ void test.each(aloneAndPostprocessed<Rescored<Collapsed>>(), ([name, around]) =>
     const rerank = around(
       new EmbeddingRerankRetriever({
         retriever: {
+          unavailable: [],
           retrieve: async () => ({ passages: items, failures: new Map() }),
         },
         model: embeddingModel(vectors),

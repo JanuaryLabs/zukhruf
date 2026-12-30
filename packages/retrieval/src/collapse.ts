@@ -1,6 +1,7 @@
 import type { Passage, StoredPassage } from './passage.ts';
 import type { Postprocessor } from './postprocessor.ts';
 import type { RankedPassage } from './ranked-passage.ts';
+import type { UnavailableErrorClass } from './unavailable-error.ts';
 
 /**
  * A passage field or `metadata.<key>` of the passage type: the keys of
@@ -86,6 +87,7 @@ export class Collapse<
   P extends Passage = StoredPassage,
   F extends PassageField<P> = PassageField<P>,
 > implements Postprocessor<P> {
+  readonly unavailable: readonly UnavailableErrorClass[] = [];
   readonly #field: string;
   readonly #size: number;
   readonly #expandNulls: boolean;

@@ -1,4 +1,5 @@
 import type { Metadata, StoredPassage } from './passage.ts';
+import type { UnavailableErrorClass } from './unavailable-error.ts';
 
 /**
  * Reads passages of the passage contract by id, and the neighbours of a
@@ -18,4 +19,9 @@ export interface PassageStore<M extends Metadata = Metadata> {
     readonly windowSize: number;
     readonly signal?: AbortSignal;
   }): Promise<StoredPassage<M>[]>;
+  /**
+   * The error classes that mean "this store did not answer", empty when no
+   * error does. `ContextWindow` lists them as its own (ADR 0037).
+   */
+  readonly unavailable: readonly UnavailableErrorClass[];
 }

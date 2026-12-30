@@ -44,7 +44,10 @@ import {
   type ScoredPassage,
   type StoredPassage,
   SumScore,
+  type UnavailableError,
+  type UnavailableErrorClass,
   UngroupRetriever,
+  isUnavailableError,
   minMax,
   sum,
 } from '../dist/index.js';
@@ -149,6 +152,62 @@ declare const dynamic: Readonly<
 >;
 export const fromConfig = new FusionRetriever({ retrievers: dynamic });
 
+// Each retriever states which errors mean that its source did not answer (ADR
+// 0037): a host class with a name of its own, or an abstract family of them.
+abstract class SourceError extends Error {
+  abstract override readonly name: 'ThrottledError' | 'RefusedError';
+}
+class ThrottledError extends SourceError {
+  override readonly name = 'ThrottledError';
+  readonly retryAfter = 5000;
+}
+declare const retrieve: Retriever['retrieve'];
+export const declaring: Retriever = {
+  unavailable: [SourceError, ThrottledError],
+  retrieve,
+};
+export const declaringNone: Retriever = { unavailable: [], retrieve };
+export const undeclared: Retriever = { retrieve }; // TS2741
+// prettier-ignore
+export class Forgetful implements Retriever { // TS2420
+  readonly retrieve = retrieve;
+}
+export const forgetfulInFusion = new FusionRetriever({
+  // prettier-ignore
+  retrievers: { web: { retriever: { retrieve } } }, // TS2322
+});
+// So do a host's postprocessor and its passage store, which a retriever calls.
+declare const postprocess: Postprocessor['postprocess'];
+declare const reads: Pick<PassageStore, 'get' | 'neighbours'>;
+export const undeclaredScreen: Postprocessor = { postprocess }; // TS2741
+export const undeclaredStore: PassageStore = reads; // TS2741
+// Too wide: a bug would pass for a source that is down.
+export const wideError: Retriever = { unavailable: [Error], retrieve }; // TS2322
+export const wideType: Retriever = { unavailable: [TypeError], retrieve }; // TS2322
+export const wideDom: Retriever = { unavailable: [DOMException], retrieve }; // TS2322
+class LooseError extends Error {
+  override name = 'LooseError'; // without readonly, its type is string
+}
+export const wideName: Retriever = { unavailable: [LooseError], retrieve }; // TS2322
+// The errors of the AWS SDK end their names in Exception.
+declare class ThrottlingException extends Error {
+  override readonly name: 'ThrottlingException';
+}
+export const awsError: Retriever = {
+  unavailable: [ThrottlingException],
+  retrieve,
+};
+// A failure narrows by instanceof to the host's class, and a caught error by
+// isUnavailableError.
+export const waits = (failure: UnavailableError): number | undefined =>
+  failure instanceof ThrottledError ? failure.retryAfter : undefined;
+export const caught = (error: unknown): UnavailableError | undefined =>
+  isUnavailableError(error, declaring) ? error : undefined;
+declare const screen: Postprocessor;
+declare const hostStore: PassageStore;
+export const caughtByPart = (error: unknown): boolean =>
+  isUnavailableError(error, screen) || isUnavailableError(error, hostStore);
+
 // The passage type, the second parameter of the port (ADR 0015).
 type Label = { readonly setid: string; readonly year: number };
 type Year<Y> = { readonly year: Y };
@@ -164,6 +223,7 @@ declare const store: PassageStore;
 // A live source gives a passage with the id of its document as source and
 // without seq, start and end, and a passage in an order only has no score.
 export const web: Retriever<string, Passage<{ readonly url: string }>> = {
+  unavailable: [],
   retrieve: async () => ({
     passages: [
       {
@@ -306,6 +366,7 @@ const pinned: StoredPassage<Label> = {
   end: 14,
 };
 const pin: Postprocessor<StoredPassage<Label>> = {
+  unavailable: [],
   postprocess: async (passages) => [{ passage: pinned }, ...passages],
 };
 const firstList: Fusion<RankedDoc> = {
@@ -389,6 +450,7 @@ const cutoff: Postprocessor<
   StoredPassage<Label>,
   ScoredPassage<StoredPassage<Label>>
 > = {
+  unavailable: [],
   postprocess: async (passages) => passages.filter(({ score }) => score >= 0.5),
 };
 type ScoredLabels = Promise<
@@ -689,6 +751,7 @@ export class CitedFusion<
   K extends string,
   I extends RankedPassage<P>,
 > implements Retriever<Q, P, Rescored<I>> {
+  readonly unavailable: readonly UnavailableErrorClass[];
   readonly #search: Retriever<Q, P, Rescored<I>>;
   constructor(retrievers: FusionRetrieverOptions<Q, P, F, K, I>['retrievers']) {
     this.#search = new PostprocessingRetriever({
@@ -701,6 +764,7 @@ export class CitedFusion<
       ],
       rankWindowSize: 50,
     });
+    this.unavailable = this.#search.unavailable;
   }
   retrieve(query: Q): Promise<RetrievalResult<P, Rescored<I>>> {
     return this.#search.retrieve(query);

@@ -13,16 +13,15 @@ import { install, toSql } from '@zukhruf/vectors/sqlite';
 import {
   type Fusion,
   type FusionInput,
-  HostRetrieverUnavailableError,
   MultiQueryRetriever,
   type Passage,
   type QueryType,
   type RankedDoc,
   type RetrievalResult,
   type RetrieveOptions,
-  type RetrieverUnavailableError,
   ScoreFusion,
   type ScoredPassage,
+  type UnavailableError,
   max,
   minMax,
   none,
@@ -41,6 +40,7 @@ import { embeddingModel } from './testing/embedding-model.ts';
 import { writeKeywordContract } from './testing/keyword-contract.ts';
 import { RecordingRetriever } from './testing/recording-retriever.ts';
 import { scores } from './testing/scores.ts';
+import { SourceRefusedError } from './testing/source-refused-error.ts';
 import { stopsWhenReleased } from './testing/stops-when-released.ts';
 import { refusesUntypedQuery } from './testing/untyped-query.ts';
 
@@ -430,18 +430,16 @@ test('the failures of the searches merge by name, in the order of the searches, 
   // Arrange: a host fusion that names the children it could not reach; the
   // query and the second version reach no news, and the first version no
   // wiki.
-  const first = new HostRetrieverUnavailableError('news: HTTP 503');
-  const wiki = new HostRetrieverUnavailableError('wiki: HTTP 429');
-  const second = new HostRetrieverUnavailableError('news: timeout');
-  const failures = new Map<
-    string,
-    ReadonlyMap<string, RetrieverUnavailableError>
-  >([
+  const first = new SourceRefusedError(503);
+  const wiki = new SourceRefusedError(429);
+  const second = new SourceRefusedError(504);
+  const failures = new Map<string, ReadonlyMap<string, UnavailableError>>([
     ['rotate key', new Map([['news', first]])],
     ['revoke token', new Map([['wiki', wiki]])],
     ['renew certificate', new Map([['news', second]])],
   ]);
   const federation = {
+    unavailable: [],
     retrieve: async (query: QueryType): Promise<RetrievalResult> => {
       const text = typeof query === 'string' ? query : query.query;
       return {
@@ -470,15 +468,16 @@ test('the failures of the searches merge by name, in the order of the searches, 
   assert.equal(result.failures.get('news'), first);
 });
 
-test('a search that throws aborts the signal of the other searches, with the error as the reason, and the call waits until they have stopped, then rejects with it, a RetrieverUnavailableError too: every version reads one retriever (#6960)', async () => {
+test('a search that throws aborts the signal of the other searches, with the error as the reason, and the call waits until they have stopped, then rejects with it, an error that the retriever declares too: every version reads one retriever (#6960)', async () => {
   // Arrange: the last version, 'revoke token', cannot reach the source; the
   // other searches honour their signal, but stop only when released.
-  const down = new HostRetrieverUnavailableError('HTTP 503');
+  const down = new SourceRefusedError(503);
   const events: string[] = [];
   const release = new Latch();
   const signals: (AbortSignal | undefined)[] = [];
   const searching = new Latch();
   const source = {
+    unavailable: [SourceRefusedError],
     retrieve: (
       query: QueryType,
       options: RetrieveOptions = {},
@@ -537,6 +536,7 @@ test("the caller's abort aborts the signal of every search with its reason, and 
   const signals: (AbortSignal | undefined)[] = [];
   const searching = new Latch();
   const slow = {
+    unavailable: [],
     retrieve: (
       query: QueryType,
       options: RetrieveOptions = {},
@@ -728,6 +728,7 @@ test('under ScoreFusion(none, max), a passage that two searches find keeps its g
     ],
   ]);
   const engine = {
+    unavailable: [],
     retrieve: async (
       query: QueryType,
     ): Promise<RetrievalResult<Passage, ScoredPassage>> => ({
@@ -811,6 +812,7 @@ test("each fused item is the item of the first search that finds it, with every 
     ],
   ]);
   const engine = {
+    unavailable: [],
     retrieve: async (
       query: QueryType,
     ): Promise<RetrievalResult<Passage, Collapsed>> => ({

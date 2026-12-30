@@ -14,9 +14,14 @@ import { RankWindow } from './rank-window.ts';
 import type { RankedPassage } from './ranked-passage.ts';
 import type { RetrievalResult } from './retrieval-result.ts';
 import type { RetrieveOptions } from './retrieve-options.ts';
-import { RetrieverUnavailableError } from './retriever-unavailable-error.ts';
 import type { Retriever } from './retriever.ts';
 import type { Rescored } from './scored-passage.ts';
+import {
+  type UnavailableError,
+  type UnavailableErrorClass,
+  isUnavailableError,
+  unavailableOf,
+} from './unavailable-error.ts';
 
 /**
  * The names of a fusion's retrievers, as the compiler checks them: at least
@@ -144,7 +149,7 @@ type Answer<P extends Passage, I extends RankedPassage<P>, F> =
   | {
       readonly name: string;
       readonly weight: number;
-      readonly error: RetrieverUnavailableError;
+      readonly error: UnavailableError;
     };
 
 type Answered<P extends Passage, I extends RankedPassage<P>, F> = {
@@ -214,9 +219,10 @@ export type FusionRetrieverOptions<
  * MongoDB's `$scoreFusion` refuses an input pipeline that gives no score.
  *
  * The retrievers run at once, with one signal linked to the caller's (ADR
- * 0014). A retriever that throws `RetrieverUnavailableError` is left out and
- * named in `failures`, and the failures of a retriever's own result are named
- * by path, `name:inner`. When no retriever answered, the call throws
+ * 0014). A retriever that throws an error of one of its own `unavailable`
+ * classes is left out, and `failures` holds that error by the retriever's
+ * name (ADR 0037); the failures of a retriever's own result are named by
+ * path, `name:inner`. When no retriever answered, the call throws
  * `NoRetrieverAnsweredError`. Any other error aborts the signal of every
  * other retriever, with the error as the reason, and the call rejects with
  * it once every retriever has settled. A caller that aborted before the call
@@ -250,6 +256,12 @@ export class FusionRetriever<
   // parameters both ways, and a host composite widened to a plain one.
   out I extends RankedPassage<P> = RankedPassage<P>,
 > implements Retriever<Q, P, Rescored<I>> {
+  // Not the classes of the retrievers: the fusion takes each such error
+  // itself, so one that comes out of it is of a retriever that did not list
+  // its class, a bug (ADR 0037).
+  readonly unavailable: readonly UnavailableErrorClass[] = [
+    NoRetrieverAnsweredError,
+  ];
   readonly #retrievers: readonly (readonly [
     name: string,
     retriever: Retriever<Q, P, I & F>,
@@ -273,7 +285,10 @@ export class FusionRetriever<
       }
     }
     this.#retrievers = Object.entries(retrievers).map(
-      ([name, { retriever, weight = 1 }]) => [name, retriever, weight],
+      ([name, { retriever, weight = 1 }]) => {
+        unavailableOf(`The retriever ${name} of a FusionRetriever`, retriever);
+        return [name, retriever, weight];
+      },
     );
     checkWeights(
       this.#retrievers.map(([name, , weight]) => ({ name, weight })),
@@ -304,14 +319,14 @@ export class FusionRetriever<
           });
           return { name, weight, result };
         } catch (error) {
-          if (error instanceof RetrieverUnavailableError) {
+          if (isUnavailableError(error, retriever)) {
             return { name, weight, error };
           }
           throw error;
         }
       },
     );
-    const failures = new Map<string, RetrieverUnavailableError>();
+    const failures = new Map<string, UnavailableError>();
     const answered: Answered<P, I, F>[] = [];
     for (const answer of answers) {
       if ('result' in answer) {

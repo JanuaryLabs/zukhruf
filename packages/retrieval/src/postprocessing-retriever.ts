@@ -6,6 +6,10 @@ import type { RankedPassage } from './ranked-passage.ts';
 import type { RetrievalResult } from './retrieval-result.ts';
 import type { RetrieveOptions } from './retrieve-options.ts';
 import type { Retriever } from './retriever.ts';
+import {
+  type UnavailableErrorClass,
+  unavailableOf,
+} from './unavailable-error.ts';
 import { untilSettled } from './until-settled.ts';
 
 /**
@@ -46,6 +50,7 @@ export class PostprocessingRetriever<
   // `in out I`: each postprocessor takes I and gives it back.
   in out I extends RankedPassage<P> = RankedPassage<P>,
 > implements Retriever<Q, P, I> {
+  readonly unavailable: readonly UnavailableErrorClass[];
   readonly #retriever: Retriever<Q, P, I>;
   readonly #postprocessors: readonly Postprocessor<P, I>[];
   readonly #window: RankWindow;
@@ -80,6 +85,18 @@ export class PostprocessingRetriever<
         },
   ) {
     this.#retriever = options.retriever;
+    this.unavailable = [
+      ...unavailableOf(
+        'The retriever of a PostprocessingRetriever',
+        options.retriever,
+      ),
+      ...options.postprocessors.flatMap((postprocessor, index) =>
+        unavailableOf(
+          `The postprocessor ${index + 1} of a PostprocessingRetriever`,
+          postprocessor,
+        ),
+      ),
+    ];
     this.#postprocessors = options.postprocessors;
     this.#window = new RankWindow(options.rankWindowSize);
   }

@@ -1,6 +1,6 @@
 # A retrieve call answers with the retrievers that answered and names those that were unavailable
 
-Superseded in part on 2026-12-30 (#12040) for what a host adapter throws. `RetrieverUnavailableError` is an abstract family with a closed list of names, so a host can neither construct it nor add a subclass with a name of its own ([errors ADR 0005](../../../errors/docs/adr/0005-a-class-with-subclasses-is-an-abstract-family-and-only-a-leaf-is-thrown.md)). A host adapter throws `HostRetrieverUnavailableError(reason, { cause })`. The rest stands: a fusion leaves out a child that throws any error of the family, and names it.
+Superseded in part on 2026-12-30 (#12062) for what a host adapter throws and how a fusion knows it. A host adapter throws an error of its own, and its retriever lists the class in `unavailable`. A fusion leaves out a child that throws an error of its own list, and `failures` holds that error, with no wrapper. `RetrieverUnavailableError` is the closed family of the package's own kinds. The rest stands: any other error is a bug and rejects the call ([ADR 0037](./0037-a-retriever-declares-the-error-classes-that-mean-its-source-did-not-answer.md)).
 
 Superseded in part on 2026-12-26 (#6629) for "a host maps its own errors". A host still maps the errors of its own source. The package maps a failed call of a model, because it makes that call itself: the retriever rejects with `ModelUnavailableError`, a `RetrieverUnavailableError` ([ADR 0036](./0036-a-failed-model-call-makes-the-retriever-that-made-it-unavailable.md)).
 

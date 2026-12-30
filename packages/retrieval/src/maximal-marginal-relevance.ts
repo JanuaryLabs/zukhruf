@@ -4,9 +4,11 @@ import { Vector, cosineSimilarity } from '@zukhruf/vectors';
 
 import { positiveInteger } from './count.ts';
 import { modelAnswer } from './model-answer.ts';
+import { ModelUnavailableError } from './model-unavailable-error.ts';
 import type { Postprocessor } from './postprocessor.ts';
 import { wordedNeed } from './query-bundle.ts';
 import type { RankedPassage } from './ranked-passage.ts';
+import type { UnavailableErrorClass } from './unavailable-error.ts';
 import { untilSettled } from './until-settled.ts';
 import { VectorMissingError } from './vector-missing-error.ts';
 
@@ -29,6 +31,9 @@ import { VectorMissingError } from './vector-missing-error.ts';
  * (ADR 0036).
  */
 export class MaximalMarginalRelevance implements Postprocessor {
+  readonly unavailable: readonly UnavailableErrorClass[] = [
+    ModelUnavailableError,
+  ];
   readonly #model: EmbeddingModel;
   readonly #lambda: number;
   readonly #topK: number;

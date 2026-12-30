@@ -56,7 +56,6 @@ export type {
   WeightedRetriever,
 } from './fusion-retriever.ts';
 export type { FusionInput, Fusion, RankedDoc, ScoreDoc } from './fusion.ts';
-export { HostRetrieverUnavailableError } from './host-retriever-unavailable-error.ts';
 export { HydeRetriever } from './hyde-retriever.ts';
 export type { ListScores } from './list-scores.ts';
 export { LongContextReorder } from './long-context-reorder.ts';
@@ -88,6 +87,11 @@ export type { Retriever } from './retriever.ts';
 export { RetrieverUnavailableError } from './retriever-unavailable-error.ts';
 export { ScoreFusion } from './score-fusion.ts';
 export type { Rescored, ScoredPassage } from './scored-passage.ts';
+export { isUnavailableError } from './unavailable-error.ts';
+export type {
+  UnavailableError,
+  UnavailableErrorClass,
+} from './unavailable-error.ts';
 export { UngroupRetriever } from './ungroup-retriever.ts';
 export type { GroupedPassage, Ungrouped } from './ungroup-retriever.ts';
 export { VectorMissingError } from './vector-missing-error.ts';

@@ -4,6 +4,8 @@
 
 **What you need.** The port that you write, with its optional `signal`: `Retriever.retrieve(query, { signal })`, `PassageStore.get(ids, { signal })` and `neighbours({ signal })`, and the queryable's `query(sql, parameters, { signal })` ([ADR 0017](../adr/0017-every-async-port-takes-an-optional-abort-signal-and-a-composite-rejects-at-once-when-it-aborts.md)).
 
+A retriever, a store and a postprocessor of your own also list in `unavailable` the errors that mean that they did not answer ([ADR 0037](../adr/0037-a-retriever-declares-the-error-classes-that-mean-its-source-did-not-answer.md)).
+
 ## The rules
 
 1. **Pass the signal to every async call that you make.** `fetch` takes it as `signal`, and the AI SDK as `abortSignal`.
@@ -17,7 +19,17 @@ The retriever passes the signal of the call to `fetch`. It prints when its call 
 
 ```ts title="web-search.ts"
 import type { Passage, RetrievalResult, Retriever } from '@zukhruf/retrieval';
-import { HostRetrieverUnavailableError } from '@zukhruf/retrieval';
+
+/** The web search refused the call, such as with HTTP 503. */
+class WebSearchRefusedError extends Error {
+  override readonly name = 'WebSearchRefusedError';
+  readonly status: number;
+
+  constructor(status: number) {
+    super(`The web search answered HTTP ${status}`);
+    this.status = status;
+  }
+}
 
 /**
  * A host retriever over a web search. It passes the signal of the call to
@@ -25,6 +37,8 @@ import { HostRetrieverUnavailableError } from '@zukhruf/retrieval';
  * signal's reason.
  */
 export class WebSearch implements Retriever<string, Passage> {
+  // A fusion goes on without this search on these errors, and on no other.
+  readonly unavailable = [WebSearchRefusedError];
   readonly #name: string;
   readonly #url: URL;
 
@@ -42,8 +56,7 @@ export class WebSearch implements Retriever<string, Passage> {
       const url = new URL(this.#url);
       url.searchParams.set('q', query);
       const response = await fetch(url, { signal });
-      if (!response.ok)
-        throw new HostRetrieverUnavailableError(`HTTP ${response.status}`);
+      if (!response.ok) throw new WebSearchRefusedError(response.status);
       const hits = (await response.json()) as { id: string; text: string }[];
       return {
         passages: hits.slice(0, topK).map(({ id, text }) => ({

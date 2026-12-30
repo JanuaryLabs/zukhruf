@@ -3,7 +3,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 
 import { test } from '@testrig/parameterized';
-import { MockLanguageModelV4 } from 'ai/test';
+import { MockLanguageModelV4, MockRerankingModelV4 } from 'ai/test';
 
 import { Latch } from '@zukhruf/async';
 import { open } from '@zukhruf/sqlite-open';
@@ -11,25 +11,34 @@ import { Vector } from '@zukhruf/vectors';
 import { install, toSql } from '@zukhruf/vectors/sqlite';
 
 import {
+  ContextWindow,
+  EmbeddingRerankRetriever,
   FieldCollapse,
   type Fusion,
   type FusionInput,
   FusionRetriever,
-  HostRetrieverUnavailableError,
+  type GroupedPassage,
+  HydeRetriever,
   MultiQueryRetriever,
   NoRetrieverAnsweredError,
   type Passage,
+  type PassageStore,
+  PostprocessingRetriever,
+  type Postprocessor,
   type QueryType,
   RankFusion,
   type RankedDoc,
+  RerankRetriever,
   type Rescored,
   type Retriever,
   RetrieverUnavailableError,
   type ScoreDoc,
   ScoreFusion,
   type ScoredPassage,
+  type StoredPassage,
   UngroupRetriever,
   distributionBased,
+  isUnavailableError,
   max,
   minMax,
   none,
@@ -55,6 +64,7 @@ import {
   RecordingRetriever,
 } from './testing/recording-retriever.ts';
 import { scores } from './testing/scores.ts';
+import { SourceRefusedError } from './testing/source-refused-error.ts';
 import { stopsWhenReleased } from './testing/stops-when-released.ts';
 
 type Row = {
@@ -138,9 +148,10 @@ const retrievers = (
   },
 });
 
-// A host adapter whose source cannot answer throws HostRetrieverUnavailableError
-// (ADR 0014).
-const unavailable = (error: RetrieverUnavailableError): Retriever => ({
+// A host adapter whose source refuses the call throws the host's own error,
+// whose class it lists in `unavailable` (ADR 0037).
+const unavailable = (error: SourceRefusedError): Retriever => ({
+  unavailable: [SourceRefusedError],
   retrieve: () => Promise.reject(error),
 });
 
@@ -204,12 +215,10 @@ test('each retriever takes its weight in its entry, 1 when absent', async () => 
   ]);
 });
 
-test('a retriever that throws RetrieverUnavailableError is left out and named in failures, and the others still answer (#5582)', async () => {
+test('a retriever that throws an error of a class in its unavailable list is left out and named in failures, and the others still answer (#5582)', async () => {
   // Arrange
   using database = contract(rows);
-  const down = new HostRetrieverUnavailableError(
-    'web search answered HTTP 503',
-  );
+  const down = new SourceRefusedError(503);
   const retriever = new FusionRetriever({
     retrievers: {
       web: { retriever: unavailable(down) },
@@ -228,15 +237,332 @@ test('a retriever that throws RetrieverUnavailableError is left out and named in
   assert.deepEqual([...result.failures], [['web', down]]);
 });
 
-test('a RetrieverUnavailableError leaves its siblings running: a sibling that answers on a later turn keeps its signal unaborted, and its passages are in the result', async () => {
+test("failures holds the host's own error, whose fields a reader gets by instanceof, also when the retriever lists the abstract family of the error", async () => {
+  // Arrange: a host with two kinds of a source that did not answer.
+  abstract class SourceError extends Error {
+    abstract override readonly name: 'ThrottledError' | 'RefusedError';
+  }
+  class ThrottledError extends SourceError {
+    override readonly name = 'ThrottledError';
+    readonly retryAfter: number;
+    constructor(retryAfter: number) {
+      super(`The source asks to wait ${retryAfter} ms`);
+      this.retryAfter = retryAfter;
+    }
+  }
+  const throttled = new ThrottledError(5000);
+  const retriever = new FusionRetriever({
+    retrievers: {
+      pubmed: {
+        retriever: {
+          unavailable: [SourceError],
+          retrieve: () => Promise.reject(throttled),
+        },
+      },
+      web: { retriever: new LiveRetriever(['web-1']) },
+    },
+  });
+
+  // Act
+  const { passages, failures } = await retriever.retrieve('rotate key');
+
+  // Assert
+  assert.deepEqual(scores(passages), [['web-1', 1 / 61]]);
+  const failure = failures.get('pubmed');
+  assert.ok(failure instanceof ThrottledError);
+  assert.equal(failure, throttled);
+  assert.equal(failure.retryAfter, 5000);
+});
+
+test('an error that only another retriever of the fusion declares is a bug of the one that threw it, in a nested fusion too: the call rejects with it', async () => {
+  // Arrange: `forgetful` throws the error and does not list its class.
+  const down = new SourceRefusedError(503);
+  const inner = new FusionRetriever({
+    retrievers: {
+      declared: { retriever: unavailable(new SourceRefusedError(429)) },
+      forgetful: {
+        retriever: { unavailable: [], retrieve: () => Promise.reject(down) },
+      },
+    },
+  });
+  const outer = new FusionRetriever({
+    retrievers: {
+      inner: { retriever: inner },
+      web: { retriever: new LiveRetriever(['web-1']) },
+    },
+  });
+
+  // Act and Assert
+  await assert.rejects(inner.retrieve('rotate key'), (error) => error === down);
+  await assert.rejects(outer.retrieve('rotate key'), (error) => error === down);
+});
+
+/** A language model that gives a text that HyDE and multi-query can both use. */
+const writer = () =>
+  new MockLanguageModelV4({
+    doGenerate: async () => ({
+      content: [{ type: 'text', text: '{"queries":["revoke token"]}' }],
+      finishReason: { unified: 'stop', raw: 'stop' },
+      usage: {
+        inputTokens: {
+          total: 1,
+          noCache: undefined,
+          cacheRead: undefined,
+          cacheWrite: undefined,
+        },
+        outputTokens: { total: 1, text: undefined, reasoning: undefined },
+      },
+      warnings: [],
+    }),
+  });
+
+void test.each(
+  [
+    [
+      'RerankRetriever',
+      (retriever: Retriever): Retriever =>
+        new RerankRetriever({ retriever, model: new MockRerankingModelV4() }),
+    ],
+    [
+      'EmbeddingRerankRetriever',
+      (retriever: Retriever): Retriever =>
+        new EmbeddingRerankRetriever({ retriever, model: model([]) }),
+    ],
+    [
+      'PostprocessingRetriever',
+      (retriever: Retriever): Retriever =>
+        new PostprocessingRetriever({ retriever, postprocessors: [] }),
+    ],
+    [
+      'HydeRetriever',
+      (retriever: Retriever): Retriever =>
+        new HydeRetriever({ retriever, model: writer() }),
+    ],
+    [
+      'MultiQueryRetriever',
+      (retriever: Retriever): Retriever =>
+        new MultiQueryRetriever({ retriever, model: writer() }),
+    ],
+  ] as const,
+  ([name, over]) =>
+    test(`a ${name} declares the errors that its retriever declares, so a fusion leaves it out when that retriever is unavailable`, async () => {
+      // Arrange
+      const down = new SourceRefusedError(503);
+      const retriever = new FusionRetriever({
+        retrievers: {
+          composed: { retriever: over(unavailable(down)) },
+          web: { retriever: new LiveRetriever(['web-1']) },
+        },
+      });
+
+      // Act
+      const { passages, failures } = await retriever.retrieve('rotate key');
+
+      // Assert
+      assert.deepEqual(scores(passages), [['web-1', 1 / 61]]);
+      assert.deepEqual([...failures], [['composed', down]]);
+    }),
+);
+
+test('a host postprocessor whose service is down leaves its retriever out of a fusion when it declares the error, and rejects the fusion when it does not', async () => {
+  // Arrange
+  const down = new SourceRefusedError(503);
+  const screenedBy = (postprocessor: Postprocessor) =>
+    new FusionRetriever({
+      retrievers: {
+        screened: {
+          retriever: new PostprocessingRetriever({
+            retriever: new LiveRetriever(['paper-1']),
+            postprocessors: [postprocessor],
+          }),
+        },
+        web: { retriever: new LiveRetriever(['web-1']) },
+      },
+    });
+  const postprocess = () => Promise.reject(down);
+  const declared = screenedBy({
+    unavailable: [SourceRefusedError],
+    postprocess,
+  });
+  const undeclared = screenedBy({ unavailable: [], postprocess });
+
+  // Act
+  const { passages, failures } = await declared.retrieve('rotate key');
+
+  // Assert
+  assert.deepEqual(scores(passages), [['web-1', 1 / 61]]);
+  assert.deepEqual([...failures], [['screened', down]]);
+  await assert.rejects(
+    undeclared.retrieve('rotate key'),
+    (error) => error === down,
+  );
+});
+
+test('a ContextWindow declares the errors that its store declares, so a fusion leaves its retriever out when a host store is down', async () => {
+  // Arrange
+  const down = new SourceRefusedError(503);
+  const store: PassageStore = {
+    unavailable: [SourceRefusedError],
+    get: () => Promise.reject(down),
+    neighbours: () => Promise.reject(down),
+  };
+  const retriever = new FusionRetriever({
+    retrievers: {
+      widened: {
+        retriever: new PostprocessingRetriever({
+          retriever: new RecordingRetriever(['guide-1']),
+          postprocessors: [new ContextWindow({ store })],
+        }),
+      },
+      other: { retriever: new RecordingRetriever(['guide-2']) },
+    },
+  });
+
+  // Act
+  const { passages, failures } = await retriever.retrieve('rotate key');
+
+  // Assert
+  assert.deepEqual(scores(passages), [['guide-2', 1 / 61]]);
+  assert.deepEqual([...failures], [['widened', down]]);
+});
+
+test('an UngroupRetriever declares the errors that its retriever declares', async () => {
+  // Arrange
+  const down = new SourceRefusedError(503);
+  const grouped: Retriever<
+    string,
+    StoredPassage,
+    GroupedPassage<StoredPassage>
+  > = {
+    unavailable: [SourceRefusedError],
+    retrieve: () => Promise.reject(down),
+  };
+  const retriever = new FusionRetriever({
+    retrievers: {
+      composed: { retriever: new UngroupRetriever({ retriever: grouped }) },
+      web: { retriever: new LiveRetriever(['web-1']) },
+    },
+  });
+
+  // Act
+  const { failures } = await retriever.retrieve('rotate key');
+
+  // Assert
+  assert.deepEqual([...failures], [['composed', down]]);
+});
+
+// A part of a host with no types: its author never saw the compiler's word.
+const answers = async () => ({ passages: [], failures: new Map() });
+// @ts-expect-error: a retriever declares `unavailable`
+const bareRetriever: Retriever = { retrieve: answers };
+// @ts-expect-error: a retriever declares `unavailable`
+const bareGrouped: Retriever<
+  string,
+  StoredPassage,
+  GroupedPassage<StoredPassage>
+> = { retrieve: answers };
+// @ts-expect-error: a postprocessor declares `unavailable`
+const barePostprocessor: Postprocessor = { postprocess: async () => [] };
+// @ts-expect-error: a passage store declares `unavailable`
+const bareStore: PassageStore = {
+  get: async () => new Map(),
+  neighbours: async () => [],
+};
+
+void test.each(
+  [
+    [
+      'The retriever web of a FusionRetriever',
+      () =>
+        new FusionRetriever({
+          retrievers: { web: { retriever: bareRetriever } },
+        }),
+    ],
+    [
+      'The retriever of a RerankRetriever',
+      () =>
+        new RerankRetriever({
+          retriever: bareRetriever,
+          model: new MockRerankingModelV4(),
+        }),
+    ],
+    [
+      'The retriever of an EmbeddingRerankRetriever',
+      () =>
+        new EmbeddingRerankRetriever({
+          retriever: bareRetriever,
+          model: model([]),
+        }),
+    ],
+    [
+      'The retriever of a HydeRetriever',
+      () => new HydeRetriever({ retriever: bareRetriever, model: writer() }),
+    ],
+    [
+      'The retriever of a MultiQueryRetriever',
+      () =>
+        new MultiQueryRetriever({ retriever: bareRetriever, model: writer() }),
+    ],
+    [
+      'The retriever of an UngroupRetriever',
+      () => new UngroupRetriever({ retriever: bareGrouped }),
+    ],
+    [
+      'The retriever of a PostprocessingRetriever',
+      () =>
+        new PostprocessingRetriever({
+          retriever: bareRetriever,
+          postprocessors: [],
+        }),
+    ],
+    [
+      'The postprocessor 1 of a PostprocessingRetriever',
+      () =>
+        new PostprocessingRetriever({
+          retriever: new LiveRetriever([]),
+          postprocessors: [barePostprocessor],
+        }),
+    ],
+    [
+      'The store of a ContextWindow',
+      () => new ContextWindow({ store: bareStore }),
+    ],
+  ] as const,
+  ([part, construct]) =>
+    test(`${part} without a list of its unavailable errors, from a caller with no types, is a TypeError at construction that names it`, () => {
+      // Act and Assert
+      assert.throws(construct, {
+        name: 'TypeError',
+        message: `${part} has no list \`unavailable\` of the error classes that mean that it did not answer`,
+      });
+    }),
+);
+
+test('isUnavailableError tells a caller that runs a retriever itself whether that retriever declares the error', async () => {
+  // Arrange
+  const down = new SourceRefusedError(503);
+  const web = unavailable(down);
+
+  // Act
+  const error = await web.retrieve('rotate key').then(
+    () => assert.fail('the call answered'),
+    (reason: unknown) => reason,
+  );
+
+  // Assert
+  assert.equal(isUnavailableError(error, web), true);
+  assert.equal(isUnavailableError(new TypeError('a bug'), web), false);
+  assert.equal(isUnavailableError(error, new LiveRetriever([])), false);
+});
+
+test('an unavailable retriever leaves its siblings running: a sibling that answers on a later turn keeps its signal unaborted, and its passages are in the result', async () => {
   // Arrange: the sibling answers after setImmediate, when the unavailable
   // retriever has long rejected.
-  const down = new HostRetrieverUnavailableError(
-    'web search answered HTTP 503',
-  );
+  const down = new SourceRefusedError(503);
   const signals: (AbortSignal | undefined)[] = [];
   const live = new LiveRetriever(['doi-1', 'doi-2']);
   const late: Retriever = {
+    unavailable: [],
     retrieve: async (query, options = {}) => {
       signals.push(options.signal);
       await nextTurn();
@@ -265,8 +591,8 @@ test('a RetrieverUnavailableError leaves its siblings running: a sibling that an
 
 test("a nested fusion's failure beside a failure of the outer fusion: each is named, the nested one by its path, outer:inner, the outer one by its name", async () => {
   // Arrange
-  const pubmed = new HostRetrieverUnavailableError('HTTP 429');
-  const web = new HostRetrieverUnavailableError('HTTP 503');
+  const pubmed = new SourceRefusedError(429);
+  const web = new SourceRefusedError(503);
   const retriever = new FusionRetriever({
     retrievers: {
       literature: {
@@ -298,9 +624,9 @@ test("a nested fusion's failure beside a failure of the outer fusion: each is na
 test('a nested fusion names each failure by its path, outer:inner, for an inner fusion that answered in part and for one where no retriever answered', async () => {
   // Arrange
   using database = contract(rows);
-  const pubmed = new HostRetrieverUnavailableError('HTTP 429');
-  const trials = new HostRetrieverUnavailableError('timeout');
-  const preprints = new HostRetrieverUnavailableError('HTTP 503');
+  const pubmed = new SourceRefusedError(429);
+  const trials = new SourceRefusedError(504);
+  const preprints = new SourceRefusedError(503);
   const retriever = new FusionRetriever({
     retrievers: {
       literature: {
@@ -345,8 +671,8 @@ test('a nested fusion names each failure by its path, outer:inner, for an inner 
 
 test('when no retriever answered, the call throws NoRetrieverAnsweredError, a RetrieverUnavailableError that names each failure, not an empty list', async () => {
   // Arrange
-  const pubmed = new HostRetrieverUnavailableError('HTTP 429');
-  const web = new HostRetrieverUnavailableError('HTTP 503');
+  const pubmed = new SourceRefusedError(429);
+  const web = new SourceRefusedError(503);
   const retriever = new FusionRetriever({
     retrievers: {
       pubmed: { retriever: unavailable(pubmed) },
@@ -375,7 +701,7 @@ test('when no retriever answered, the call throws NoRetrieverAnsweredError, a Re
   assert.deepEqual(error.cause.errors, [pubmed, web]);
 });
 
-test('an error that is no RetrieverUnavailableError is a bug: it aborts the signal of every other retriever, with the bug as the reason, and the call waits until they have stopped, then rejects with the bug (#5588, #6960)', async () => {
+test('an error that the retriever does not declare is a bug: it aborts the signal of every other retriever, with the bug as the reason, and the call waits until they have stopped, then rejects with the bug (#5588, #6960)', async () => {
   // Arrange: the sibling honours its signal, but stops only when released.
   const bug = new TypeError(
     "Cannot read properties of undefined (reading 'id')",
@@ -387,6 +713,7 @@ test('an error that is no RetrieverUnavailableError is a bug: it aborts the sign
     retrievers: {
       slow: {
         retriever: {
+          unavailable: [],
           retrieve: (_query, options = {}) => {
             signals.push(options.signal);
             return stopsWhenReleased(options.signal, release.wait(), () => {
@@ -395,7 +722,9 @@ test('an error that is no RetrieverUnavailableError is a bug: it aborts the sign
           },
         },
       },
-      buggy: { retriever: { retrieve: () => Promise.reject(bug) } },
+      buggy: {
+        retriever: { unavailable: [], retrieve: () => Promise.reject(bug) },
+      },
     },
   });
 
@@ -429,6 +758,7 @@ test("the caller's abort aborts the signal of every retriever with its reason, a
   const release = new Latch();
   const signals: (AbortSignal | undefined)[] = [];
   const slow = (name: string): Retriever => ({
+    unavailable: [],
     retrieve: (_query, options = {}) => {
       signals.push(options.signal);
       return stopsWhenReleased(options.signal, release.wait(), () => {
@@ -801,7 +1131,7 @@ test('a live source of order only fuses beside an engine search by reciprocal ra
 
 test('a FusionRetriever whose only retriever with a weight above 0 is unavailable answers with the passages of the other retrievers, which add nothing to a score, and names the failure (#5720)', async () => {
   // Arrange
-  const down = new HostRetrieverUnavailableError('HTTP 503');
+  const down = new SourceRefusedError(503);
   const retriever = new FusionRetriever({
     retrievers: {
       kept: { retriever: new LiveRetriever(['a', 'b']), weight: 0 },
@@ -882,6 +1212,7 @@ test('a FusionRetriever takes a weight of 0 beside a weight above 0, and the ret
 const giving = (
   ...passages: readonly ScoredPassage[]
 ): Retriever<QueryType, Passage, ScoredPassage> => ({
+  unavailable: [],
   retrieve: async () => ({ passages, failures: new Map() }),
 });
 
@@ -956,7 +1287,7 @@ void test.each(
 test('a host Fusion<RankedDoc> gets one input for each retriever, named by it, with its weight, 1 when absent, and its passages as docs with their ids, and an empty input for a retriever that was unavailable; the call gives the passages in the order and with the scores of the fusion', async () => {
   // Arrange: the host fusion ranks the ids in the reverse order of their
   // first appearance.
-  const down = new HostRetrieverUnavailableError('HTTP 503');
+  const down = new SourceRefusedError(503);
   const inputs: FusionInput<RankedDoc>[] = [];
   const reversed: Fusion<RankedDoc> = {
     fuse: (given) => {
@@ -1087,6 +1418,7 @@ void test.each(
       const hosted = (
         ...items: readonly Collapsed[]
       ): Retriever<QueryType, Passage, Collapsed> => ({
+        unavailable: [],
         retrieve: async () => ({ passages: items, failures: new Map() }),
       });
       const fusion = around(
@@ -1372,10 +1704,9 @@ test('UngroupRetriever passes the failures of its retriever up unchanged (#5789)
     grouping: new FieldCollapse({ field: 'metadata.product' }),
   });
   type Head = Awaited<ReturnType<typeof meaning.retrieve>>['passages'][number];
-  const down = new HostRetrieverUnavailableError(
-    'web search answered HTTP 503',
-  );
+  const down = new SourceRefusedError(503);
   const web: Retriever<string, Head['passage'], Head> = {
+    unavailable: [SourceRefusedError],
     retrieve: () => Promise.reject(down),
   };
   const retriever = new UngroupRetriever({

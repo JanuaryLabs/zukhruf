@@ -74,11 +74,11 @@ export class SqlServerPermissionDeniedError extends SqlServerError {}
 
 /** The server or the network ended the session: SQL Server's 596, or the driver's ECONNRESET, ECLOSE, EINVALIDSTATE, ECONNCLOSED or ESOCKET. The package does not borrow again. */
 export class SqlServerConnectionClosedError extends Error {
+  override readonly name = 'SqlServerConnectionClosedError';
   override readonly cause: unknown;
 
   constructor(message: string, cause: unknown) {
     super(message, { cause });
-    this.name = new.target.name;
     this.cause = cause;
   }
 }
@@ -96,11 +96,11 @@ export class SqlServerTransactionAlreadyClosedError extends Error {
 
 /** A connect that reached no server (Prisma kind DatabaseNotReachable): the server sent no number. */
 export class SqlServerDatabaseNotReachableError extends Error {
+  override readonly name = 'SqlServerDatabaseNotReachableError';
   override readonly cause: unknown;
 
   constructor(message: string, options: Required<ErrorOptions>) {
     super(message, options);
-    this.name = new.target.name;
     this.cause = options.cause;
   }
 }

@@ -2,6 +2,7 @@ import { type LanguageModel, generateText } from 'ai';
 
 import { asksForNoPassages, callTopK } from './count.ts';
 import { modelAnswer } from './model-answer.ts';
+import { ModelUnavailableError } from './model-unavailable-error.ts';
 import type { Passage } from './passage.ts';
 import {
   type QueryBundle,
@@ -14,6 +15,10 @@ import type { RankedPassage } from './ranked-passage.ts';
 import type { RetrievalResult } from './retrieval-result.ts';
 import type { RetrieveOptions } from './retrieve-options.ts';
 import type { Retriever } from './retriever.ts';
+import {
+  type UnavailableErrorClass,
+  unavailableOf,
+} from './unavailable-error.ts';
 import { untilSettled } from './until-settled.ts';
 
 /**
@@ -45,6 +50,7 @@ export class HydeRetriever<
   in out P extends Passage = Passage,
   out I extends RankedPassage<P> = RankedPassage<P>,
 > implements Retriever<QueryType, P, I> {
+  readonly unavailable: readonly UnavailableErrorClass[];
   readonly #retriever: Retriever<QueryBundle, P, I>;
   readonly #model: LanguageModel;
 
@@ -53,6 +59,10 @@ export class HydeRetriever<
     readonly model: LanguageModel;
   }) {
     this.#retriever = options.retriever;
+    this.unavailable = [
+      ...unavailableOf('The retriever of a HydeRetriever', options.retriever),
+      ModelUnavailableError,
+    ];
     this.#model = options.model;
   }
 

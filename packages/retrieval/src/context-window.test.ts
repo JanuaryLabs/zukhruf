@@ -313,6 +313,7 @@ test("the store gets the call's signal for the window of each passage", async ()
   });
   const signals: (AbortSignal | undefined)[] = [];
   const store: PassageStore = {
+    unavailable: [],
     get: (ids, options) => stored.get(ids, options),
     neighbours: (options) => {
       signals.push(options.signal);

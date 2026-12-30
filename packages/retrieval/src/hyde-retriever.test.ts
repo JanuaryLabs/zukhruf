@@ -12,7 +12,6 @@ import { install, toSql } from '@zukhruf/vectors/sqlite';
 
 import {
   FusionRetriever,
-  HostRetrieverUnavailableError,
   HydeRetriever,
   type QueryBundle,
   RerankRetriever,
@@ -31,6 +30,7 @@ import {
   RecordingRetriever,
 } from './testing/recording-retriever.ts';
 import { settledThisTurn } from './testing/settled-this-turn.ts';
+import { SourceRefusedError } from './testing/source-refused-error.ts';
 import { stopsWhenReleased } from './testing/stops-when-released.ts';
 import { refusesUntypedQuery } from './testing/untyped-query.ts';
 
@@ -286,7 +286,7 @@ test('a failed model call rejects', async () => {
 
 test('the failures of the retriever pass up unchanged, and its list of order only keeps no score', async () => {
   // Arrange
-  const unavailable = new HostRetrieverUnavailableError('HTTP 503');
+  const unavailable = new SourceRefusedError(503);
   const live = new LiveRetriever<QueryBundle>(
     ['web-1', 'web-2'],
     new Map([['news', unavailable]]),
@@ -366,6 +366,7 @@ test('an aborted signal rejects the call with its reason and calls neither the m
   });
   const retriever = new HydeRetriever({
     retriever: {
+      unavailable: [],
       retrieve: (query: QueryBundle) => {
         searched.push(query);
         return new Promise<never>(() => {});
@@ -396,6 +397,7 @@ test("the caller's abort while the retriever searches aborts its signal with the
   const searching = new Latch();
   const retriever = new HydeRetriever({
     retriever: {
+      unavailable: [],
       retrieve: async (
         _query: QueryBundle,
         options: RetrieveOptions = {},
