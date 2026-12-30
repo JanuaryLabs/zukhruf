@@ -94,6 +94,6 @@ The token sources come from `@zukhruf/fencing`, for example `import { CounterTok
 
 - The parent saw the channel close 0.96 ms after a child got `SIGKILL`. The next waiter got the key 1.7 ms after the `SIGKILL`.
 - `src/lock-stores/processes.test.ts` runs the cross-process tests of the lock-store contract against `IpcStore`, one of their rows.
-- `src/lock-stores/ipc/ipc-store.test.ts`, `Process-tree mutex with IpcStore`: a child that waits gets `CoordinatorUnavailableError` when its parent stops.
+- `src/lock-stores/ipc/ipc-store.test.ts`, `Process-tree mutex with IpcStore`: a child that waits gets `CoordinatorUnavailableError` when its parent stops. A child whose channel closed before its first call gets the same error from `acquire`, `tryAcquire` and `isHeld`, and exits by itself.
 - `A worker or child whose token cannot be minted`: a child gets `GrantFailedError` for a failed token, takes another key, and that key is free after the child exits.
 - `src/lock-stores/queue-length.test.ts`: a caller that waits in a child counts, and leaves the count when the child is killed. The order of the line is tested with `SocketStore`, which has the same coordinator (IpcStore is a `FifoLockStore`, ADR 0041).
