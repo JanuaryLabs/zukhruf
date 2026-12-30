@@ -297,10 +297,33 @@ jobs:
         uses: $/.github/actions/setup-workspace
         with: *nx-cache-inputs
 
+      # The tests of systemd run in machines of Debian and Ubuntu. The first test
+      # that needs one else builds its image within its own limit of 300 s, and
+      # the archive of Ubuntu took 209 s for 10 MB on 2026-12-30 (#12032). Only a
+      # JavaScript action gets the token of the cache, as in sqlserver-image.
+      - name: Read the access to the cache
+        id: image-cache
+        if: contains(format(',{0},', matrix.projects), ',systemd,')
+        uses: actions/github-script@v9
+        with:
+          script: |
+            core.setSecret(process.env.ACTIONS_RUNTIME_TOKEN);
+            core.setOutput('token', process.env.ACTIONS_RUNTIME_TOKEN);
+            core.setOutput('url', process.env.ACTIONS_RESULTS_URL);
+
+      - name: Prepare the images of the systemd machines
+        if: contains(format(',{0},', matrix.projects), ',systemd,')
+        background: true
+        env:
+          ACTIONS_RUNTIME_TOKEN: ${{ steps.image-cache.outputs.token }}
+          ACTIONS_RESULTS_URL: ${{ steps.image-cache.outputs.url }}
+          ACTIONS_CACHE_SERVICE_V2: 'true'
+        run: npx nx run systemd:images
+
       - name: Prepare the SQL Server image
         uses: $/.github/actions/sqlserver-image
 
-      - name: Wait for Zig, OpenTofu, Bun and the shells
+      - name: Wait for Zig, OpenTofu, Bun, the shells and the images
         wait-all:
 
       - name: Test this machine's projects

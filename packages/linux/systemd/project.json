@@ -5,6 +5,16 @@
   "projectType": "library",
   "tags": ["layer:island", "std:base"],
   "targets": {
+    "images": {
+      "description": "Builds the image of each machine of the tests, which a test else builds within its own time limit; it needs Docker and the network.",
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "cwd": "{projectRoot}",
+        "command": "node scripts/images.ts"
+      },
+      "dependsOn": ["^build"]
+    },
     "directives": {
       "description": "Writes src/directives.generated.ts from the files of systemd that scripts/directives.ts pins, and from the systemd in the image of the tests; it needs Docker and the network.",
       "executor": "nx:run-commands",

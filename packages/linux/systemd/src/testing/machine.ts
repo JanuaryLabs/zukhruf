@@ -207,27 +207,47 @@ export async function loadUnitFiles(
   );
 }
 
-/**
- * Builds the machine of the tests on a distribution, once for an engine, and
- * gives its tag. The tag names what the image is built from, so a change of
- * the Dockerfile builds a new one.
- */
-async function machineImage(
-  testbed: DockerTestbed,
-  { base, archive }: Distribution,
-  signal: AbortSignal,
-): Promise<string> {
+/** What the image of a machine is built from, and its tag. */
+export interface ImageRecipe {
+  /** Names what the image is built from, so a change of the Dockerfile or of a distribution builds a new one. */
+  tag: string;
+  dockerfile: string;
+  buildargs: Record<string, string>;
+}
+
+export async function imageRecipe({
+  base,
+  archive,
+}: Distribution): Promise<ImageRecipe> {
   const dockerfile = await readFile(
     join(import.meta.dirname, 'Dockerfile'),
     'utf8',
   );
   const buildargs = { BASE: base, ARCHIVE: archive, NODE };
   const content = hash('sha256', JSON.stringify([dockerfile, buildargs]));
-  const tag = `zukhruf-systemd:${content.slice(0, 12)}`;
+  return {
+    tag: `zukhruf-systemd:${content.slice(0, 12)}`,
+    dockerfile,
+    buildargs,
+  };
+}
+
+/**
+ * Builds the machine of the tests on a distribution, once for an engine, and
+ * gives its tag. The build counts in the time limit of the test, and the
+ * archive of Ubuntu can need minutes, so CI runs `systemd:images` first
+ * (#12032).
+ */
+async function machineImage(
+  testbed: DockerTestbed,
+  distribution: Distribution,
+  signal: AbortSignal,
+): Promise<string> {
+  const { tag, dockerfile, buildargs } = await imageRecipe(distribution);
   await testbed.image(
     tag,
     async (docker, cancel) => {
-      await docker.images.pull(base, cancel);
+      await docker.images.pull(distribution.base, cancel);
       await docker.images.pull(NODE, cancel);
       await docker.images.build(
         { files: [{ path: 'Dockerfile', data: dockerfile }] },

@@ -2891,6 +2891,7 @@ class InvalidExpressionError extends SystemdError {
 | Command                           | What it does                                                                                                                        |
 | --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | `npx nx run systemd:test`         | Builds the package and runs its tests. It needs Docker                                                                              |
+| `npx nx run systemd:images`       | Builds the images of the test machines. Run it before the first test run on an engine, because a test counts the build in its limit |
 | `npx nx run systemd:directives`   | Writes `src/directives.generated.ts` again. It needs Docker and the network                                                         |
 | `npx nx run systemd:test-network` | Fails when that file is not what its sources give, or when a newer stable systemd gives other keys. It needs Docker and the network |
 
