@@ -63,10 +63,10 @@ The test collection, its files and its pool left this package for `packages/coll
 **The sentence of an empty id, and the text of a value in a refusal (source code).**
 
 - Places: each source is in this package, and each copy is in `packages/collections` of the [capricious repo](https://github.com/ezzabuzaid/capricious) since capricious 341362f (#11270), whose `docs/copied-code.md` records the same two:
-  - `emptyId` of `src/ranking/empty-id.ts`; the copy is in `src/empty-id.ts` there.
+  - `emptyId` of `src/ranking/empty-id.ts`; the copy is the sentence that `EmptyIdError` of `src/errors.ts` writes there, since capricious 2d19999.
   - `valueText` of `src/value-text.ts`, with the private `bigints` and `json` that it needs; the copy is in `src/value-text.ts` there.
 - Same: the sentence of `emptyId`, so that both packages refuse an empty id with the same words; and `valueText`, `bigints` and `json` with their comments.
-- Changed: the comment of the copy of `emptyId` says that ranking ADR 0029 is one of `@zukhruf/evals`. The source takes the words `a non-empty string` from `NON_EMPTY`, which the refusals of `./ranking` share, and the copy has them in its sentence. `valueText` here shows a value that has no JSON on one line (#12062); the copy breaks an object wider than 72 characters into lines, until the fix is made there too.
+- Changed: the copy of `emptyId` is no function, as the constructor of an error class writes its sentence (capricious #12047). The source takes the words `a non-empty string` from `NON_EMPTY`, which the refusals of `./ranking` share, and the copy has them in its sentence.
 - They are the only source code that is in both repositories. The rest of the test-collection code is in capricious alone since f6504c060.
 - `./ranking` exports neither: an export would serve that package alone.
 - A fix to one copy is made in both, and the commit names both files. A third place moves `emptyId` into one package (#11561). The copy of `valueText` goes when both places use the public function of `@zukhruf/errors` that #10963 asks for.
