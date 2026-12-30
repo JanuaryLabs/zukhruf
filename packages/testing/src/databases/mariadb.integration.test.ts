@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 
+import { Latency, Proxy } from '@testrig/chaos';
 import mariadb from 'mariadb';
 
-import { Latency, Proxy } from '@zukhruf/chaos';
 import { Server, TcpEndpoint } from '@zukhruf/net';
 
 import { waitFor } from '../async/wait-for.ts';

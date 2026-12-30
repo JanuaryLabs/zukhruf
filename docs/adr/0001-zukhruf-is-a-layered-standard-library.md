@@ -1,6 +1,6 @@
 # zukhruf is a layered standard library
 
-Changed on 2026-12-30 (Ezz, #9618): `parameterized-test` is no project of this workspace any more. It is `@testrig/parameterized`, from the testrig repo, and it imports nothing of zukhruf, so the tests of every layer can use it, as before. The table and the text below keep its old name.
+Changed on 2026-12-30 (Ezz, #9618): `parameterized-test` and `chaos` are no projects of this workspace any more. They are `@testrig/parameterized` and `@testrig/chaos`, from the testrig repo. The first imports nothing of zukhruf, so the tests of every layer can use it, as before. The second takes `async` and `net` from npm, so it makes no cycle in the build here. The table and the text below keep the old names.
 
 zukhruf is a standard library of small packages, in the way of the standard libraries of Go, Rust and Deno. Each package does one thing, and a project can use it alone. The packages import each other in layers. The shipped code of a layer imports only the layers below it, so a change at the top cannot break the bottom. The tools are a layer apart: only tools and test files import them.
 

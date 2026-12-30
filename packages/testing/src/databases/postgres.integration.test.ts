@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 
+import { Latency, Proxy } from '@testrig/chaos';
 import { test } from '@testrig/parameterized';
 
-import { Latency, Proxy } from '@zukhruf/chaos';
 import { Server, TcpEndpoint } from '@zukhruf/net';
 
 import { DockerTestbed } from '../docker/index.ts';

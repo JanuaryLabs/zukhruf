@@ -97,7 +97,6 @@
       "@zukhruf/async",
       "@zukhruf/authentication",
       "@zukhruf/batch",
-      "@zukhruf/chaos",
       "@zukhruf/checkpoint",
       "@zukhruf/compose-stack",
       "@zukhruf/database",

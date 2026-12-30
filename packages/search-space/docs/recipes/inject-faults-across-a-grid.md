@@ -2,7 +2,7 @@
 
 **Use case.** Code that talks over a network must survive a bad link: a slow answer, a partition, a reset, an answer that stops in the middle, a peer that is gone. Fault injection puts these faults on purpose between the code and a real server. Chaos engineering runs it as a chaos experiment: state a hypothesis about the steady state of the system, inject a fault, and check that the steady state holds ([Principles of Chaos Engineering](https://principlesofchaos.org)). In Taguchi's robust parameter design, the faults are noise factors: conditions in use that the code does not control, but that an experiment can set (Montgomery, _Design and Analysis of Experiments_, robust parameter design). Today a test picks one fault by hand, on one stream, and the faults that nobody picked are never tried. Declare the faults as a search space instead, and the grid tries each fault on each stream.
 
-**What you need.** `SearchSpace` and `grid` from `@zukhruf/search-space`, `Proxy` and its toxics from `@zukhruf/chaos`, `Server` and `TcpEndpoint` from `@zukhruf/net`, a real server, a client with a deadline, and a steady-state hypothesis. Here the hypothesis is: the client always ends before its deadline, with a reply or a clear error.
+**What you need.** `SearchSpace` and `grid` from `@zukhruf/search-space`, `Proxy` and its toxics from `@testrig/chaos`, `Server` and `TcpEndpoint` from `@zukhruf/net`, a real server, a client with a deadline, and a steady-state hypothesis. Here the hypothesis is: the client always ends before its deadline, with a reply or a clear error.
 
 ## The steps
 
@@ -27,7 +27,8 @@ import {
   Timeout,
   type Toxic,
   Vanish,
-} from '@zukhruf/chaos';
+} from '@testrig/chaos';
+
 import { Server, TcpEndpoint } from '@zukhruf/net';
 import { SearchSpace, type Values, grid } from '@zukhruf/search-space';
 
@@ -223,13 +224,13 @@ Output on Node.js v26.14.0 (the times change from run to run; the ids do not):
 
 - **The control replies.** With no toxic (index 0), the reply arrives in 7 ms. A latency of 50 ms on one stream (1, 3) adds those 50 ms and a few more, and the reply still arrives.
 - **A reset and a close end the client with a clear error.** `ResetPeer` on either stream (9, 10) gives `ECONNRESET` at the first chunk on that stream, in 1 or 2 ms. `Timeout` with 100 ms (6, 8) drops the chunks and closes the connection after 100 ms, so the client sees an end with no reply.
-- **The deadline ends 7 of the 14 clients.** These are a latency of 1000 ms (2, 4), a partition (5, 7), a stall at 0 and at 2 bytes (11, 12) and a vanished peer (13). With a latency of 1000 ms, the reply would arrive later than the deadline. For the other five, nothing from the link ends the client: a partition closes no socket, a stall holds the rest of the answer and its end, and a vanished peer sends no byte, no end and no reset (the README of `@zukhruf/chaos`, "Choose a fault"). At 2 bytes the client has `po` and waits for the rest.
+- **The deadline ends 7 of the 14 clients.** These are a latency of 1000 ms (2, 4), a partition (5, 7), a stall at 0 and at 2 bytes (11, 12) and a vanished peer (13). With a latency of 1000 ms, the reply would arrive later than the deadline. For the other five, nothing from the link ends the client: a partition closes no socket, a stall holds the rest of the answer and its end, and a vanished peer sends no byte, no end and no reset (the README of `@testrig/chaos`, "Choose a fault"). At 2 bytes the client has `po` and waits for the rest.
 - **The hypothesis holds only because of the deadline.** Each client ends by 502 ms: with a reply, with a reset or a close, or with the error of its deadline. Without the deadline, the client of a partition, a stall or a vanished peer gets nothing from the link that ends its wait. A test that tries only the faults that reset or close the connection does not find this.
 
 ## Things to know
 
-- **The faults act on the network link only.** A toxic acts on the bytes of one stream of each connection between the client and the server. `@zukhruf/chaos` has no fault for a process that stops, a clock that is wrong or a disk that is full.
+- **The faults act on the network link only.** A toxic acts on the bytes of one stream of each connection between the client and the server. `@testrig/chaos` has no fault for a process that stops, a clock that is wrong or a disk that is full.
 - **Run a failed configuration again from its line.** `grid(space).at(i)` gives the configuration at index `i` of the same space, because the grid is ordered by declaration ([ADR 0004](../adr/0004-the-grid-is-ordered-by-declaration-and-decoded-by-index.md)). The values on the line are the whole input: `space.configuration(values)` runs it again in a later version of the space, where the index can change ([ADR 0006](../adr/0006-the-space-says-what-is-legal-and-a-design-chooses-what-to-run.md)). Keep the id to store an outcome: it is the hash of the values, so it stays the same when the space gets more levels ([ADR 0005](../adr/0005-a-configuration-is-named-by-the-hash-of-its-values.md)).
-- **The proxy takes a clock.** The program gives `globalThis`. A test can give the clock of `@sinonjs/fake-timers`, so that a latency or a timeout does not take real time (the README of `@zukhruf/chaos`, "Forward to a real server").
+- **The proxy takes a clock.** The program gives `globalThis`. A test can give the clock of `@sinonjs/fake-timers`, so that a latency or a timeout does not take real time (the README of `@testrig/chaos`, "Forward to a real server").
 - **One run of each configuration measures no time well.** The times above come from one run. To compare times, loop over `runs([...grid(space)], { randomize: defaultRng(seed), replicates: 10 })` instead of the grid, with `defaultRng` from `@zukhruf/random`. Each replicate runs every configuration again, in its own random order ([ADR 0010](../adr/0010-runs-put-a-design-in-a-random-order-with-replicates-repeats-and-blocks.md), [Fisher's three rules for a fair test](../design-of-experiments.md#fishers-three-rules-for-a-fair-test)).
 - **To make each configuration its own test, give the grid to `test.each`.** `test.each` of `@testrig/parameterized` takes an array, so spread the grid: `test.each([...grid(space)], (configuration) => test(…))`. Then a failed configuration fails its own test, and the other tests still run ([Generate combinatorial tests for test.each](./combinatorial-testing-with-test-each.md)).

@@ -1,5 +1,6 @@
+import { Proxy, Timeout } from '@testrig/chaos';
+
 import type { Clock } from '@zukhruf/async';
-import { Proxy, Timeout } from '@zukhruf/chaos';
 import { SqlServerDatabase } from '@zukhruf/database/sqlserver';
 import { Server as NetServer, TcpEndpoint } from '@zukhruf/net';
 import { MssqlDataSource } from '@zukhruf/sql/mssql';

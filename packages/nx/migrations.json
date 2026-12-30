@@ -459,6 +459,10 @@
     "move-parameterized-test-to-testrig": {
       "description": "@zukhruf/parameterized-test is @testrig/parameterized, from the testrig repo, with the same exports (#9618). The new name takes the place of the old one in each JavaScript and TypeScript file, also in a comment and in a string such as the program of a child process, and in each package.json, where the pin keeps its style, exact, ^ or ~. NewestRelease in .husky/pre-push.ts gets the scope '@testrig', because the pin of a scope that it does not list never moves; a hook whose scopes the migration cannot read stays, with one next step. A Markdown, JSON or YAML file that names the old package stays, because it can record the past, and one next step lists those files.",
       "implementation": "./dist/migrations/move-parameterized-test-to-testrig/move-parameterized-test-to-testrig.js"
+    },
+    "move-chaos-to-testrig": {
+      "description": "@zukhruf/chaos is @testrig/chaos, from the testrig repo, with the same exports (#9618). The new name takes the place of the old one in each JavaScript and TypeScript file, also in a comment and in a string, and in each package.json, where the pin keeps its style, exact, ^ or ~. A Markdown, JSON or YAML file that names the old package stays, because it can record the past, and one next step lists those files. A repo that does not use the package stays with no step.",
+      "implementation": "./dist/migrations/move-chaos-to-testrig/move-chaos-to-testrig.js"
     }
   },
   "packageJsonUpdates": {

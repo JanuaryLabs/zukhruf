@@ -261,7 +261,7 @@ test('counts the items', async (t) => {
 
 The handle sets the database, the user and the password of the pool. The options are the `pg.PoolConfig` without `connectionString`, `database`, `user` and `password`, so a pool of a handle is always a pool of its database. The options set the rest, for example the size of the pool, the timeouts, or the host and the port.
 
-To send a pool through a proxy, give the host and the port of the proxy in the options. In the example, the proxy is a `Proxy` of `@zukhruf/chaos` that a `Server` of `@zukhruf/net` serves. Declare the proxy and its serving after the database. Their disposal then comes first, and the closed sockets end the clients that wait for an answer:
+To send a pool through a proxy, give the host and the port of the proxy in the options. In the example, the proxy is a `Proxy` of `@testrig/chaos` that a `Server` of `@zukhruf/net` serves. Declare the proxy and its serving after the database. Their disposal then comes first, and the closed sockets end the clients that wait for an answer:
 
 ```ts
 await using database = await postgres.database();

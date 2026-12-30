@@ -189,9 +189,6 @@
       "path": "./packages/net"
     },
     {
-      "path": "./packages/chaos"
-    },
-    {
       "path": "./packages/keyring"
     },
     {

@@ -52,6 +52,11 @@ Both turn each name that `ExportRename` changed into a next step, by its form: o
 **`src/migrations/update-0-8-817/start-backends-with-opentelemetry.ts` → `src/migrations/update-0-8-842/send-backend-logs-over-otlp.ts`: the default export.**
 Both only give their name and their own `moveBackend` to `migrateBackends` of `src/migrations/workspace.ts`, which holds the walk, the name before each next step and the formatting, also for `src/migrations/update-0-8-843/serve-backends-in-compose.ts`. Nothing is left to extract, because Nx needs one exported function for each migration.
 
+## The new name of a package that moved to another repo (migration)
+
+**`src/migrations/move-parameterized-test-to-testrig/move-parameterized-test-to-testrig.ts` → `src/migrations/move-chaos-to-testrig/move-chaos-to-testrig.ts`: `moveParameterizedTestToTestrig` as `moveChaosToTestrig` (the walk over the source files and the next step for the documents), and `movePin`.**
+Both give a package whose exports stay the same its new npm name (#9618): as text in each source file, as a key in each manifest, whose pin keeps its style, and as one next step for the Markdown, JSON and YAML files. The code is the same, except for the two names and the version. The first copy also gives the pre-push hook the scope `@testrig`, which the second needs no more. A third package that moves whole to a new name extracts the rename (#12022). `@zukhruf/testing` is split by area when it moves, so an import of it does not only change its name.
+
 ## The manifest of an app project
 
 **`src/generators/react-app/generator.ts` (`writeProjectPackageJson`) → `src/generators/node-app/project/package-json.ts` (`writeProjectPackageJson`).**

@@ -72,10 +72,10 @@
   },
   "devDependencies": {
     "@sinonjs/fake-timers": "15.5.0",
+    "@testrig/chaos": "^0.1.2",
     "@testrig/parameterized": "^0.1.2",
     "@types/mssql": "^12.3.2",
     "@types/pg": "^8.23.1",
-    "@zukhruf/chaos": "^0.8.70",
     "@zukhruf/docker": "^0.8.70",
     "@zukhruf/docker-lease": "^0.8.70",
     "@zukhruf/net": "^0.8.70",

@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 
+import { Proxy, Timeout } from '@testrig/chaos';
 import pg from 'pg';
 
 import type { Clock } from '@zukhruf/async';
-import { Proxy, Timeout } from '@zukhruf/chaos';
 import { PostgresDatabase } from '@zukhruf/database/postgres';
 import { Server, TcpEndpoint } from '@zukhruf/net';
 import { NodePostgresQueryable } from '@zukhruf/sql/pg';
