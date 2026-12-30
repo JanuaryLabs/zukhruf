@@ -116,6 +116,38 @@ describe('Process-tree mutex with IpcStore', () => {
       ]);
     },
   );
+
+  test('a child whose channel to its parent closed before its first call gets CoordinatorUnavailableError from that call, and exits by itself', async (t) => {
+    // Arrange: each store makes one call, so each call is the first of its store.
+    const ipcUrl = new URL('./index.ts', import.meta.url);
+    const child = new NodeCommand(
+      `
+          import { IpcStore } from ${JSON.stringify(ipcUrl.href)};
+
+          const [acquiring, trying, looking] = [new IpcStore(), new IpcStore(), new IpcStore()];
+          process.disconnect();
+          const settled = (call) => call.then(() => 'settled', (error) => error.name);
+          console.log(JSON.stringify({
+            connected: process.connected,
+            acquire: await settled(acquiring.acquire('product:42')),
+            tryAcquire: await settled(trying.tryAcquire('product:42')),
+            isHeld: await settled(looking.isHeld('product:42')),
+          }));
+        `,
+      { name: 'child', env: process.env, clock: globalThis },
+    );
+
+    // Act: the run ends only when the child exits, and nothing stops the child.
+    const { stdout } = await child.run({ signal: t.signal });
+
+    // Assert
+    assert.deepEqual(JSON.parse(stdout), {
+      connected: false,
+      acquire: 'CoordinatorUnavailableError',
+      tryAcquire: 'CoordinatorUnavailableError',
+      isHeld: 'CoordinatorUnavailableError',
+    });
+  });
 });
 
 describe('A worker or child whose token cannot be minted', () => {

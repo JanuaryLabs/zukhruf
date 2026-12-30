@@ -7,7 +7,6 @@ import { FencingToken } from '@zukhruf/fencing';
 import { LeaseController } from '@zukhruf/lease';
 import {
   type SqlServerQueryable,
-  type SqlServerRow,
   quoteIdentifier,
 } from '@zukhruf/sql/sqlserver';
 
@@ -87,13 +86,6 @@ const statementsOn = (objects: Objects) => ({
 });
 
 type Statements = ReturnType<typeof statementsOn>;
-
-/** Runs one statement; `sent` runs right before the call to the queryable, which may borrow a connection and log in first. */
-type Run = (
-  statement: string,
-  parameters: Readonly<Record<string, string>>,
-  sent?: () => void,
-) => Promise<readonly SqlServerRow[]>;
 
 /**
  * Keeps a lease row in a table of SQL Server for each key, with each
@@ -192,7 +184,7 @@ export class SqlServerStore implements LockStore {
   /** Provisions the table and the sequence first, then reads the row of `key`, and never takes the key. */
   async isHeld(key: string): Promise<boolean> {
     await this.#provision({});
-    const [row] = await this.#run(this.#statements.held, {
+    const [row] = await this.#queryable.query(this.#statements.held, {
       name: leaseName(key),
     });
     return row?.held === 1;
@@ -204,7 +196,12 @@ export class SqlServerStore implements LockStore {
     signal: AbortSignal | undefined,
   ): Promise<LockHandle | undefined> {
     signal?.throwIfAborted();
-    const lease = new KeyLease(key, this.#run, this.#statements, this.#timing);
+    const lease = new KeyLease(
+      key,
+      this.#queryable,
+      this.#statements,
+      this.#timing,
+    );
     const granting = lease.grant();
     let token: FencingToken | undefined;
     try {
@@ -220,12 +217,6 @@ export class SqlServerStore implements LockStore {
     }
     return token && lease.hold(token);
   }
-
-  /** Runs one statement on the queryable of the database (ADR 0050). */
-  readonly #run: Run = (statement, parameters, sent) => {
-    sent?.();
-    return this.#queryable.query(statement, parameters);
-  };
 }
 
 /**
@@ -240,7 +231,7 @@ export function leaseName(key: string): string {
 /** One grant of one key: its row, its holder ID, and its heartbeat. */
 class KeyLease {
   readonly #key: string;
-  readonly #run: Run;
+  readonly #queryable: SqlServerQueryable;
   readonly #statements: Statements;
   readonly #heartbeatInterval: number;
   readonly #leaseDuration: number;
@@ -254,12 +245,12 @@ class KeyLease {
 
   constructor(
     key: string,
-    run: Run,
+    queryable: SqlServerQueryable,
     statements: Statements,
     { heartbeatInterval, leaseDuration, clock }: LeaseTiming,
   ) {
     this.#key = key;
-    this.#run = run;
+    this.#queryable = queryable;
     this.#statements = statements;
     this.#heartbeatInterval = heartbeatInterval;
     this.#leaseDuration = leaseDuration;
@@ -270,13 +261,11 @@ class KeyLease {
 
   /** The token of a grant, or `undefined` when another holder has the key. */
   async grant(): Promise<FencingToken | undefined> {
-    const [row] = await this.#run(
-      this.#statements.grant,
-      { ...this.#row, duration: String(this.#leaseDuration) },
-      () => {
-        this.#granted = this.#clock.performance.now();
-      },
-    );
+    this.#granted = this.#clock.performance.now();
+    const [row] = await this.#queryable.query(this.#statements.grant, {
+      ...this.#row,
+      duration: String(this.#leaseDuration),
+    });
     if (row === undefined) return undefined;
     if (typeof row.token !== 'string') {
       throw new Error(`The grant of ${quote(this.#key)} gave no token.`);
@@ -339,13 +328,10 @@ class KeyLease {
           );
         }
         using limit = timeout(left, { clock });
-        let sent = start;
         let row: Record<string, unknown> | undefined;
         try {
           [row] = await untilAborted(
-            this.#run(this.#statements.renew, this.#row, () => {
-              sent = clock.performance.now();
-            }),
+            this.#queryable.query(this.#statements.renew, this.#row),
             AbortSignal.any([done, limit.signal]),
           );
         } catch (error) {
@@ -357,7 +343,7 @@ class KeyLease {
         if (row?.count !== 1) {
           throw new Error(`Another store took the key ${quote(this.#key)}.`);
         }
-        renewed = sent;
+        renewed = start;
         next = renewed + interval;
         failure = undefined;
       }
@@ -376,7 +362,10 @@ class KeyLease {
     if (this.#done.signal.aborted) return;
     this.#done.abort();
     try {
-      const [row] = await this.#run(this.#statements.release, this.#row);
+      const [row] = await this.#queryable.query(
+        this.#statements.release,
+        this.#row,
+      );
       if (row?.count !== 1) {
         throw new Error(
           `Another store took the key ${quote(this.#key)} before the release.`,

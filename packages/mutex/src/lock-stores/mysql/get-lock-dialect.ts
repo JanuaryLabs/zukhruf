@@ -1,5 +1,6 @@
 import { untilAborted } from '@zukhruf/async';
 
+import { isRecord } from '../../shared/is-record.ts';
 import { keyDigest } from '../../shared/key-digest.ts';
 import type { SessionLockStoreDialect } from '../session/session-lock-store.ts';
 
@@ -61,10 +62,6 @@ function granted(row: Row | undefined, server: string): boolean {
   return Number(locked) === 1;
 }
 
-function isRow(value: unknown): value is Row {
-  return typeof value === 'object' && value !== null;
-}
-
 /**
  * The dialect of a user lock (`GET_LOCK`) for each key. The name of each lock
  * includes the database of the session, so the locks belong to one database.
@@ -79,7 +76,7 @@ export function getLockDialect<Session extends GetLockSession>(
       const result = await server.run(session, sql, values);
       if (!Array.isArray(result)) return undefined;
       const first: unknown = result[0];
-      return isRow(first) ? first : undefined;
+      return isRecord(first) ? first : undefined;
     };
   return {
     lockName: lockNameArgument,

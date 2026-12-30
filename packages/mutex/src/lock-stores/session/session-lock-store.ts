@@ -167,31 +167,32 @@ export class SessionLockStore<Session> implements LockStore {
   async isHeld(key: string): Promise<boolean> {
     const dialect = this.#dialect;
     const session = new OwnedSession(await this.#connect(), dialect);
+    let held: boolean;
     try {
-      const held = await dialect.isHeld(session.session, {
+      held = await dialect.isHeld(session.session, {
         key,
         name: dialect.lockName(key),
       });
-      session.giveBack();
-      return held;
     } catch (error) {
       session.destroy();
       throw error;
     }
+    session.giveBack();
+    return held;
   }
 }
 
 /**
  * A session from `connect` that the store owns until it gives it back or
- * destroys it, once. Its `ended` signal aborts when the server or the network
- * ends the session. Its watch stays on a destroyed session, because a driver
- * can emit `error` after the close.
+ * destroys it. The caller does one of the two, once: nothing here refuses a
+ * second end. Its `ended` signal aborts when the server or the network ends
+ * the session. Its watch stays on a destroyed session, because a driver can
+ * emit `error` after the close.
  */
 class OwnedSession<Session> {
   readonly session: Session;
   readonly #dialect: SessionLockDialect<Session>;
   readonly #ended = new AbortController();
-  readonly #owned = new AbortController();
   readonly #watch: Disposable;
 
   constructor(session: Session, dialect: SessionLockDialect<Session>) {
@@ -206,16 +207,12 @@ class OwnedSession<Session> {
 
   /** The session holds nothing. */
   giveBack(): void {
-    if (this.#owned.signal.aborted) return;
-    this.#owned.abort();
     this.#watch[Symbol.dispose]();
     this.#dialect.giveBack(this.session);
   }
 
   /** The lock state of the session is not known: the server releases each lock of a session that ends. */
   destroy(): void {
-    if (this.#owned.signal.aborted) return;
-    this.#owned.abort();
     this.#dialect.destroy(this.session);
   }
 }
@@ -312,7 +309,7 @@ class KeySession<Session> {
         }
       }
     } catch (cause) {
-      if (!done.aborted) this.#lose(cause);
+      this.#lose(cause);
     }
   }
 

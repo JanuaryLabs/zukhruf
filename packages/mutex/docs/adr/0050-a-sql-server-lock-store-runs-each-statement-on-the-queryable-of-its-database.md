@@ -2,6 +2,8 @@
 
 Tests changed on 2026-12-29 (#11961): the vanished-holder test is deleted (see ADR 0035).
 
+Amended on 2026-12-30 (#11989): the `sent` callback of decision 2 is gone. The store reads the clock right before it calls `query`, in the same synchronous step. A renewal counts from the time that it read for its deadline, just before it makes the timer of its limit, so the holder never counts from a later time than before. The safety argument stands.
+
 Status: Accepted 2026-12-18 (backlog #9184).
 
 Decision-makers: Ezz, who gave his go on 2026-12-18 in session a9043e99 ("Go, as proposed"); the researcher of that session drafted the design. The paper is [docs/paper/README.md](../paper/README.md).

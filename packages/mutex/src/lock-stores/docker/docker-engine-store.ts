@@ -240,7 +240,7 @@ class Claim {
           throw new Error('The engine does not show this holder any more.');
       }
     } catch (cause) {
-      if (!done.aborted) this.#lose(cause);
+      this.#lose(cause);
     }
   }
 

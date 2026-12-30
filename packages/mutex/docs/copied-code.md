@@ -21,12 +21,6 @@ The paths are in `packages/mutex/src/lock-stores`. The code that the single flig
 - Differs: only the names, and the connection that `adopt` makes: a `WorkerConnection` or a `ChildProcessConnection`.
 - Not counted: `MemoryStore` (`memory/memory-store.ts`) has the same default `tokens`, but no other part of this code. It grants keys itself, with no coordinator and no `adopt`. Each lock store sets the default token source for its own reach ([the table in Fencing tokens](./concepts/fencing-tokens.md)). Thus a change to the default of one reach does not change the default of another reach.
 
-**The forwarders of a lock store.**
-
-- Places: `DelegatingLockStore` (`remote/delegating-lock-store.ts`), and `SocketStore` (`socket/socket-store.ts`).
-- Same: `acquire`, `tryAcquire` and `isHeld` give each call to the lock store that does the work.
-- Differs: `SocketStore` gives each call to its own `RemoteLockClient`. Its `acquire` and `tryAcquire` first refuse a key that is too long to reassert (backlog #10913, after the single flight's `7e78ffb73`); [the single flight's note](../../single-flight/docs/copied-from-mutex.md#knowledge-shared-with-the-mutex) records that rule. `SocketStore` extends `EventEmitter` for its role events, and a class has only one base class, so it cannot extend `DelegatingLockStore`. A new operation of `LockStore` goes into both places, as `isHeld` did in fb6456b.
-
 **The second check under the reclaim lock.**
 
 - Places: `#evictIfGone` of `LockFileStore` (`file-system/lock-file-store.ts`), and `#evictGoneHeads` of `TicketQueueFileStore` (`file-system/ticket-queue-file-store.ts`).
@@ -140,6 +134,12 @@ The Rule of Three asks to extract the code below. It is not extracted yet. Until
 - Moved out: `PeriodicSchedulerWarning` and `LockWarning` left with `@zukhruf/mteb` for its own repository, [ezzabuzaid/mteb](https://github.com/ezzabuzaid/mteb), in `packages/mteb/src/dependencies/` there (#6832). Its exit handler of the CO₂ tracker emits its `LockWarning` with `process.emit('warning', …)`, because the next tick of `emitWarning` never runs at exit.
 
 The maintainer chose the copies over a shared helper on 2026-11-20, and again on 2026-11-24 ("Inline now, file the helper"). On 2026-11-24 he chose a class for each type over a helper: "I don't like the warning abstraction. instead of we should have own class that each place does like process.emitWarning(new class)". A fix to the shape goes into each class.
+
+**The forwarders of a lock store.** Four places for `acquire` and `tryAcquire`, and two of them for `isHeld` (backlog #2546).
+
+- Places: `DelegatingLockStore` (`remote/delegating-lock-store.ts`), `SocketStore` (`socket/socket-store.ts`), `SessionLockStore` (`session/session-lock-store.ts`), and `PostgresStore` (`postgres/postgres-store.ts`).
+- Same: `acquire` and `tryAcquire` give each call to the object that does the work. In `DelegatingLockStore` and `SocketStore`, `isHeld` does so too.
+- Differs: `SocketStore` gives each call to its own `RemoteLockClient`. Its `acquire` and `tryAcquire` first refuse a key that is too long to reassert (backlog #10913, after the single flight's `7e78ffb73`); [the single flight's note](../../single-flight/docs/copied-from-mutex.md#knowledge-shared-with-the-mutex) records that rule. `SocketStore` extends `EventEmitter` for its role events, and a class has only one base class, so it cannot extend `DelegatingLockStore`. `SessionLockStore` and `PostgresStore` give the two calls to `SessionLocks`, which has no `isHeld`: `SessionLockStore` asks the server on a short session, and `PostgresStore` asks with one query of its database. A new operation of `LockStore` goes into each place, as `isHeld` did in fb6456b.
 
 **The warnings that a test hears (test helper), copied from `@zukhruf/sqlite-queue`: gone (#9471).** `WarningsHeardHere` and `hearers` were in `packages/mutex/src/mutex/acquire-modes.test.ts` (#7033) and `packages/mutex/src/mutex-election.test.ts`, and in `packages/election/src/leader-election.test.ts` and `packages/election/src/leader-selector.test.ts` (094c81c3). Each copy ran a scope in its own `AsyncLocalStorage` and kept a process warning only when that storage held the scope's token. Every test that used them ran its whole body in that scope, so `getTestContext()` of `node:test` (Node 26.1 and later) names the same test, also inside the `'warning'` listener: `process.emitWarning` delivers on a nextTick armed in the context of its caller. Each test now keeps a warning only when `getTestContext()` is the test itself, and no copy is left. The source, `packages/sqlite/queue/src/testing/warnings-heard-here.ts` (a3df9bd7), was deleted on 2026-12-15 (#8448) with its last user.
 

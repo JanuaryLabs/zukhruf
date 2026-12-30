@@ -1,5 +1,7 @@
 # A connection is one-shot, and each connect makes a new one
 
+Amended on 2026-12-30 (#11989): the mutex's `IpcStore` no longer keeps its connector. It gives its channel to `new ConnectionSupervisor(connection)`, as `ThreadStore` does. When the channel closed before the first call, the first send fails, the supervisor is `unavailable`, and the caller gets the same `CoordinatorUnavailableError`.
+
 Status: Accepted 2026-11-28 (backlog #6358).
 
 Decision-makers: the zukhruf session of #6358, with Ezz's go ("Follow the leaders.", 2026-11-28) on the design and on its name.
