@@ -3,14 +3,10 @@ import {
   type StringChange,
   type Tree,
   applyChangesToString,
-  formatFiles,
-  readJson,
-  visitNotIgnoredFiles,
 } from '@nx/devkit';
 import * as ts from 'typescript';
 
-import { parsePin } from '../pin.ts';
-import { sourceFiles, updateJsonIfChanged } from '../workspace.ts';
+import { movePackage } from '../moved-package.ts';
 
 const name = 'move-parameterized-test-to-testrig';
 
@@ -18,14 +14,6 @@ const FROM = '@zukhruf/parameterized-test';
 const TO = '@testrig/parameterized';
 /** The first release of the package under its new name. */
 const VERSION = '0.1.1';
-
-/** The old name as a whole word: a subpath follows it, or the text around it. */
-const NAMED = /@zukhruf\/parameterized-test(?![\w-])/g;
-
-const DOCUMENT = /\.(?:mdx?|jsonc?|ya?ml)$/;
-
-/** The plan that `nx migrate` writes for its run, with the description of each migration. */
-const PLAN = 'migrations.json';
 
 const HOOK = '.husky/pre-push.ts';
 
@@ -36,17 +24,6 @@ const COMMENT = {
   after: `// moves the @zukhruf and @testrig packages to their newest release, with the
 // migrations of @zukhruf/nx, in a commit of its own before Build proves it.`,
 };
-
-const sections = [
-  'dependencies',
-  'devDependencies',
-  'optionalDependencies',
-  'peerDependencies',
-] as const;
-
-type Manifest = Partial<
-  Record<(typeof sections)[number], Record<string, string>>
->;
 
 /**
  * #9618: @zukhruf/parameterized-test is @testrig/parameterized, from a repo of
@@ -59,47 +36,13 @@ type Manifest = Partial<
 export default async function moveParameterizedTestToTestrig(
   tree: Tree,
 ): Promise<{ nextSteps: string[] }> {
-  for (const path of sourceFiles(tree)) {
-    const before = tree.read(path, 'utf8') ?? '';
-    const after = before.replaceAll(NAMED, TO);
-    if (after !== before) tree.write(path, after);
-  }
-  const documents: string[] = [];
-  visitNotIgnoredFiles(tree, '', (path) => {
-    const file = path.slice(path.lastIndexOf('/') + 1);
-    if (path === PLAN || file === 'package-lock.json') return;
-    if (!DOCUMENT.test(file)) return;
-    if (file === 'package.json') movePin(tree, path);
-    if ((tree.read(path, 'utf8') ?? '').includes(FROM)) documents.push(path);
+  const scope = listScope(tree);
+  const { nextSteps } = await movePackage(tree, name, {
+    from: FROM,
+    to: TO,
+    version: VERSION,
   });
-  const nextSteps = listScope(tree);
-  if (documents.length > 0)
-    nextSteps.push(
-      `${name}: these files still name ${FROM}, which is ${TO} now; change each one that does not record the past: ${documents.toSorted().join(', ')}`,
-    );
-  await formatFiles(tree);
-  return { nextSteps };
-}
-
-/** In each section, the new name takes the place of the old one, in the order that npm writes. */
-function movePin(tree: Tree, path: string): void {
-  updateJsonIfChanged(
-    tree,
-    path,
-    readJson<Manifest>(tree, path),
-    (manifest) => {
-      for (const section of sections) {
-        const { [FROM]: range, ...rest } = manifest[section] ?? {};
-        if (range === undefined) continue;
-        const operator = parsePin(range)?.operator ?? '^';
-        manifest[section] = Object.fromEntries(
-          Object.entries({ [TO]: `${operator}${VERSION}`, ...rest }).toSorted(
-            ([a], [b]) => a.localeCompare(b, 'en'),
-          ),
-        );
-      }
-    },
-  );
+  return { nextSteps: [...scope, ...nextSteps] };
 }
 
 /** Adds '@testrig' to each `new NewestRelease({ scopes: ['@zukhruf', …] })` of the hook, or gives the edit as a next step. */
