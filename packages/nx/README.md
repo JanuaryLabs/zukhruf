@@ -239,6 +239,7 @@ context-compiler already does this for `@nx/eslint/plugin`. See [ADR 0003](./doc
 | offers-evals     | `nx.json` lists `@zukhruf/nx/format`                | offers-evals commit 7fd9864     |
 | meddit           | `preset` writes `@zukhruf/nx/format` into `nx.json` | #4606                           |
 | tokenshare       | `nx.json` lists `@zukhruf/nx/format`                | tokenshare 4b60742              |
+| testrig          | `preset` writes `@zukhruf/nx/format` into `nx.json` | testrig a413707                 |
 
 The umbrella item is #3317.
 
@@ -489,6 +490,7 @@ A `scripts.test` in a `package.json` replaces the inferred target. Nx runs it wi
 | offers-evals     | `nx.json` lists `@zukhruf/nx/test`                | offers-evals commit 7fd9864 |
 | meddit           | `preset` writes `@zukhruf/nx/test` into `nx.json` | #4606                       |
 | tokenshare       | `nx.json` lists `@zukhruf/nx/test`                | tokenshare 4b60742          |
+| testrig          | `preset` writes `@zukhruf/nx/test` into `nx.json` | testrig a413707             |
 
 The umbrella item is #3328.
 
@@ -674,6 +676,7 @@ The lockfile measured the edges on 2026-10-30. For factory, whatisgoingon, deepa
 | offers-evals     | `nx.json` lists `@zukhruf/nx/lint`                | offers-evals commit 7fd9864 |
 | meddit           | `preset` writes `@zukhruf/nx/lint` into `nx.json` | #4606                       |
 | tokenshare       | `nx.json` lists `@zukhruf/nx/lint`                | tokenshare 4b60742          |
+| testrig          | `preset` writes `@zukhruf/nx/lint` into `nx.json` | testrig a413707             |
 
 The umbrella item is #3335.
 
@@ -1266,7 +1269,7 @@ The file also sets `pluginsConfig["@nx/js"].projectsAffectedByDependencyUpdates`
 
 Do not set `affected.legacy: true` in a workspace that extends the file. The Nx 24 migration `enable-legacy-affected` writes that key, so remove it. With both settings, `nx affected` misses the tests of most projects when only a tool such as eslint changes ([ADR 0031](./docs/adr/0031-the-npm-release-generator-writes-the-ci-and-the-npm-release-of-a-library-repo.md)).
 
-zukhruf ([nx.json](../../nx.json)), deepagents and tokenshare (through the npm-release generator, tokenshare 09498ff) extend the file. Their release workflows run zukhruf's `nx-release-version` action, which passes the same git switches, and the `preVersionCommand` builds the `tag:npm:public` packages before the versions change; zukhruf's `release-tag` action then makes the tag `release/<version>` on the pushed commit (root ADR 0008, #4985).
+zukhruf ([nx.json](../../nx.json)), deepagents, tokenshare and testrig (the last two through the npm-release generator, tokenshare 09498ff and testrig 851baf3) extend the file. Their release workflows run zukhruf's `nx-release-version` action, which passes the same git switches, and the `preVersionCommand` builds the `tag:npm:public` packages before the versions change; zukhruf's `release-tag` action then makes the tag `release/<version>` on the pushed commit (root ADR 0008, #4985).
 
 ## generators
 
@@ -1574,6 +1577,7 @@ npx nx run nx:e2e:image
 | tokenshare     | `dokploy`, `npm-release`                              | #8333           |
 | factory        | `init`, `node-app`, `react-app`, `pair`, `ui-package` | #4611           |
 | semantic-layer | `preset`, `node-app`                                  | #8758 (datahub) |
+| testrig        | `preset`, `npm-release`                               | #9618           |
 
 The decisions are in [ADR 0009](./docs/adr/0009-a-preset-and-an-init-generator-start-a-repo-from-nothing.md). The backlog item of the generators is #3337.
 
