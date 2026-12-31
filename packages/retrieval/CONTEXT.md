@@ -105,7 +105,7 @@ The `matching` of a keyword retriever: a match, the Strategy (GoF) of its own en
 _Avoid_: Operator as the name of the option (the filter's word, ADR 0009), mode, match type, matching strategy (Meilisearch's name for one engine's option)
 
 **Batch search**:
-One call that searches many queries at once, `retrieveMany(queries, options)`, as one model call and one SQL query. Each query is a string or a query bundle. It gives one retrieval result for each query, in the order of the queries.
+One call that searches many queries at once, `retrieveMany(queries, options)`, as one model call and one SQL call. Each query is a string or a query bundle. It gives one retrieval result for each query, in the order of the queries.
 _Avoid_: Bulk search, multi-search, multi-query (a multi-query is one query rewritten many times)
 
 **topK**:
