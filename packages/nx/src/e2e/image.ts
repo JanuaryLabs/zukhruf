@@ -574,8 +574,10 @@ ${noCollector}
             await traced.server.container.stop();
             await traced.receiver.stop();
             const received = await traced.receiver.logs();
-            const { output } = await traced.server.container.logs();
-            const spans = jsonLines(received.output)
+            const { output, stdout } = await traced.server.container.logs();
+            // Not `output`: Docker cuts a long line of stdout into parts of 16 KB,
+            // and a line of stderr can come between two of them.
+            const spans = jsonLines(received.stdout)
               .map((line) => parseJson<TraceRequest>(line))
               .flatMap(({ resourceSpans = [] }) => resourceSpans)
               .flatMap(({ scopeSpans }) => scopeSpans)
@@ -598,7 +600,7 @@ ${noCollector}
               traced.origin,
             );
             assert.doesNotMatch(received.output, /secret/);
-            const events = jsonLines(output)
+            const events = jsonLines(stdout)
               .map((line) =>
                 parseJson<{ path?: string; traceId?: string; spanId?: string }>(
                   line,
