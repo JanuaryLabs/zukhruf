@@ -6,7 +6,8 @@
 #
 # Other repositories call it as
 # JanuaryLabs/zukhruf/.github/workflows/tofu-apply.yml@main, from a job that
-# grants contents: write. The stack sits in <stack>/src/environments/<environment>
+# grants contents: write, and id-token: write when the stack signs in to a cloud
+# by OIDC. The stack sits in <stack>/src/environments/<environment>
 # and reads its passphrase from var.tf_encryption_passphrase. A stack that uses
 # the Dokploy provider reads its key from var.dokploy_api_key.
 #
@@ -58,9 +59,7 @@ on:
         description: "'true' when the plan had changes and the apply ran, 'false' when it had none. A caller that deploys through the API redeploys on 'true': Dokploy stores a changed compose but runs it only on compose.deploy."
         value: ${{ jobs.reconcile.outputs.changed }}
 
-permissions:
-  contents: write
-
+# No permissions block: it would cap every caller's token, id-token included.
 jobs:
   reconcile:
     runs-on: ubuntu-latest
