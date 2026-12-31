@@ -115,8 +115,11 @@ describe('other programs fail', () => {
     await using folder = await new TemporaryFiles().directory('notify-');
     const path = `${folder.path}/app.sqlite`;
     await using listener = await startProgram(path, { signal: t.signal });
-    await using a = await startProgram(path, { signal: t.signal });
-    await using b = await startProgram(path, { signal: t.signal });
+    // SQLite has no line for its write lock, so on a busy disk one sender can keep
+    // the other out for longer than the default of 5 s.
+    const sender = { signal: t.signal, busyTimeout: 240_000 };
+    await using a = await startProgram(path, sender);
+    await using b = await startProgram(path, sender);
     listener.do({ do: 'listen', channel: 'jobs' });
     await listener.printedOne((p) => p.event === 'listened');
 

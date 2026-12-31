@@ -63,6 +63,29 @@ test('a wait for a printed line that its signal ends rejects with the events the
   });
 });
 
+test('a wait of a program whose command failed rejects at once with the command and its error', async (t) => {
+  await using folder = await new TemporaryFiles().directory('notify-');
+  const path = `${folder.path}/app.sqlite`;
+  await using holder = await startProgram(path, { signal: t.signal });
+  await using sender = await startProgram(path, {
+    signal: t.signal,
+    busyTimeout: 100,
+  });
+  holder.do({ do: 'hold the write lock' });
+  await holder.printedOne((p) => p.event === 'locked');
+
+  sender.do({ do: 'notify', channel: 'jobs', payloads: ['a0'] });
+  const failure = {
+    cause: new Error('Its command "notify" failed: Error: database is locked'),
+  };
+  await assert.rejects(
+    sender.printedOne((p) => p.event === 'sent'),
+    failure,
+  );
+  await assert.rejects(sender.heard(1), failure);
+  holder.do({ do: 'release the write lock' });
+});
+
 test('a wait of the test process for notifications that its signal ends rejects with what it heard, by series', async (t) => {
   await using folder = await new TemporaryFiles().directory('notify-');
   const path = `${folder.path}/app.sqlite`;

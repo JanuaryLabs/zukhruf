@@ -55,7 +55,7 @@ export type Command =
  */
 function source(
   path: string,
-  maxQueuedNotifications: number | undefined,
+  { maxQueuedNotifications, busyTimeout }: ProgramOptions,
   form: ProgramForm,
 ) {
   const make =
@@ -81,7 +81,7 @@ import { WriteAheadLog, open } from ${resolved('@zukhruf/sqlite-open')};
 import { transaction } from ${resolved('@zukhruf/sqlite-transaction')};
 
 const print = (value) => process.stdout.write(JSON.stringify(value) + '\\n');
-const database = open(${JSON.stringify(path)}, { journal: new WriteAheadLog({ synchronous: 'full' }) });
+const database = open(${JSON.stringify(path)}, { journal: new WriteAheadLog({ synchronous: 'full' }), timeout: ${String(busyTimeout)} });
 const notifications = ${make};
 database.exec('CREATE TABLE IF NOT EXISTS jobs (name TEXT NOT NULL) STRICT');
 notifications.on('notification', (notification) => print({ event: 'notification', ...notification }));
@@ -152,7 +152,7 @@ const turns = new Lock();
 input.on('line', (line) => {
   const command = JSON.parse(line);
   void turns.run(async () => {
-    try { await commands[command.do](command); } catch (error) { print({ event: 'error', message: String(error) }); }
+    try { await commands[command.do](command); } catch (error) { print({ event: 'error', command: command.do, message: String(error) }); }
   }, { signal: undefined });
 });
 print({ event: 'ready' });
@@ -167,7 +167,7 @@ export interface Program extends AsyncDisposable {
   /** The notifications that the program got so far. */
   readonly notifications: readonly Printed[];
   do(command: Command): void;
-  /** Resolves with the first printed object, past or coming, that `match` accepts. */
+  /** Resolves with the first printed object, past or coming, that `match` accepts. Like each wait of a program, it rejects when a command of the program failed, because what it waits for may never come. */
   printedOne(match: (printed: Printed) => boolean): Promise<Printed>;
   /** Resolves when the program got `count` notifications. */
   heard(count: number): Promise<readonly Printed[]>;
@@ -179,6 +179,8 @@ export interface ProgramOptions {
   /** The limit of each wait of the program and of its disposal, for example `t.signal`. */
   signal: AbortSignal;
   maxQueuedNotifications?: number;
+  /** How long the main thread's connection waits for a lock, in milliseconds; the default of `open()` when absent. */
+  busyTimeout?: number;
   /** The main thread's `Notifications` by default. */
   form?: ProgramForm;
 }
@@ -195,7 +197,7 @@ export async function startProgram(
   options: ProgramOptions,
 ): Promise<Program> {
   const { signal, form = 'main thread' } = options;
-  const text = source(path, options.maxQueuedNotifications, form);
+  const text = source(path, options, form);
   // A program started with --eval cannot start a thread of a file, since the
   // thread inherits its --input-type: the thread form runs from a file
   // beside the database.
@@ -220,11 +222,22 @@ export async function startProgram(
   })();
   const notifications = () =>
     printed.filter((value) => value.event === 'notification');
+  const checkOrFail =
+    <T>(check: () => T | undefined) =>
+    () => {
+      const value = check();
+      const failed = printed.find((p) => p.event === 'error' && 'command' in p);
+      if (value === undefined && failed !== undefined)
+        throw new Error(
+          `Its command ${JSON.stringify(failed['command'])} failed: ${String(failed['message'])}`,
+        );
+      return value;
+    };
   const until = <T>(
     check: () => T | undefined,
     waited: () => string,
   ): Promise<T> =>
-    stallReported(signal, watchers, check, () => {
+    stallReported(signal, watchers, checkOrFail(check), () => {
       const others = printed
         .filter((value) => value.event !== 'notification')
         .map(describeEvent);
@@ -283,7 +296,7 @@ export async function startProgram(
 
 /**
  * Resolves with the first value that `check` gives, now or after a watcher
- * call. When `signal` aborts first, rejects with an Error whose message is
+ * call. When `check` throws or `signal` aborts first, rejects with an Error whose message is
  * `report()`, its cause the reason, and writes the message to stderr: a
  * node:test timeout aborts `t.signal` but reports only that the test timed
  * out, and drops the rejection.
@@ -296,8 +309,12 @@ function stallReported<T>(
 ): Promise<T> {
   const found = Promise.withResolvers<T>();
   const watcher = () => {
-    const value = check();
-    if (value !== undefined) found.resolve(value);
+    try {
+      const value = check();
+      if (value !== undefined) found.resolve(value);
+    } catch (error) {
+      found.reject(error);
+    }
   };
   watchers.add(watcher);
   watcher();
