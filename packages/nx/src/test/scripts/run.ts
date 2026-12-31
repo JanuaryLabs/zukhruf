@@ -313,10 +313,10 @@ await using permits =
 // The process of each test file adds the CPU time of itself, of the processes
 // it waited for and of the containers whose fixture publishes it, and its wall
 // time less its wait for a permit, to test-cpu.jsonl at its exit, one JSON line
-// per file. zukhruf's CI planner weighs a project by it: a test file holds one
-// permit, but the containers and the git, npm and Nx processes that its tests
-// start take more CPUs than that, and the times
-// of its suites leave out the start-up of each file's process (ADR 0030,
+// per file. zukhruf's CI planner weighs a project by it: a CI machine starts
+// with no numbers, so a test file holds one permit there, but the containers and
+// the git, npm and Nx processes that its tests start take more CPUs than that,
+// and the times of its suites leave out the start-up of each file's process (ADR 0030,
 // tools/test-split). Each pass starts the file empty, so it holds the last
 // pass of the run. Off Linux there is no /proc/self/stat to read it from.
 // A run that nobody asked for the report measures too, in a file that it
