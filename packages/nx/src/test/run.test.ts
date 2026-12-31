@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { availableParallelism } from 'node:os';
 import { dirname, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -977,4 +977,275 @@ void test(
     assert.ok(cpu >= 120.5, String(cpu));
     assert.ok(cpu < 150, String(cpu));
   },
+);
+
+const measuresCores =
+  process.platform === 'linux'
+    ? false
+    : 'the runner measures the cores of a test file only on Linux';
+
+// A project of one file that uses every CPU, by what a fixture publishes for
+// its containers, and of three idle files. With a file `some` in the folder it
+// uses two and a half, with `light` little, and with `broken` it fails. Each file writes when its test
+// starts and ends.
+async function heavyAndIdle(folder: string): Promise<{
+  words: string[];
+  beside: () => Promise<number>;
+}> {
+  await mkdir(join(folder, 'src'));
+  const times = join(folder, 'times');
+  const source = (name: string, work: string) =>
+    [
+      "import { appendFileSync, existsSync } from 'node:fs';",
+      "import { channel } from 'node:diagnostics_channel';",
+      "import { test } from 'node:test';",
+      "import { setTimeout as delay } from 'node:timers/promises';",
+      `test('${name}', { tags: ['all'] }, async () => {`,
+      `  appendFileSync(${JSON.stringify(times)}, '+${name}\\n');`,
+      '  await delay(1000);',
+      `  ${work}`,
+      `  appendFileSync(${JSON.stringify(times)}, '-${name}\\n');`,
+      '});',
+      '',
+    ].join('\n');
+  await writeFile(
+    join(folder, 'src/heavy.test.mjs'),
+    source(
+      'heavy',
+      [
+        `const is = (state) => existsSync(${JSON.stringify(folder)} + '/' + state);`,
+        "  if (is('broken')) throw new Error('broken');",
+        "  if (!is('light')) channel('testrig:container:usage').publish({ cpuSeconds: is('some') ? 2.5 * process.uptime() : 1e6 });",
+      ].join('\n'),
+    ),
+  );
+  for (let file = 0; file < 3; file++)
+    await writeFile(
+      join(folder, `src/idle${file}.test.mjs`),
+      source(`idle${file}`, ''),
+    );
+  return {
+    words: [
+      '--selection=src/**/*.test.mjs',
+      `--failed-first=${join(folder, 'state/failed-first.json')}`,
+      // Node's default starts one file at a time on a machine of two CPUs.
+      '--test-concurrency=4',
+    ],
+    // How many idle files ran at some time beside the heavy one, in the runs
+    // since the last call.
+    beside: async () => {
+      const events = (await readFile(times, 'utf8'))
+        .split('\n')
+        .filter(Boolean);
+      await writeFile(times, '');
+      const from = events.indexOf('+heavy');
+      const to = events.indexOf('-heavy');
+      const started = events
+        .slice(0, to)
+        .filter((event) => event.startsWith('+idle'));
+      return started.filter(
+        (event) => events.indexOf(event.replace('+', '-')) > from,
+      ).length;
+    },
+  };
+}
+
+void test(
+  'a test file that used every CPU in its last run, or alone, runs with no other file beside it',
+  { skip: measuresCores },
+  async (t) => {
+    await using folder = await new TemporaryFiles().directory('zukhruf-nx-');
+    const { words, beside } = await heavyAndIdle(folder.path);
+    const first = await runIn(
+      folder.path,
+      words,
+      t.signal,
+      ownMachine(folder.path),
+    );
+    assert.deepEqual(first.end, { exitCode: 0 }, first.lines.join('\n'));
+    await beside();
+
+    for (const run of ['the run that measures it alone', 'the run after it']) {
+      const { end, lines } = await runIn(
+        folder.path,
+        words,
+        t.signal,
+        ownMachine(folder.path),
+      );
+      assert.deepEqual(end, { exitCode: 0 }, lines.join('\n'));
+      assert.equal(await beside(), 0, run);
+    }
+  },
+);
+
+// Runs of some tests keep no number, so they would hold the machine each time.
+void test(
+  'a test file that looks heavy does not hold the machine in a run of some of its tests',
+  {
+    skip:
+      availableParallelism() < 4
+        ? 'the other files need permits beside the two of the heavy one'
+        : measuresCores,
+  },
+  async (t) => {
+    await using folder = await new TemporaryFiles().directory('zukhruf-nx-');
+    const { words, beside } = await heavyAndIdle(folder.path);
+    const machine = ownMachine(folder.path);
+    // Two cores and a half: it looks heavy, and leaves permits for other files.
+    await writeFile(join(folder.path, 'some'), '');
+    const first = await runIn(folder.path, words, t.signal, machine);
+    assert.deepEqual(first.end, { exitCode: 0 }, first.lines.join('\n'));
+    await beside();
+
+    const part = await runIn(
+      folder.path,
+      [...words, '--test-name-pattern=heavy|idle'],
+      t.signal,
+      machine,
+    );
+
+    assert.deepEqual(part.end, { exitCode: 0 }, part.lines.join('\n'));
+    assert.ok((await beside()) > 0);
+  },
+);
+
+// A file that fails can end early, so it then shows less than it needs.
+void test(
+  'a test file that failed in the run that it had to itself has the machine to itself again in the next whole run',
+  { skip: measuresCores },
+  async (t) => {
+    await using folder = await new TemporaryFiles().directory('zukhruf-nx-');
+    const { words, beside } = await heavyAndIdle(folder.path);
+    const machine = ownMachine(folder.path);
+    const heavy = await runIn(folder.path, words, t.signal, machine);
+    assert.deepEqual(heavy.end, { exitCode: 0 }, heavy.lines.join('\n'));
+    await writeFile(join(folder.path, 'broken'), '');
+    const red = await runIn(folder.path, words, t.signal, machine);
+    assert.deepEqual(red.end, { exitCode: 1 }, red.lines.join('\n'));
+    await rm(join(folder.path, 'broken'));
+    // It begins with the test that failed, so it is no whole run.
+    const repaired = await runIn(folder.path, words, t.signal, machine);
+    assert.deepEqual(repaired.end, { exitCode: 0 }, repaired.lines.join('\n'));
+    await beside();
+
+    const whole = await runIn(folder.path, words, t.signal, machine);
+
+    assert.deepEqual(whole.end, { exitCode: 0 }, whole.lines.join('\n'));
+    assert.equal(await beside(), 0);
+  },
+);
+
+void test('a test file whose process ends in another folder passes when nobody asks for its CPU time', async (t) => {
+  await using folder = await new TemporaryFiles().directory('zukhruf-nx-');
+  await mkdir(join(folder.path, 'src'));
+  await writeFile(
+    join(folder.path, 'src/moves.test.mjs'),
+    "import { test } from 'node:test';\ntest('moves', () => { process.chdir('..'); });\n",
+  );
+
+  // The target gives the state by a path from the project root.
+  const { end, lines } = await runIn(
+    folder.path,
+    ['--selection=src/**/*.test.mjs', '--failed-first=state/failed-first.json'],
+    t.signal,
+    ownMachine(folder.path),
+  );
+
+  assert.deepEqual(end, { exitCode: 0 }, lines.join('\n'));
+  assert.deepEqual(
+    await readdir(join(folder.path, 'state')),
+    process.platform === 'linux' ? ['cores.json'] : [],
+  );
+});
+
+// Beside other files it can show less than it needs, so the run that it had to
+// itself decides, here one in which it used little.
+void test(
+  'a test file that looked heavy beside others and used little alone takes one permit again',
+  {
+    skip:
+      availableParallelism() < 2
+        ? 'one CPU runs one file at a time'
+        : measuresCores,
+  },
+  async (t) => {
+    await using folder = await new TemporaryFiles().directory('zukhruf-nx-');
+    const { words, beside } = await heavyAndIdle(folder.path);
+    const machine = ownMachine(folder.path);
+    const heavy = await runIn(folder.path, words, t.signal, machine);
+    assert.deepEqual(heavy.end, { exitCode: 0 }, heavy.lines.join('\n'));
+    await writeFile(join(folder.path, 'light'), '');
+    const alone = await runIn(folder.path, words, t.signal, machine);
+    assert.deepEqual(alone.end, { exitCode: 0 }, alone.lines.join('\n'));
+    await beside();
+
+    const third = await runIn(folder.path, words, t.signal, machine);
+
+    assert.deepEqual(third.end, { exitCode: 0 }, third.lines.join('\n'));
+    assert.ok((await beside()) > 0);
+  },
+);
+
+void test.each(
+  [
+    {
+      before: 'a run on another count of CPUs',
+      extra: [],
+      // No machine changes its count of CPUs here, so the test changes what the
+      // last run wrote.
+      change: async (state: string) => {
+        const kept = join(state, 'cores.json');
+        const cores = parseJson<{ cpus: number }>(await readFile(kept, 'utf8'));
+        await writeFile(
+          kept,
+          JSON.stringify({ ...cores, cpus: cores.cpus + 1 }),
+        );
+      },
+    },
+    {
+      before: 'a run of some of its tests',
+      extra: ['--test-name-pattern=heavy|idle'],
+      change: () => Promise.resolve(),
+    },
+    {
+      before: 'a run of the tests with a tag',
+      extra: ['--experimental-test-tag-filter=all'],
+      change: () => Promise.resolve(),
+    },
+  ],
+  ({ before, extra, change }) =>
+    test(
+      `after ${before}, a test file takes one permit, as with no run before`,
+      {
+        skip:
+          availableParallelism() < 2
+            ? 'one CPU runs one file at a time'
+            : measuresCores,
+      },
+      async (t) => {
+        await using folder = await new TemporaryFiles().directory(
+          'zukhruf-nx-',
+        );
+        const { words, beside } = await heavyAndIdle(folder.path);
+        const first = await runIn(
+          folder.path,
+          [...words, ...extra],
+          t.signal,
+          ownMachine(folder.path),
+        );
+        assert.deepEqual(first.end, { exitCode: 0 }, first.lines.join('\n'));
+        await beside();
+        await change(join(folder.path, 'state'));
+
+        const second = await runIn(
+          folder.path,
+          words,
+          t.signal,
+          ownMachine(folder.path),
+        );
+
+        assert.deepEqual(second.end, { exitCode: 0 }, second.lines.join('\n'));
+        assert.ok((await beside()) > 0);
+      },
+    ),
 );

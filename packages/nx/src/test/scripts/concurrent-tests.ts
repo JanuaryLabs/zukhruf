@@ -22,11 +22,13 @@ import { once } from 'node:events';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { connect } from 'node:net';
-import { dirname, extname, join, relative } from 'node:path';
+import { extname, join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const holder = 'ZUKHRUF_TEST_PERMIT_HOLDER';
-const run = process.env.ZUKHRUF_TEST_PERMITS;
+// By its path from the project root, where the run starts it.
+const testFile = relative(process.cwd(), process.argv[1] ?? '');
+const run = process.env.ZUKHRUF_TEST_PERMIT_PIPE;
 
 // Node sets NODE_TEST_CONTEXT in the process of each test file, not in the
 // process that starts them. `waited` is the milliseconds that the process
@@ -42,6 +44,8 @@ async function takePermit(path: string): Promise<number> {
   const asked = performance.now();
   const permit = connect({ path });
   await once(permit, 'connect');
+  // The run knows by it how many permits the file needs.
+  permit.write(`${testFile}\n`);
   await new Promise<void>((resolve, reject) => {
     permit.once('data', () => resolve());
     permit.once('close', () =>
@@ -105,7 +109,7 @@ if (process.env.NODE_TEST_CONTEXT !== undefined) {
   });
 }
 
-// On Linux, the run names a file in ZUKHRUF_TEST_CPU in its project root, and
+// On Linux, the run names a file in ZUKHRUF_TEST_CPU, and
 // the process of each test file adds one line to it at its exit: the file, and
 // the CPU seconds of the process and of every child and grandchild it waited
 // for, which child_process does for each process it starts. /proc/self/stat
@@ -126,7 +130,6 @@ if (process.env.NODE_TEST_CONTEXT !== undefined) {
 const cpuFile = process.env.ZUKHRUF_TEST_CPU;
 if (process.env.NODE_TEST_CONTEXT !== undefined && cpuFile !== undefined) {
   delete process.env.ZUKHRUF_TEST_CPU;
-  const file = relative(dirname(cpuFile), process.argv[1] ?? '');
   const inContainers: number[] = [];
   subscribe('testrig:container:usage', (message) => {
     if (
@@ -151,7 +154,10 @@ if (process.env.NODE_TEST_CONTEXT !== undefined && cpuFile !== undefined) {
       (sum, seconds) => sum + seconds,
       ticks / 100,
     );
-    appendFileSync(cpuFile, `${JSON.stringify({ file, cpu, wall })}\n`);
+    appendFileSync(
+      cpuFile,
+      `${JSON.stringify({ file: testFile, cpu, wall })}\n`,
+    );
   });
 }
 

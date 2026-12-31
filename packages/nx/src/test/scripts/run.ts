@@ -28,10 +28,11 @@
 // seconds of each test file to test-cpu.jsonl in the project root. It is
 // opt-in, as a reporter of node --test is: zukhruf's CI planner reads it, and
 // a repo that does not ask gets no new file.
+import { on } from 'node:events';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import type { Socket } from 'node:net';
 import { availableParallelism, tmpdir, userInfo } from 'node:os';
-import { dirname, extname, join } from 'node:path';
+import { dirname, extname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { inspect } from 'node:util';
 
@@ -114,6 +115,60 @@ const asFirstAttempt = (entries: [string, Passed][]) => [
 // ADR 0011). It passes each on to the group, as a terminal does, so a program
 // that a test started ends too.
 const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
+// The cores that test files used on this machine: the CPU seconds of a file,
+// those of its processes and containers among them, over its wall seconds. A
+// busy machine gives a file only its share, so beside others it shows less than
+// it needs: one file showed 7 cores beside others and 22 alone. A machine with
+// another count of CPUs measures again, because a file takes what is there: one
+// took 22 of 32 CPUs, and 3.6 of 4 (#11103).
+interface FileCores {
+  readonly cpus: number;
+  /** Of the last run beside other files. */
+  readonly shared: Readonly<Record<string, number>>;
+  /** Of a run that held every permit. */
+  readonly alone: Readonly<Record<string, number>>;
+}
+
+const isCores = (value: unknown): value is Record<string, number> =>
+  typeof value === 'object' &&
+  value !== null &&
+  Object.values(value).every((cores) => typeof cores === 'number');
+
+const isFileCores = (value: unknown): value is FileCores =>
+  typeof value === 'object' &&
+  value !== null &&
+  'cpus' in value &&
+  value.cpus === availableParallelism() &&
+  'shared' in value &&
+  isCores(value.shared) &&
+  'alone' in value &&
+  isCores(value.alone);
+
+const noCores: FileCores = {
+  cpus: availableParallelism(),
+  shared: {},
+  alone: {},
+};
+
+const coresFile =
+  state === undefined ? undefined : resolve(dirname(state), 'cores.json');
+
+async function lastCores(): Promise<FileCores> {
+  if (coresFile === undefined) return noCores;
+  try {
+    const value: unknown = JSON.parse(await readFile(coresFile, 'utf8'));
+    return isFileCores(value) ? value : noCores;
+  } catch (error) {
+    if (
+      error instanceof SyntaxError ||
+      (Error.isError(error) && 'code' in error && error.code === 'ENOENT')
+    ) {
+      return noCores;
+    }
+    throw error;
+  }
+}
+
 // A run that the runner passed a signal on to ends the runner's work: no
 // second run starts after it.
 const interrupted = new AbortController();
@@ -128,14 +183,80 @@ const interrupted = new AbortController();
 // than its lease is ended by a follower (mutex ADR 0031).
 const holder = 'ZUKHRUF_TEST_PERMIT_HOLDER';
 
-async function lend(semaphore: Semaphore, socket: Socket): Promise<void> {
+// Node refuses a random order beside a rerun state (ERR_INVALID_ARG_VALUE,
+// v26.13.1), so a run in a random order runs every test once, and the state
+// waits for the next run.
+const randomized = others.some((word) =>
+  /^--test-random(?:ize|-seed)(?:=|$)/.test(word),
+);
+// The state of a red run before this one, which this run then begins with.
+const previous =
+  state === undefined || randomized ? undefined : await lastAttempt(state);
+
+// Whether this run keeps the cores of its files. A part of a file says nothing
+// about the whole file, a run that begins with the tests that failed runs its
+// files in two parts, and a run on the permit of another test file shares the
+// cores of that file.
+const remembers =
+  process.platform === 'linux' &&
+  state !== undefined &&
+  !randomized &&
+  previous === undefined &&
+  process.env[holder] === undefined &&
+  !others.some((word) =>
+    /^--(?:test-(?:name-pattern|skip-pattern|only)|experimental-test-tag-filter)(?:=|$)/.test(
+      word,
+    ),
+  );
+
+// The permits that this run lent to each file.
+const lent = new Map<string, number>();
+
+// A file that uses many cores takes as many permits, so that the files beside
+// it get the cores that their permits stand for. One that looks heavy and never
+// ran alone takes every permit once, in a run that remembers it: only then does
+// it show what it needs.
+const HEAVY = 2;
+function permitsFor(file: string, { shared, alone }: FileCores): number {
+  const cpus = availableParallelism();
+  const beside = shared[file] ?? 1;
+  const needs = alone[file] ?? (beside >= HEAVY && remembers ? cpus : beside);
+  return Math.min(cpus, Math.max(1, Math.round(needs)));
+}
+
+// The path that the preload of a test file sends first, as a line.
+async function askedFor(socket: Socket, signal: AbortSignal): Promise<string> {
+  const chunks: string[] = [];
+  for await (const [chunk] of on(socket, 'data', { signal })) {
+    chunks.push(String(chunk));
+    const text = chunks.join('');
+    if (text.endsWith('\n')) {
+      // Nothing else comes, but the socket says that it closed only while it flows.
+      socket.resume();
+      return text.trimEnd();
+    }
+  }
+  return '';
+}
+
+async function lend(
+  semaphore: Semaphore,
+  socket: Socket,
+  cores: FileCores,
+): Promise<void> {
   const closed = new AbortController();
   socket.once('close', () => closed.abort());
   // A test file that dies resets its connection; the close that follows the
   // error gives its permit back.
   socket.on('error', () => {});
   try {
-    await using _permit = await semaphore.acquire({ signal: closed.signal });
+    const file = await askedFor(socket, closed.signal);
+    const weight = permitsFor(file, cores);
+    lent.set(file, weight);
+    await using _permits = await semaphore.acquire({
+      signal: closed.signal,
+      weight,
+    });
     socket.write('+');
     if (!closed.signal.aborted) {
       await new Promise((resolve) =>
@@ -143,7 +264,7 @@ async function lend(semaphore: Semaphore, socket: Socket): Promise<void> {
       );
     }
   } catch (error) {
-    if (closed.signal.aborted) return;
+    if (closed.signal.aborted || socket.destroyed) return;
     throw error;
   }
 }
@@ -163,12 +284,13 @@ async function lender(): Promise<AsyncDisposable & { path: string }> {
     name: `test-files-of-${cpus}-cpus`,
     permits: cpus,
   });
+  const cores = await lastCores();
   const endpoint = new PipeEndpoint(`test-permits-${process.pid}`, {
     prefix: 'zukhruf-nx',
   });
   stack.use(
     await endpoint.listen((socket) => {
-      lend(semaphore, socket).catch((error: unknown) => {
+      lend(semaphore, socket, cores).catch((error: unknown) => {
         process.stderr.write(
           `The runner took no permit of the machine for a test file: ${inspect(error)}\n`,
         );
@@ -197,13 +319,66 @@ await using permits =
 // of its suites leave out the start-up of each file's process (ADR 0030,
 // tools/test-split). Each pass starts the file empty, so it holds the last
 // pass of the run. Off Linux there is no /proc/self/stat to read it from.
-const cpuFile =
-  process.platform === 'linux' && Boolean(process.env.ZUKHRUF_TEST_CPU_REPORT)
-    ? join(process.cwd(), 'test-cpu.jsonl')
-    : undefined;
+// A run that nobody asked for the report measures too, in a file that it
+// removes, because its permits go by the cores of the last run.
+const isReported = Boolean(process.env.ZUKHRUF_TEST_CPU_REPORT);
+const measuredFile = isReported
+  ? join(process.cwd(), 'test-cpu.jsonl')
+  : coresFile === undefined
+    ? undefined
+    : `${coresFile}.${process.pid}.jsonl`;
+const cpuFile = process.platform === 'linux' ? measuredFile : undefined;
+
+interface Measured {
+  readonly file: string;
+  readonly cpu: number;
+  readonly wall: number;
+}
+
+const isMeasured = (value: unknown): value is Measured =>
+  typeof value === 'object' &&
+  value !== null &&
+  'file' in value &&
+  typeof value.file === 'string' &&
+  'cpu' in value &&
+  typeof value.cpu === 'number' &&
+  'wall' in value &&
+  typeof value.wall === 'number';
+
+// Keeps the cores of each file that this run ran, for the permits of the next.
+// A file that fails can end early, so only a green run says what a file needs
+// alone, and a red one that a file looks heavy beside others.
+async function rememberCores(isGreen: boolean): Promise<void> {
+  if (cpuFile === undefined || coresFile === undefined || !remembers) return;
+  const lines = (await readFile(cpuFile, 'utf8')).split('\n').filter(Boolean);
+  const last = await lastCores();
+  const wasAlone = ({ file }: Measured) =>
+    lent.get(file) === availableParallelism();
+  const { alone = [], shared = [] } = Object.groupBy(
+    lines.map((line): unknown => JSON.parse(line)).filter(isMeasured),
+    (measured) => (wasAlone(measured) ? 'alone' : 'shared'),
+  );
+  const cores = (files: readonly Measured[]) =>
+    Object.fromEntries<number>(
+      files.map(({ file, cpu, wall }): [string, number] => [file, cpu / wall]),
+    );
+  const draft = `${coresFile}.${process.pid}`;
+  await writeFile(
+    draft,
+    JSON.stringify({
+      cpus: availableParallelism(),
+      shared: { ...last.shared, ...cores(shared) },
+      alone: { ...last.alone, ...(isGreen ? cores(alone) : {}) },
+    } satisfies FileCores),
+  );
+  await rename(draft, coresFile);
+}
 
 async function nodeTest(rerun: readonly string[]): Promise<End> {
-  if (cpuFile !== undefined) await writeFile(cpuFile, '');
+  if (cpuFile !== undefined) {
+    await mkdir(dirname(cpuFile), { recursive: true });
+    await writeFile(cpuFile, '');
+  }
   const node = await new Command(
     process.execPath,
     [`--import=${concurrentTests}`, ...others, ...rerun, ...files],
@@ -212,7 +387,7 @@ async function nodeTest(rerun: readonly string[]): Promise<End> {
         ...process.env,
         ...(permits === undefined
           ? {}
-          : { ZUKHRUF_TEST_PERMITS: permits.path }),
+          : { ZUKHRUF_TEST_PERMIT_PIPE: permits.path }),
         ...(cpuFile === undefined ? {} : { ZUKHRUF_TEST_CPU: cpuFile }),
       },
       clock: globalThis,
@@ -257,13 +432,10 @@ async function failedFirst(kept: string): Promise<End> {
   const first = `${kept}.${process.pid}.first`;
   const rest = `${kept}.${process.pid}.rest`;
   try {
-    const previous = await lastAttempt(kept);
     if (previous === undefined) {
-      return await keep(
-        await nodeTest([`--test-rerun-failures=${first}`]),
-        first,
-        kept,
-      );
+      const end = await nodeTest([`--test-rerun-failures=${first}`]);
+      if (end.exitCode !== undefined) await rememberCores(end.exitCode === 0);
+      return await keep(end, first, kept);
     }
     await writeFile(
       first,
@@ -302,12 +474,6 @@ async function failedFirst(kept: string): Promise<End> {
   }
 }
 
-// Node refuses a random order beside a rerun state (ERR_INVALID_ARG_VALUE,
-// v26.13.1), so a run in a random order runs every test once, and the state
-// waits for the next run.
-const randomized = others.some((word) =>
-  /^--test-random(?:ize|-seed)(?:=|$)/.test(word),
-);
 const refused = others.find((word) =>
   /^--test-rerun-failures(?:=|$)/.test(word),
 );
@@ -316,6 +482,7 @@ if (refused === undefined) {
     state === undefined || randomized
       ? await nodeTest([])
       : await failedFirst(state);
+  if (cpuFile !== undefined && !isReported) await rm(cpuFile, { force: true });
   if (end.signal === undefined) {
     process.exitCode = end.exitCode;
   } else {
