@@ -15,7 +15,7 @@ const SEVERITY: Record<LogLevel, string> = {
 };
 
 // A bare log.info() event has a message or a name, and no request. Copied in
-// otlp/otlp-drain.ts (docs/copied-code.md).
+// opentelemetry/send-events-to-opentelemetry.ts (docs/copied-code.md).
 function summaryOfBareEvent(event: WideEvent): string {
   if (typeof event.message === 'string') return event.message;
   return typeof event.event === 'string' ? event.event : event.service;

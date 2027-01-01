@@ -9,23 +9,32 @@ The words in these documents have one meaning each. See the glossary in [CONTEXT
 ## Use it
 
 ```sh
-npm install @zukhruf/evlog evlog hono
+npm install @zukhruf/evlog evlog hono \
+  @opentelemetry/api @opentelemetry/exporter-logs-otlp-http @opentelemetry/resources @opentelemetry/sdk-logs
 ```
 
 ```ts title="src/logging.ts"
+import { OTLPLogExporter } from '@opentelemetry/exporter-logs-otlp-http';
+import { resourceFromAttributes } from '@opentelemetry/resources';
+import {
+  BatchLogRecordProcessor,
+  LoggerProvider,
+} from '@opentelemetry/sdk-logs';
 import { defineEvlog, initLogger, log, toLoggerConfig } from 'evlog';
 
-import { LogsDroppedWarning, RemoteSink, serverPreset } from '@zukhruf/evlog';
-import { createOTLPDrain } from '@zukhruf/evlog/otlp';
+import { serverPreset } from '@zukhruf/evlog';
+import { sendEventsToOpenTelemetry } from '@zukhruf/evlog/opentelemetry';
 
-const otlp = new RemoteSink(
-  'otlp',
-  createOTLPDrain({
-    serviceName: 'api',
-    recordShape: 'compact',
-    semanticConventions: true,
+// It sends to OTEL_EXPORTER_OTLP_ENDPOINT. Call logs.shutdown() when the server stops.
+export const logs = new LoggerProvider({
+  resource: resourceFromAttributes({
+    'service.name': 'api',
+    'service.version': process.env.BUILD_SHA,
   }),
-);
+  processors: [
+    new BatchLogRecordProcessor({ exporter: new OTLPLogExporter() }),
+  ],
+});
 
 export const config = defineEvlog({
   extends: serverPreset(),
@@ -35,28 +44,14 @@ export const config = defineEvlog({
     commitHash: process.env.BUILD_SHA,
     version: process.env.BUILD_SHA,
   },
-  plugins: [otlp.plugin()],
+  plugins: [sendEventsToOpenTelemetry(logs.getLogger('evlog'))],
   exclude: ['/api/healthz', '/assets/**'],
 });
 
 initLogger(toLoggerConfig(config));
 process.on('warning', (warning) => {
-  // Not through log: the sink would drop that event too, and warn without end.
-  if (warning instanceof LogsDroppedWarning) {
-    console.error(
-      JSON.stringify({
-        timestamp: new Date().toISOString(),
-        level: 'warn',
-        service: 'api',
-        event: 'process.warning',
-        message: warning.message,
-      }),
-    );
-    return;
-  }
   log.warn({ event: 'process.warning', error: warning });
 });
-export { otlp };
 export { log } from 'evlog';
 ```
 
@@ -127,7 +122,20 @@ No rule on names sees a secret in a pair such as `{ name: 'password', value: 'â€
 
 An app adds its own paths in its config. evlog concatenates `redact.paths` and `redact.patterns` of the config with those of the preset (`defineEvlog` `extends`).
 
-## Send events to a log store
+## Send events to OpenTelemetry
+
+`sendEventsToOpenTelemetry(logger)` of `@zukhruf/evlog/opentelemetry` is the one way to send events over OTLP: a plugin that gives each event to OpenTelemetry's own SDK, which batches, retries and sends it ([ADR 0018](./docs/adr/0018-events-leave-over-otlp-through-the-opentelemetry-sdk.md)). [Use it](#use-it) shows the setup.
+
+- The text of a record is the summary of its request, such as `GET /orders (200)`. An event outside a request has its `message`, else its `event`.
+- `event` is also the event name of the record, and the other fields are its attributes, with their nesting.
+- An error is the exception of the record (`exception.type`, `exception.message` and `exception.stacktrace`). Its own fields, such as its `code`, stay under `error`.
+- `traceId` and `spanId` link the record to its span. The resource of the provider names the service, its environment and its build.
+- An event is redacted before the plugin gets it. Every other field leaves.
+- OpenTelemetry reports a batch that the store refused to its `diag` logger, with the cause and not with the number of events. `startNodeSdk()` sets that logger; without it, call `diag.setLogger()`.
+
+Give the plugin a `LoggerProvider` of its own, and not the one of `startNodeSdk()`, whose records `sendLogRecordsToEvlog()` turns into events: a shared one would send each event around without end.
+
+## Send events to another store
 
 Each sink is one evlog drain plugin: a `RemoteSink` over one of evlog's own adapters. The package writes no adapter of its own, except where evlog has none or its own cannot do the job ([ADR 0009](./docs/adr/0009-each-sink-is-its-own-drain-plugin-and-the-fields-of-every-event-are-their-own-plugin.md)).
 
@@ -137,25 +145,15 @@ import { sendBatchToSentry } from 'evlog/sentry';
 import { defineDrain, isErrorWideEvent } from 'evlog/toolkit';
 
 import { AllowedFields, RemoteSink, eventFields } from '@zukhruf/evlog';
-import { createOTLPDrain } from '@zukhruf/evlog/otlp';
 
-const otlp = new RemoteSink(
-  'otlp',
-  createOTLPDrain({
-    serviceName: 'api',
-    recordShape: 'compact',
-    semanticConventions: false,
-  }),
-  {
-    allowedFields: new AllowedFields([
-      'route',
-      'status',
-      'error.name',
-      'error.code',
-    ]),
-  },
-);
-const betterStack = new RemoteSink('better-stack', createBetterStackDrain());
+const betterStack = new RemoteSink('better-stack', createBetterStackDrain(), {
+  allowedFields: new AllowedFields([
+    'route',
+    'status',
+    'error.name',
+    'error.code',
+  ]),
+});
 const sentry = new RemoteSink(
   'sentry-issues',
   defineDrain({
@@ -173,7 +171,6 @@ const sentry = new RemoteSink(
 
 const plugins = [
   eventFields({ component: 'api' }),
-  otlp.plugin(),
   betterStack.plugin(),
   sentry.plugin(),
 ];
@@ -187,27 +184,25 @@ Each sink:
 
 1. Wraps its adapter in evlog's `createDrainPipeline`, and gives it as `drainPlugin(<name>)` from `plugin()`. It keeps evlog's batching.
 2. Gives its adapter the event projected to its `allowedFields`, when it has them: an error and any other object leave only through their listed keys whose values are scalars or arrays of scalars, and `timestamp`, `level`, `service` and `environment` always leave.
-3. Reports the events that its pipeline drops as a `LogsDroppedWarning` through `process.emitWarning`. Its `count` is the number of dropped events, also when the store refuses a part of a batch. A full buffer loses one event for each new one: the first is reported at once, and the others together, with the next batch that fails or when the buffer is empty again. A listener that logs warnings writes this one elsewhere, as [Use it](#use-it) does.
+3. Reports the events that its pipeline drops as a `LogsDroppedWarning` through `process.emitWarning`. Its `count` is the number of dropped events, also when the store refuses a part of a batch. A full buffer loses one event for each new one: the first is reported at once, and the others together, with the next batch that fails or when the buffer is empty again. A listener that logs warnings writes this one elsewhere, as the sink would drop that event too.
 4. Flushes on `flush()` and on `[Symbol.asyncDispose]()`.
 
 The name of a sink is the name of its plugin, and evlog keeps the last plugin of a name, so two sinks of one app need two names.
 
 A key of an `AllowedFields` list is a path (`error.name`) and also the own name of a field with a dot in it, as in `log.set({ 'http.route': '/' })`.
 
-Four more things are easy to miss with an `AllowedFields` list:
+Three more things are easy to miss with an `AllowedFields` list:
 
-- **`path` is the route template, not the address** ([Set up logging in a Hono server](#set-up-logging-in-a-hono-server)). The compact record of evlog's OTLP adapter builds its summary line, `GET /patients/:id (200)`, from it, so list `path` to keep that line.
-
-- **`message` and `event` are the text of an event outside a request.** `createOTLPDrain()` reads the text from them, so a list with neither leaves the name of the service as the text.
+- **`path` is the route template, not the address** ([Set up logging in a Hono server](#set-up-logging-in-a-hono-server)). An adapter builds the summary line of a request, `GET /patients/:id (200)`, from it, so list `path` to keep that line.
 
 - **A function around an adapter must call its `raw()`.** `defineDrain` over the adapter's `raw()` keeps the report of dropped events. A plain function around the adapter loses it: the adapter swallows its own failure, and `raw()` is the call that rejects.
 
-- **`traceId`, `spanId`, `version` and `commitHash` leave only when the list has them.** evlog's OTLP adapter reads them from the event to link the log to its trace and to name the release.
+- **`traceId`, `spanId`, `version` and `commitHash` leave only when the list has them.** An adapter reads them from the event to link the log to its trace and to name the release.
 
 In a server, the sinks live as long as the process. Call their flushes from the cleanup stack of the program, as the `src/server.ts` of `@zukhruf/nx:node-app` does (`cleanup.defer(flushLogs)`), and before `process.exit()` after a fatal boot error:
 
 ```ts
-await Promise.all([otlp.flush(), betterStack.flush(), sentry.flush()]);
+await Promise.all([betterStack.flush(), sentry.flush()]);
 ```
 
 Do not declare a sink with `await using` at the top level of a module: it is disposed when the module finishes its evaluation.
@@ -294,14 +289,14 @@ better-auth answers every auth call under one catch-all route (`/api/auth/*`). C
 
 ## Log from a CLI or a daemon
 
-The root export imports neither Hono nor a Hono part. A process with no Hono server, such as a CLI or a daemon, needs only the root export: `serverPreset()`, `eventFields()`, `RemoteSink` and `withWideEvent()`. To send over OTLP, it takes `createOTLPDrain()` of `@zukhruf/evlog/otlp`, which imports no Hono part either.
+The root export imports neither Hono nor a Hono part. A process with no Hono server, such as a CLI or a daemon, needs only the root export: `serverPreset()`, `eventFields()`, `RemoteSink` and `withWideEvent()`.
 
 In a scope that ends, such as a CLI run, a job or a test, declare each sink with `await using`, which flushes it when the scope ends:
 
 ```ts
-await using otlp = new RemoteSink(
-  'otlp',
-  createOTLPDrain({ serviceName: 'import' }),
+await using betterStack = new RemoteSink(
+  'better-stack',
+  createBetterStackDrain(),
 );
 ```
 
@@ -313,17 +308,16 @@ A library that logs declares `evlog` as a peer dependency of the host's major ve
 
 The package uses evlog as it is designed. It works around a gap only where evlog has no way to do the thing, and says so here (Ezz, 2026-12-17 and 2026-12-29; [ADR 0006](./docs/adr/0006-three-gaps-of-evlog-are-worked-around-here-until-evlog-fixes-them.md)). When evlog ships a fix, the package removes its workaround and keeps its own API. The move to evlog 3 is backlog #9041.
 
-| Gap in evlog 2.41.0                                                                                                                                                                                                                                                                                                   | Evidence                                        | Workaround here                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| An event of a bare `log.info()` runs no plugin, and `env` holds only 5 fixed fields. A field such as `component` cannot reach every event.                                                                                                                                                                            | `emitWideEvent()`, `EnvironmentContext`         | `eventFields(fields)` sets the fields in an enricher, on request events and `withWideEvent()` events. A bare `log.*` event gets no workaround: it waits for the fix in evlog (backlog #9041; [ADR 0009](./docs/adr/0009-each-sink-is-its-own-drain-plugin-and-the-fields-of-every-event-are-their-own-plugin.md)).                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| The error serializer keeps a fixed list of keys, so the own fields of an error (`errno` and `syscall` of Node, `number` and `state` of SQL Server, an app's own) and the members of an `AggregateError` are lost. A bare `log.*` event runs no `extendLogger`, and `redact.transform` sees only the serialized error. | `serializeError()`, `createLogMethod()`         | `serverPreset()` holds the `extendLogger` plugin `error-fields`, which copies each own field of the error whose value is a scalar or an array of scalars, the members of an `AggregateError`, and the same fields of up to 5 causes, before evlog serializes the error. It does so for an error of `log.error()` and for an `error` in the fields of `log.set()` and of each level method. evlog 2.41.0 also merges a later error into the earlier one, so the plugin makes the last error of an event replace the one before it, as evlog 3 does by itself. Redaction runs over them. A bare `log.error()` still loses them: it waits for the fix in evlog (backlog #9041; [ADR 0010](./docs/adr/0010-an-error-keeps-its-own-scalar-fields-and-those-of-its-causes.md)). |
-| An event is written with `JSON.stringify`, which throws on a `bigint`: the request answers 500 and its event is lost.                                                                                                                                                                                                 | `emitWideEvent()`, `outputWideEvent()`          | `serverPreset()` writes each `bigint` as its decimal string in `redact.transform`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| An event is redacted before it is enriched, so what an enricher copies from a header is not.                                                                                                                                                                                                                          | `runEnrichAndDrain()`                           | `serverPreset()` redacts what the default enrichers add. An app's own enricher gets no workaround: it adds no secret.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| With `pretty: true`, a tagged log (`log.info('auth', 'text')`) goes to the console as it is, with no redaction, and reaches no sink.                                                                                                                                                                                  | `emitTaggedLog()`                               | None. Log an object: `log.info({ message: 'text' })`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| A `log.fork()` event reaches the plugins only when the middleware options have an `enrich` or a `drain`, or `initLogger()` got a drain.                                                                                                                                                                               | `forkBackgroundLogger()`                        | `requestLogging()` always gives the options an `enrich`, the one that shows the route as the path.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| evlog runs no `extendLogger` on a fork, so an error that a fork throws keeps its name, message, stack and code, and loses its own fields.                                                                                                                                                                             | `forkBackgroundLogger()`                        | None.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| evlog has no adapter for Google Cloud Logging.                                                                                                                                                                                                                                                                        | `dist/adapters/` lists no such adapter          | `createCloudLoggingDrain({ projectId, stream? })` of `@zukhruf/evlog/google-cloud` writes Cloud Logging's structured JSON lines (`severity`, `time` from evlog's `timestamp`, `logging.googleapis.com/trace`, `logging.googleapis.com/spanId`) to `stream`, `process.stdout` by default. `projectId` is required: Cloud Logging links a line to its trace only through the trace's resource name, `projects/<projectId>/traces/<trace id>`. Set evlog's `silent: true` with it, as evlog documents for platforms that read stdout, so evlog's own console line does not write each event twice.                                                                                                                                                                           |
-| Over OTLP, the text of a record that is no request is the name of the service, so a list of logs reads `api` on each line, an error too. No option gives another text.                                                                                                                                                | `toOTLPLogRecord()` in `dist/adapters/otlp.mjs` | `createOTLPDrain()` of `@zukhruf/evlog/otlp` gives the message of the event, else its `event`, else the service. The text must be one of these two fields: an allow-list of a `RemoteSink` that leaves them out leaves the name of the service.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| Gap in evlog 2.41.0                                                                                                                                                                                                                                                                                                   | Evidence                                | Workaround here                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| An event of a bare `log.info()` runs no plugin, and `env` holds only 5 fixed fields. A field such as `component` cannot reach every event.                                                                                                                                                                            | `emitWideEvent()`, `EnvironmentContext` | `eventFields(fields)` sets the fields in an enricher, on request events and `withWideEvent()` events. A bare `log.*` event gets no workaround: it waits for the fix in evlog (backlog #9041; [ADR 0009](./docs/adr/0009-each-sink-is-its-own-drain-plugin-and-the-fields-of-every-event-are-their-own-plugin.md)).                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| The error serializer keeps a fixed list of keys, so the own fields of an error (`errno` and `syscall` of Node, `number` and `state` of SQL Server, an app's own) and the members of an `AggregateError` are lost. A bare `log.*` event runs no `extendLogger`, and `redact.transform` sees only the serialized error. | `serializeError()`, `createLogMethod()` | `serverPreset()` holds the `extendLogger` plugin `error-fields`, which copies each own field of the error whose value is a scalar or an array of scalars, the members of an `AggregateError`, and the same fields of up to 5 causes, before evlog serializes the error. It does so for an error of `log.error()` and for an `error` in the fields of `log.set()` and of each level method. evlog 2.41.0 also merges a later error into the earlier one, so the plugin makes the last error of an event replace the one before it, as evlog 3 does by itself. Redaction runs over them. A bare `log.error()` still loses them: it waits for the fix in evlog (backlog #9041; [ADR 0010](./docs/adr/0010-an-error-keeps-its-own-scalar-fields-and-those-of-its-causes.md)). |
+| An event is written with `JSON.stringify`, which throws on a `bigint`: the request answers 500 and its event is lost.                                                                                                                                                                                                 | `emitWideEvent()`, `outputWideEvent()`  | `serverPreset()` writes each `bigint` as its decimal string in `redact.transform`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| An event is redacted before it is enriched, so what an enricher copies from a header is not.                                                                                                                                                                                                                          | `runEnrichAndDrain()`                   | `serverPreset()` redacts what the default enrichers add. An app's own enricher gets no workaround: it adds no secret.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| With `pretty: true`, a tagged log (`log.info('auth', 'text')`) goes to the console as it is, with no redaction, and reaches no sink.                                                                                                                                                                                  | `emitTaggedLog()`                       | None. Log an object: `log.info({ message: 'text' })`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| A `log.fork()` event reaches the plugins only when the middleware options have an `enrich` or a `drain`, or `initLogger()` got a drain.                                                                                                                                                                               | `forkBackgroundLogger()`                | `requestLogging()` always gives the options an `enrich`, the one that shows the route as the path.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| evlog runs no `extendLogger` on a fork, so an error that a fork throws keeps its name, message, stack and code, and loses its own fields.                                                                                                                                                                             | `forkBackgroundLogger()`                | None.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| evlog has no adapter for Google Cloud Logging.                                                                                                                                                                                                                                                                        | `dist/adapters/` lists no such adapter  | `createCloudLoggingDrain({ projectId, stream? })` of `@zukhruf/evlog/google-cloud` writes Cloud Logging's structured JSON lines (`severity`, `time` from evlog's `timestamp`, `logging.googleapis.com/trace`, `logging.googleapis.com/spanId`) to `stream`, `process.stdout` by default. `projectId` is required: Cloud Logging links a line to its trace only through the trace's resource name, `projects/<projectId>/traces/<trace id>`. Set evlog's `silent: true` with it, as evlog documents for platforms that read stdout, so evlog's own console line does not write each event twice.                                                                                                                                                                           |
 
 ## Errors
 
@@ -333,7 +327,7 @@ The package uses evlog as it is designed. It works around a gap only where evlog
 
 ## What the package does not do
 
-- **It has no adapter for a service that evlog covers.** Better Stack, Sentry, Axiom, Datadog, Loki and the others are evlog's adapters, and `RemoteSink` takes them. `createOTLPDrain()` is evlog's OTLP adapter too, [with one gap worked around](#workarounds-until-evlog-fixes-them).
+- **It has no adapter for a service that evlog covers.** Better Stack, Sentry, Axiom, Datadog, Loki and the others are evlog's adapters, and `RemoteSink` takes them.
 - **It does not set up OpenTelemetry tracing.** The NodeSDK and its instrumentations are traces, not logs; each app starts them, and gives `removeErrorText()`, `logSpanAttributes()` and `sendLogRecordsToEvlog()` to its own SDK.
 - **It has no browser logger.** The browser side is `evlog/http`.
 - **It does not choose an app's fields that leave the machine.** Each app lists them in its own `AllowedFields`. The package adds only `timestamp`, `level`, `service` and `environment`, and lets an object leave only through its listed scalar keys.
@@ -431,6 +425,7 @@ export function clientLogs(options: {
 export function traceContext(): EvlogPlugin;
 export function removeErrorText(): SpanProcessor; // @opentelemetry/sdk-trace
 export function logSpanAttributes(names: readonly string[]): SpanProcessor; // @opentelemetry/sdk-trace
+export function sendEventsToOpenTelemetry(logger: Logger): EvlogPlugin; // @opentelemetry/api
 export function sendLogRecordsToEvlog(): LogRecordProcessor; // @opentelemetry/sdk-logs
 
 // @zukhruf/evlog/better-auth: better-auth and hono are optional peers (it loads hono/context-storage)
@@ -440,11 +435,6 @@ export type AuthOperationContext = Pick<
 > & { context: Pick<AuthContext, 'baseURL'> };
 export function nameAuthOperation(ctx: AuthOperationContext): void;
 export function betterAuthLogger(): Logger; // better-auth's Logger
-
-// @zukhruf/evlog/otlp: evlog's own drain, until evlog gives an event of no request its text (ADR 0006)
-export function createOTLPDrain(
-  config: Partial<OTLPConfig> & { serviceName: string }, // evlog/otlp
-): DrainFn;
 
 // @zukhruf/evlog/google-cloud: until evlog has a Cloud Logging adapter (ADR 0006);
 // set evlog's silent: true with it
@@ -475,3 +465,4 @@ export function createCloudLoggingDrain(options: {
 - [ADR 0015](./docs/adr/0015-the-route-template-stands-for-the-address-of-a-request.md): the route template stands for the address of a request.
 - [ADR 0016](./docs/adr/0016-the-log-records-of-opentelemetry-go-through-evlog.md): the log records of OpenTelemetry go through evlog.
 - [ADR 0017](./docs/adr/0017-a-span-processor-copies-named-span-attributes-to-the-log-event-of-the-request.md): a span processor copies named span attributes to the log event of the request.
+- [ADR 0018](./docs/adr/0018-events-leave-over-otlp-through-the-opentelemetry-sdk.md): events leave over OTLP through the OpenTelemetry SDK.

@@ -14,9 +14,9 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 
 ## Code in two places
 
-**`summaryOfBareEvent`: the text of an event that is no request, its message, else its `event`, else the service.**
+**`summaryOfBareEvent`: the text of an event that is no request, its message, else its `event`.**
 
-- Places: `src/google-cloud/cloud-logging-drain.ts` and `src/otlp/otlp-drain.ts` (#12169).
-- Same: the whole function.
-- Changed: nothing.
-- Rule: mirror every fix in both copies and name both files in the commit. Extract at a third drain that gives an event its text.
+- Places: `src/google-cloud/cloud-logging-drain.ts` and `src/opentelemetry/send-events-to-opentelemetry.ts` (#12169).
+- Same: the order of the two fields.
+- Changed: with neither, Cloud Logging gets the name of the service, and an OpenTelemetry record has no body.
+- Rule: mirror every fix in both copies and name both files in the commit. Extract at a third place that gives an event its text.
