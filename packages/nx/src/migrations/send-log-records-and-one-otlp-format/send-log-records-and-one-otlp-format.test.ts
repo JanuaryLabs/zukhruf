@@ -9,6 +9,7 @@ import { readManifest } from '../../testing/generated-json.ts';
 import { fileContents, generatorTree } from '../../testing/generator-tree.ts';
 import { replaceIn } from '../../testing/replace-in.ts';
 import { restoreProtocolChoice } from '../../testing/restore-protocol-choice.ts';
+import { restoreRemoteSink } from '../../testing/restore-remote-sink.ts';
 import sendLogRecordsAndOneOtlpFormat from './send-log-records-and-one-otlp-format.ts';
 
 const name = 'send-log-records-and-one-otlp-format';
@@ -19,10 +20,11 @@ const install =
   'Run npm install: nx migrate reinstalls only when the dependencies of the root package.json change';
 const exporterStep = `${name}: ${manifestPath} loses ${jsonExporter}, which no file imports. ${install}`;
 
-/** The workspace that node-app writes now. */
+/** The workspace that node-app writes now, with the logging.ts from before #12174. */
 async function today(): Promise<Tree> {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: root });
+  restoreRemoteSink(tree);
   return tree;
 }
 

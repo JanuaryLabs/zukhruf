@@ -214,6 +214,9 @@
     "yaml": "^2.9.1"
   },
   "devDependencies": {
+    "@opentelemetry/exporter-logs-otlp-http": "0.303.0",
+    "@opentelemetry/resources": "3.2.0",
+    "@opentelemetry/sdk-logs": "3.2.0",
     "@sdk-it/cli": "0.53.43",
     "@sdk-it/hono": "0.53.43",
     "@testrig/containers": "^0.1.5",

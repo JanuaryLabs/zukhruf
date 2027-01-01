@@ -114,9 +114,13 @@ export function writeProjectPackageJson(tree: Tree, app: App): void {
         '@hono/node-server': versions['@hono/node-server'],
         '@hono/otel': versions['@hono/otel'],
         '@opentelemetry/api': versions['@opentelemetry/api'],
+        '@opentelemetry/exporter-logs-otlp-http':
+          versions['@opentelemetry/exporter-logs-otlp-http'],
         ...spanDependencies,
         '@opentelemetry/instrumentation-runtime-node':
           versions['@opentelemetry/instrumentation-runtime-node'],
+        '@opentelemetry/resources': versions['@opentelemetry/resources'],
+        '@opentelemetry/sdk-logs': versions['@opentelemetry/sdk-logs'],
         '@opentelemetry/sdk-node': versions['@opentelemetry/sdk-node'],
         '@opentelemetry/semantic-conventions':
           versions['@opentelemetry/semantic-conventions'],

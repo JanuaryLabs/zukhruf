@@ -49,6 +49,14 @@ export function startNodeSdk({ logRecordProcessors }) {
 }
 `;
 
+/** The start of the SDK with the diag logger that the real one sets. */
+const sdkThatReportsProblems = `import { DiagConsoleLogger, DiagLogLevel, diag } from '@opentelemetry/api';
+
+export function startNodeSdk() {
+  diag.setLogger(new DiagConsoleLogger(), DiagLogLevel.WARN);
+}
+`;
+
 /**
  * Runs `probe` beside the modules that node-app writes, in a child process on
  * the packages they import, @zukhruf/evlog from its source. The environment is
@@ -95,6 +103,8 @@ async function runProbe(
     '@zukhruf/async',
     '@zukhruf/evlog',
     '@opentelemetry/api',
+    '@opentelemetry/exporter-logs-otlp-http',
+    '@opentelemetry/resources',
     '@opentelemetry/sdk-logs',
     '@opentelemetry/sdk-trace',
     '@opentelemetry/semantic-conventions',
@@ -158,22 +168,12 @@ process.stdout.write('\\n' + response.headers.get('x-request-id'));
   };
 }
 
-/** The one record that the collector got, with the value of each attribute. */
-function onlyRecord(logs: readonly ReceivedLog[]) {
+/** The one record that the collector got. */
+function onlyRecord(logs: readonly ReceivedLog[]): ReceivedLog {
   const [log] = logs;
   assert.ok(log, 'The collector got no record');
   assert.equal(logs.length, 1, JSON.stringify(logs));
-  return {
-    resource: log.resource,
-    traceId: log.traceId,
-    spanId: log.spanId,
-    attributes: Object.fromEntries(
-      log.attributes.map(({ key, value }): [string, unknown] => [
-        key,
-        Object.values(value)[0],
-      ]),
-    ),
-  };
+  return log;
 }
 
 /** The one event that the app logged. */
@@ -185,11 +185,11 @@ function onlyEvent(output: string): Record<string, unknown> {
 
 const oneEvent = `import { flushLogs, log } from './src/logging.ts';
 
-log.info({ event: 'order.placed', method: 'POST', order: { id: 7 } });
+log.info({ event: 'order.placed', order: { id: 7 } });
 await flushLogs();
 `;
 
-test('an event reaches the collector as one OTLP log that names the service, and its shape is the compact one of evlog 3', async () => {
+test('an event reaches the collector as one OTLP log that names the service, its text is its name, and its fields keep their nesting', async () => {
   await using receiver = await otlpReceiver();
 
   const { stderr, written } = await runProbe(oneEvent, {
@@ -197,20 +197,12 @@ test('an event reaches the collector as one OTLP log that names the service, and
   });
 
   assert.deepEqual(receiver.paths, ['/v1/logs']);
-  assert.equal(receiver.logs.length, 1);
-  const [log] = receiver.logs;
-  assert.ok(log);
+  const log = onlyRecord(receiver.logs);
   assert.equal(log.resource['service.name'], 'backend');
-  assert.equal(log.body, 'POST');
-  assert.deepEqual(log.attributes.map(({ key }) => key).toSorted(), [
-    'event',
-    'http.request.method',
-    'method',
-    'order.id',
-  ]);
-  assert.partialDeepStrictEqual(onlyRecord(receiver.logs).attributes, {
+  assert.equal(log.body, 'order.placed');
+  assert.deepEqual(log.attributes, {
     event: 'order.placed',
-    'order.id': '7',
+    order: { id: 7 },
   });
   assert.equal(stderr, '');
   assert.deepEqual(written, []);
@@ -230,7 +222,7 @@ test('the logs and the spans name the same service, version and environment', as
     'service.version': 'c0ffee',
     'deployment.environment.name': 'test',
   });
-  assert.partialDeepStrictEqual(receiver.logs[0]?.resource, spans);
+  assert.deepEqual(receiver.logs[0]?.resource, spans);
 });
 
 test('a log record that an instrumentation emits reaches the collector as one event with the ids of its span', async () => {
@@ -249,7 +241,7 @@ await flushLogs();
   assert.partialDeepStrictEqual(onlyRecord(receiver.logs), {
     traceId: '0af7651916cd43dd8448eb211c80319c',
     spanId: 'b7ad6b7169203331',
-    attributes: { event: 'copy.finished', rows: '7' },
+    attributes: { event: 'copy.finished', rows: 7 },
   });
 });
 
@@ -264,21 +256,22 @@ test('the logs leave as JSON whatever OTEL_EXPORTER_OTLP_PROTOCOL says', async (
   assert.equal(onlyRecord(receiver.logs).attributes['event'], 'order.placed');
 });
 
-test('logs that the collector refuses are one line on stderr and no event, which the collector would refuse too', async () => {
+test('logs that the collector refuses are one line of JSON on stderr with the cause, from OpenTelemetry, and no event, which the collector would refuse too', async () => {
   await using receiver = await otlpReceiver(401);
 
-  const { stderr } = await runProbe(oneEvent, {
-    OTEL_EXPORTER_OTLP_ENDPOINT: receiver.endpoint,
-  });
+  const { stderr } = await runProbe(
+    `import './src/instrumentation.ts';\n${oneEvent}`,
+    { OTEL_EXPORTER_OTLP_ENDPOINT: receiver.endpoint },
+    sdkThatReportsProblems,
+  );
 
   assert.equal(receiver.logs.length, 1);
   const lines = stderr.split('\n').filter((line) => line !== '');
   assert.equal(lines.length, 1, stderr);
   assert.partialDeepStrictEqual(parseJson<object>(lines[0] ?? ''), {
-    level: 'warn',
-    service: 'backend',
-    event: 'process.warning',
-    message: 'The otlp sink dropped 1 event(s): rejected',
+    name: 'OTLPExporterError',
+    message: 'Unauthorized',
+    code: '401',
   });
 });
 
@@ -288,15 +281,15 @@ test('a thrown 4xx logs at warn, its error with no stack, and nothing beside it'
   );
 
   assert.equal(logged['level'], 'warn');
-  assert.equal(sent.attributes['status'], '422');
+  assert.equal(sent.body, 'GET /api/probe (422)');
+  assert.equal(sent.attributes['status'], 422);
   const errors = Object.entries(sent.attributes).filter(([key]) =>
-    /^(?:error|cause|requestLogs)\b/.test(key),
+    /^(?:exception|error|cause|requestLogs)\b/.test(key),
   );
   assert.deepEqual(Object.fromEntries(errors), {
-    'error.name': 'Error',
-    'error.message': 'The dose is not a number',
-    'error.status': '422',
-    'error.cause.code': 'api/invalid-dose',
+    'exception.type': 'Error',
+    'exception.message': 'The dose is not a number',
+    error: { status: 422, cause: { code: 'api/invalid-dose' } },
   });
 });
 
@@ -306,10 +299,10 @@ test('a thrown 500 logs at error, its error with the stack', async () => {
   );
 
   assert.equal(logged['level'], 'error');
-  assert.equal(sent.attributes['status'], '500');
-  assert.equal(sent.attributes['error.message'], 'The pool is closed');
+  assert.equal(sent.attributes['status'], 500);
+  assert.equal(sent.attributes['exception.message'], 'The pool is closed');
   assert.match(
-    String(sent.attributes['error.stack']),
+    String(sent.attributes['exception.stacktrace']),
     /^Error: The pool is closed\n\s+at /,
   );
 });
@@ -339,8 +332,8 @@ await flushLogs();
   assert.equal(onlyEvent(stderr)['level'], 'warn');
   assert.partialDeepStrictEqual(onlyRecord(receiver.logs).attributes, {
     event: 'process.warning',
-    'error.message': 'The lease was not given back',
-    'error.code': 'LEASE_KEPT',
+    'exception.message': 'The lease was not given back',
+    error: { code: 'LEASE_KEPT' },
   });
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: 'apps/backend' });

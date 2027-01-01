@@ -4,9 +4,14 @@ import { text } from 'node:stream/consumers';
 
 import { parseJson } from '@nx/devkit';
 
-/** An OTLP/JSON value of the kinds that the tests read. */
+/** An OTLP/JSON value. */
 interface Value {
   stringValue?: string;
+  boolValue?: boolean;
+  intValue?: number;
+  doubleValue?: number;
+  arrayValue?: { values: Value[] };
+  kvlistValue?: { values: Attribute[] };
 }
 
 interface Attribute {
@@ -31,9 +36,9 @@ interface LogsRequest {
 
 /** One log record as it arrived, with the resource that it names. */
 export interface ReceivedLog {
-  resource: Record<string, string | undefined>;
-  body: string;
-  attributes: Attribute[];
+  resource: Record<string, unknown>;
+  body: unknown;
+  attributes: Record<string, unknown>;
   traceId: string | undefined;
   spanId: string | undefined;
 }
@@ -87,16 +92,23 @@ async function listen(server: Server): Promise<string> {
   return `http://127.0.0.1:${address.port}`;
 }
 
+function decoded(value: Value): unknown {
+  if (value.kvlistValue) return decodedAll(value.kvlistValue.values);
+  if (value.arrayValue) return value.arrayValue.values.map(decoded);
+  return Object.values(value)[0];
+}
+
+const decodedAll = (attributes: Attribute[]): Record<string, unknown> =>
+  Object.fromEntries(attributes.map(({ key, value }) => [key, decoded(value)]));
+
 function receivedLogs({ resourceLogs }: LogsRequest): ReceivedLog[] {
   return resourceLogs.flatMap(({ resource, scopeLogs }) =>
     scopeLogs
       .flatMap(({ logRecords }) => logRecords)
       .map(({ body, attributes, traceId, spanId }) => ({
-        resource: Object.fromEntries(
-          resource.attributes.map(({ key, value }) => [key, value.stringValue]),
-        ),
-        body: body.stringValue ?? '',
-        attributes,
+        resource: decodedAll(resource.attributes),
+        body: decoded(body),
+        attributes: decodedAll(attributes),
         traceId,
         spanId,
       })),

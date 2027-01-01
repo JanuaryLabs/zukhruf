@@ -8,6 +8,7 @@ import {
 import { nodeAppRoots } from '../migrations/workspace.ts';
 import { generatedFile } from './generator-tree.ts';
 import { replaceText } from './replace-in.ts';
+import { restoreRemoteSink } from './restore-remote-sink.ts';
 
 const endpoint =
   '  OTEL_EXPORTER_OTLP_ENDPOINT: z.url({ protocol: /^https?$/ }),\n';
@@ -24,6 +25,7 @@ const todaysDrainOptions = `    semanticConventions: true,
  * older already stays.
  */
 export function restoreProtocolChoice(tree: Tree): void {
+  restoreRemoteSink(tree);
   for (const root of nodeAppRoots(tree)) {
     const file = (path: string) => joinPathFragments(root, path);
     const instrumentation = file('src/instrumentation.ts');

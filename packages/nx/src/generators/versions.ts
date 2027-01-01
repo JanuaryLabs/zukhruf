@@ -44,14 +44,17 @@ export const rootToolVersions = {
 export const appPackageVersions = {
   // node-app: the runtime of the backend, and its build tools.
   '@hono/node-server': '2.2.0',
-  // The seven of OpenTelemetry are the latest on 2026-12-28 (#11674, #11901).
-  // sdk-node depends on exactly this sdk-trace and this exporter, so they
-  // move with it. The API stays a range: the SDK and each traced library share
+  // The ten of OpenTelemetry are the latest on 2026-12-28 (#11674, #11901) and
+  // 2027-01-01 (#12174). sdk-node depends on exactly these exporters, this
+  // resources, this sdk-logs and this sdk-trace, so they move with it. The API stays a range: the SDK and each traced library share
   // one copy of it, and some of them pin another version (ADR 0042).
   '@hono/otel': '1.4.1',
   '@opentelemetry/api': '^1.10.0',
+  '@opentelemetry/exporter-logs-otlp-http': '0.303.0',
   '@opentelemetry/exporter-trace-otlp-proto': '0.303.0',
   '@opentelemetry/instrumentation-runtime-node': '0.40.0',
+  '@opentelemetry/resources': '3.2.0',
+  '@opentelemetry/sdk-logs': '3.2.0',
   '@opentelemetry/sdk-node': '0.303.0',
   '@opentelemetry/sdk-trace': '3.2.0',
   '@opentelemetry/semantic-conventions': '1.45.0',

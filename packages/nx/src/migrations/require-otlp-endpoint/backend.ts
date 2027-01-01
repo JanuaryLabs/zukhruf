@@ -11,8 +11,8 @@ import { collectorEndpoint } from '../../generators/node-app/image/telemetry.ts'
 import { collectorEntry } from '../../generators/node-app/source/env-example.ts';
 import { envTs } from '../../generators/node-app/source/env.ts';
 import { instrumentationTs } from '../../generators/node-app/source/instrumentation.ts';
-import { loggingTs } from '../../generators/node-app/source/logging.ts';
 import { testingStackTs } from '../../generators/node-app/source/stack.ts';
+import { loggingTsWithRemoteSink } from '../send-logs-through-opentelemetry/written-before-opentelemetry-logs.ts';
 import {
   type Edits,
   edit,
@@ -47,7 +47,7 @@ const app = {
 };
 const env = envTs(app.port);
 const loggingBefore = loggingTsWithOptionalEndpoint(app.name);
-const logging = loggingTs(app.name);
+const logging = loggingTsWithRemoteSink(app.name);
 const stackBefore = testingStackTsWithoutEndpoint(app);
 const stack = testingStackTs(app);
 

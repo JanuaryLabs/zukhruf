@@ -1,16 +1,22 @@
 export function loggingTs(name: string): string {
-  return `import { setImmediate } from 'node:timers/promises';
-
+  return `import { OTLPLogExporter } from '@opentelemetry/exporter-logs-otlp-http';
+import { resourceFromAttributes } from '@opentelemetry/resources';
+import {
+  BatchLogRecordProcessor,
+  LoggerProvider,
+} from '@opentelemetry/sdk-logs';
 import {
   ATTR_DEPLOYMENT_ENVIRONMENT_NAME,
   ATTR_SERVICE_NAME,
   ATTR_SERVICE_VERSION,
 } from '@opentelemetry/semantic-conventions';
 import { timeout, untilAborted } from '@zukhruf/async';
-import { LogsDroppedWarning, RemoteSink, serverPreset } from '@zukhruf/evlog';
-import { traceContext } from '@zukhruf/evlog/opentelemetry';
+import { serverPreset } from '@zukhruf/evlog';
+import {
+  sendEventsToOpenTelemetry,
+  traceContext,
+} from '@zukhruf/evlog/opentelemetry';
 import { defineEvlog, initLogger, log, toLoggerConfig } from 'evlog';
-import { createOTLPDrain } from 'evlog/otlp';
 
 // This module is imported by env.ts (to report validation failures), so it
 // runs before the environment is validated and reads the raw variables.
@@ -31,17 +37,14 @@ export const resourceAttributes = {
   }),
 };
 
-const otlp = new RemoteSink(
-  'otlp',
-  createOTLPDrain({
-    // The defaults of evlog 3: evlog 2.41 without them sends its old shape.
-    recordShape: 'compact',
-    semanticConventions: true,
-    // evlog's protobuf encoder blocks the event loop about 40 times longer.
-    protocol: 'http/json',
-    resourceAttributes,
-  }),
-);
+// Never the provider of startNodeSdk(): sendLogRecordsToEvlog() makes an event
+// of each record there, so each event would go around without end.
+const logs = new LoggerProvider({
+  resource: resourceFromAttributes(resourceAttributes),
+  processors: [
+    new BatchLogRecordProcessor({ exporter: new OTLPLogExporter() }),
+  ],
+});
 
 // serverPreset() sets the level from the status and redacts secrets.
 export const config = defineEvlog({
@@ -55,35 +58,16 @@ export const config = defineEvlog({
   },
   // Readable logs when LOG_PRETTY is true, JSON lines otherwise.
   pretty: process.env.LOG_PRETTY === 'true',
-  plugins: [traceContext(), otlp.plugin()],
+  plugins: [traceContext(), sendEventsToOpenTelemetry(logs.getLogger('evlog'))],
   // evlog globs: \`*\` stops at \`/\`, \`**\` crosses it.
   exclude: ['/api/healthz', '/assets/**'],
 });
 
 initLogger(toLoggerConfig(config));
 
-// Not through log: the sink would lose that event too, and warn without end.
-function reportLostLogs(event: string, { message, cause }: Error): void {
-  console.error(
-    JSON.stringify({
-      timestamp: new Date().toISOString(),
-      level: 'warn',
-      service,
-      event,
-      message,
-      cause: Error.isError(cause) ? cause.message : undefined,
-    }),
-  );
-}
-
-// A warning of Node or of a package, such as the logs that a sink dropped.
-// NODE_NO_WARNINGS=1, in serve and in the image, stops Node's own line on
-// stderr, which is not JSON.
+// A warning of Node or of a package. NODE_NO_WARNINGS=1, in serve and in the
+// image, stops Node's own line on stderr, which is not JSON.
 process.on('warning', (warning) => {
-  if (warning instanceof LogsDroppedWarning) {
-    reportLostLogs('process.warning', warning);
-    return;
-  }
   log.warn({ event: 'process.warning', error: warning });
 });
 
@@ -93,18 +77,10 @@ export const lastExportMs = 3000;
 export async function flushLogs(): Promise<void> {
   using limit = timeout(lastExportMs, { clock: globalThis });
   try {
-    await untilAborted(otlp.flush(), limit.signal);
-  } catch (cause) {
-    reportLostLogs(
-      'logs.flush.failed',
-      new Error(
-        'The last logs did not all reach the collector. Their number is unknown',
-        { cause },
-      ),
-    );
+    await untilAborted(logs.forceFlush(), limit.signal);
+  } catch (error) {
+    log.warn({ event: 'logs.flush.failed', error });
   }
-  // Node gives a warning to its listener on a later tick, and the caller exits.
-  await setImmediate();
 }
 
 export { log } from 'evlog';

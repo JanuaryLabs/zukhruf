@@ -112,6 +112,9 @@ async function appOnDisk({
   await linkPackages(folder.path, [
     '@hono/node-server',
     '@opentelemetry/api',
+    '@opentelemetry/exporter-logs-otlp-http',
+    '@opentelemetry/resources',
+    '@opentelemetry/sdk-logs',
     '@opentelemetry/sdk-trace',
     '@opentelemetry/semantic-conventions',
     '@zukhruf/async',
@@ -155,15 +158,12 @@ test('a start with no HOST logs one event, sends it and exits 1, before the SDK 
   assert.deepEqual(receivedEvents(receiver.logs), [
     'environment.validation.failed',
   ]);
-  assert.match(received(receiver.logs, 'error.message')[0] ?? '', /HOST/);
+  assert.match(String(received(receiver.logs, 'exception.message')[0]), /HOST/);
 });
 
-/** The text of the attribute `name` in each log that the collector got. */
+/** The attribute `name` of each log that the collector got. */
 const received = (logs: readonly ReceivedLog[], name: string) =>
-  logs.map(
-    ({ attributes }) =>
-      attributes.find(({ key }) => key === name)?.value.stringValue,
-  );
+  logs.map(({ attributes }) => attributes[name]);
 
 /** The name of each event that the collector got. */
 const receivedEvents = (logs: readonly ReceivedLog[]) =>
@@ -174,7 +174,7 @@ const loggedIn = (output: string) =>
   output
     .split('\n')
     .filter((line) => line !== '')
-    .map((line) => parseJson<{ event: string; message?: string }>(line));
+    .map((line) => parseJson<{ event: string }>(line));
 
 /** Starts the server of the app on a free port, and gives the process and the URL of its API. */
 async function started(root: string, endpoint: string, signal: AbortSignal) {
@@ -237,7 +237,7 @@ test('with a collector that never answers and an export of the spans that never 
   assert.ok(seconds < 10, `the stop took ${seconds.toFixed(1)} s`);
   const events = logged.map(({ event }) => event);
   assert.ok(events.includes('telemetry.shutdown.failed'), events.join());
-  assertLostLogs(logged);
+  assert.ok(events.includes('logs.flush.failed'), events.join());
 });
 
 test('a start with no OTEL_EXPORTER_OTLP_ENDPOINT exits 1 and names the variable, before the SDK and the server load', async (t) => {
@@ -355,7 +355,7 @@ void test.each(
         receivedEvents(receiver.logs).filter((event) => event !== undefined),
         ['server.started', 'server.crashed', 'telemetry.shutdown.failed'],
       );
-      assert.ok(received(receiver.logs, 'error.message').includes(message));
+      assert.ok(received(receiver.logs, 'exception.message').includes(message));
     }),
 );
 
@@ -406,20 +406,11 @@ test('a port in use gives the event of a crash, which reaches the collector, and
     'server.crashed',
     'telemetry.shutdown.failed',
   ]);
-  assert.match(received(receiver.logs, 'error.message')[0] ?? '', /EADDRINUSE/);
-});
-
-/** A line gives the number of the lost logs, or says that it is unknown. */
-function assertLostLogs(logged: { event: string; message?: string }[]) {
-  assert.ok(
-    logged.some(
-      ({ event, message = '' }) =>
-        (event === 'process.warning' && /dropped \d+ event/.test(message)) ||
-        (event === 'logs.flush.failed' && message.includes('unknown')),
-    ),
-    JSON.stringify(logged),
+  assert.match(
+    String(received(receiver.logs, 'exception.message')[0]),
+    /EADDRINUSE/,
   );
-}
+});
 
 test('a start with no HOST and a collector that never answers exits 1 and says that it lost the log', async () => {
   await using collector = await collectorThatNeverAnswers();
@@ -437,7 +428,8 @@ test('a start with no HOST and a collector that never answers exits 1 and says t
   }).run();
 
   assert.equal(run.exitCode, 1, run.stderr);
-  const logged = loggedIn(run.stderr);
-  assert.equal(logged[0]?.event, 'environment.validation.failed');
-  assertLostLogs(logged);
+  assert.deepEqual(
+    loggedIn(run.stderr).map(({ event }) => event),
+    ['environment.validation.failed', 'logs.flush.failed'],
+  );
 });

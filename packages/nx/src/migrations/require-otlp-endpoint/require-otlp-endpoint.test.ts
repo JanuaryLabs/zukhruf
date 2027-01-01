@@ -10,6 +10,7 @@ import {
   generatedFile,
   generatorTree,
 } from '../../testing/generator-tree.ts';
+import { restoreRemoteSink } from '../../testing/restore-remote-sink.ts';
 import requireOtlpEndpoint from './require-otlp-endpoint.ts';
 
 const production = 'infra/src/environments/production';
@@ -44,12 +45,13 @@ const deployBefore = {
 `,
 };
 
-/** A backend delivered by dokploy as the generators wrote it before #11746, and the files that they write now. */
+/** A backend delivered by dokploy as the generators wrote it before #11746, and the files that they wrote before #12174. */
 async function deliveredBefore(
   images: keyof typeof deployBefore,
 ): Promise<{ tree: Tree; now: Map<string, string | undefined> }> {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  restoreRemoteSink(tree);
   await dokployGenerator(tree, {
     api: 'apps/backend',
     owner: 'acme',
