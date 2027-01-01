@@ -1,7 +1,5 @@
-import { type Tree, joinPathFragments, readJson } from '@nx/devkit';
+import { type Tree, joinPathFragments } from '@nx/devkit';
 
-import { addMissingKeys } from '../../generators/add-keys.ts';
-import type { ProjectPackageJson } from '../../generators/node-app/project/package-json.ts';
 import {
   appPackageVersions as versions,
   zukhrufVersion,
@@ -11,11 +9,7 @@ import {
   edit,
   part,
 } from '../update-0-8-817/start-backends-with-opentelemetry.ts';
-import {
-  migrateBackends,
-  raiseDeclaredPins,
-  updateJsonIfChanged,
-} from '../workspace.ts';
+import { declareImports, migrateBackends } from '../workspace.ts';
 import { loggingTsWithRemoteSink } from './written-before-opentelemetry-logs.ts';
 
 const evlog = '@zukhruf/evlog';
@@ -123,7 +117,13 @@ export default async function sendLogsThroughOpenTelemetry(
       ];
     }
     tree.write(path, moved);
-    return declareImported(tree, joinPathFragments(root, 'package.json'));
+    return declareImports(
+      tree,
+      joinPathFragments(root, 'package.json'),
+      'src/logging.ts',
+      imported,
+      { ...imported, [evlog]: zukhrufVersion },
+    );
   });
 }
 
@@ -139,26 +139,4 @@ function move(text: string): string | undefined {
     ?.replace(timersImport, '')
     .replace(drainImport, '')
     .trimStart();
-}
-
-function declareImported(tree: Tree, path: string): string[] {
-  const manifest = readJson<ProjectPackageJson>(tree, path);
-  const missing = Object.entries(imported).filter(
-    ([dependency]) => manifest.dependencies?.[dependency] === undefined,
-  );
-  updateJsonIfChanged(tree, path, manifest, (own) => {
-    own.dependencies = addMissingKeys(own.dependencies, imported);
-  });
-  const pins = { ...imported, [evlog]: zukhrufVersion };
-  const moves = raiseDeclaredPins(tree, path, pins);
-  const raised = Object.entries(pins).filter(([dependency]) =>
-    moves.some((move) => move.startsWith(`${path} ${dependency} `)),
-  );
-  const gets = [...missing, ...raised].map(
-    ([dependency, version]) => `${dependency} ${version}`,
-  );
-  if (gets.length === 0) return [];
-  return [
-    `${path} gets ${gets.join(', ')}, which src/logging.ts imports. Run npm install: nx migrate reinstalls only when the dependencies of the root package.json change`,
-  ];
 }

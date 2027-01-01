@@ -14,6 +14,7 @@ import {
 } from '@nx/devkit';
 import { type SemVer, coerce, lt } from 'semver';
 
+import { addMissingKeys } from '../generators/add-keys.ts';
 import { type TargetOptions, pluginName } from '../generators/init/nx-json.ts';
 import { isNodeApp } from '../generators/node-app/node-app.ts';
 
@@ -71,6 +72,37 @@ function pinnedVersion(name: string, pin: string): SemVer {
   if (version === null)
     throw new Error(`The pin ${pin} of ${name} names no version`);
   return version;
+}
+
+/**
+ * Gives the package.json at `path` what `importer`, a file that a migration
+ * changed, now imports: each package of `added` that its `dependencies` lack,
+ * and each pin of `raised` that it declares at a lower version. The step names
+ * both with their versions, and there is none when nothing changed.
+ */
+export function declareImports(
+  tree: Tree,
+  path: string,
+  importer: string,
+  added: Record<string, string>,
+  raised: Record<string, string> = {},
+): string[] {
+  const manifest = readJson<Pins>(tree, path);
+  const missing = Object.entries(added).filter(
+    ([name]) => manifest.dependencies?.[name] === undefined,
+  );
+  updateJsonIfChanged(tree, path, manifest, (own) => {
+    own.dependencies = addMissingKeys(own.dependencies, added);
+  });
+  const moves = raiseDeclaredPins(tree, path, raised);
+  const moved = Object.entries(raised).filter(([name]) =>
+    moves.some((move) => move.startsWith(`${path} ${name} `)),
+  );
+  const gets = [...missing, ...moved].map(([name, pin]) => `${name} ${pin}`);
+  if (gets.length === 0) return [];
+  return [
+    `${path} gets ${gets.join(', ')}, which ${importer} imports. Run npm install: nx migrate reinstalls only when the dependencies of the root package.json change`,
+  ];
 }
 
 /**

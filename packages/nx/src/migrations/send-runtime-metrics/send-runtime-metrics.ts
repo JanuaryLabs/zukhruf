@@ -1,6 +1,5 @@
-import { type Tree, joinPathFragments, readJson } from '@nx/devkit';
+import { type Tree, joinPathFragments } from '@nx/devkit';
 
-import { addMissingKeys } from '../../generators/add-keys.ts';
 import {
   ComposeFileError,
   asRecord,
@@ -8,14 +7,13 @@ import {
   moveComposeService,
   readComposeServices,
 } from '../../generators/compose.ts';
-import type { ProjectPackageJson } from '../../generators/node-app/project/package-json.ts';
 import { appPackageVersions as versions } from '../../generators/versions.ts';
 import { instrumentationTsWithOptionalEndpoint } from '../require-otlp-endpoint/written-before-required-endpoint.ts';
 import {
   edit,
   part,
 } from '../update-0-8-817/start-backends-with-opentelemetry.ts';
-import { migrateBackends, updateJsonIfChanged } from '../workspace.ts';
+import { declareImports, migrateBackends } from '../workspace.ts';
 import { optionsWithoutMetrics } from './written-before-metrics.ts';
 
 const name = 'send-runtime-metrics';
@@ -69,20 +67,12 @@ function moveInstrumentation(tree: Tree, root: string): string[] {
       `${path} lost the lines node-app wrote, so it stays. To send the metrics of Node (event loop delay, heap, garbage collection), add ${runtime} ${versions[runtime]} to the dependencies of ${root}, give startNodeSdk new RuntimeNodeInstrumentation() in instrumentations, and remove metricReaders: [], which sends no metric`,
     ];
   tree.write(path, moved);
-  return declareRuntime(tree, joinPathFragments(root, 'package.json'));
-}
-
-function declareRuntime(tree: Tree, path: string): string[] {
-  const manifest = readJson<ProjectPackageJson>(tree, path);
-  if (manifest.dependencies?.[runtime] !== undefined) return [];
-  updateJsonIfChanged(tree, path, manifest, (own) => {
-    own.dependencies = addMissingKeys(own.dependencies, {
-      [runtime]: versions[runtime],
-    });
-  });
-  return [
-    `${path} gets ${runtime}, which src/instrumentation.ts imports. Run npm install: nx migrate reinstalls only when the dependencies of the root package.json change`,
-  ];
+  return declareImports(
+    tree,
+    joinPathFragments(root, 'package.json'),
+    'src/instrumentation.ts',
+    { [runtime]: versions[runtime] },
+  );
 }
 
 /** Gives the metrics the retention that the collector has for the spans. */

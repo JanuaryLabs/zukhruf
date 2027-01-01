@@ -1,7 +1,6 @@
 import { type Tree, joinPathFragments, readJson } from '@nx/devkit';
 import { coerce, lt } from 'semver';
 
-import { addMissingKeys } from '../../generators/add-keys.ts';
 import { composePath } from '../../generators/compose.ts';
 import { entryStart } from '../../generators/env-file.ts';
 import type { ProjectPackageJson } from '../../generators/node-app/project/package-json.ts';
@@ -13,11 +12,7 @@ import {
   edit,
   part,
 } from '../update-0-8-817/start-backends-with-opentelemetry.ts';
-import {
-  migrateBackends,
-  raiseDeclaredPins,
-  updateJsonIfChanged,
-} from '../workspace.ts';
+import { declareImports, migrateBackends } from '../workspace.ts';
 import { instrumentationTsWithSdkProcessors as before } from './written-before-error-text-removal.ts';
 
 const name = 'remove-error-text-from-spans';
@@ -101,7 +96,13 @@ export default async function removeErrorTextFromSpans(
     }
     tree.write(path, moved);
     return [
-      ...declareImported(tree, joinPathFragments(root, 'package.json')),
+      ...declareImports(
+        tree,
+        joinPathFragments(root, 'package.json'),
+        'src/instrumentation.ts',
+        imported,
+        { [evlog]: zukhrufVersion, [sdkTrace]: versions[sdkTrace] },
+      ),
       ...settingsWithNoEffect(tree, root),
     ];
   });
@@ -146,27 +147,5 @@ function settingsWithNoEffect(tree: Tree, root: string): string[] {
   if (found.length === 0) return [];
   return [
     `the spans of ${root} now always leave by OTLP in the format of OTEL_EXPORTER_OTLP_PROTOCOL, so these settings no longer have an effect on it. Remove each one that was set for it: ${found.join(', ')}`,
-  ];
-}
-
-function declareImported(tree: Tree, path: string): string[] {
-  const manifest = readJson<ProjectPackageJson>(tree, path);
-  const missing = Object.keys(imported).filter(
-    (dependency) => manifest.dependencies?.[dependency] === undefined,
-  );
-  updateJsonIfChanged(tree, path, manifest, (own) => {
-    own.dependencies = addMissingKeys(own.dependencies, imported);
-  });
-  const pins = { [evlog]: zukhrufVersion, [sdkTrace]: versions[sdkTrace] };
-  const moves = raiseDeclaredPins(tree, path, pins);
-  const raised = Object.entries(pins)
-    .filter(([dependency]) =>
-      moves.some((move) => move.startsWith(`${path} ${dependency} `)),
-    )
-    .map(([dependency, version]) => `${dependency} ${version}`);
-  const gets = [...missing, ...raised];
-  if (gets.length === 0) return [];
-  return [
-    `${path} gets ${gets.join(', ')}, which src/instrumentation.ts imports. Run npm install: nx migrate reinstalls only when the dependencies of the root package.json change`,
   ];
 }

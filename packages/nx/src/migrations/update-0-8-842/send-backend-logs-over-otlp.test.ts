@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { type Tree, parseJson, updateJson } from '@nx/devkit';
 
 import nodeAppGenerator from '../../generators/node-app/generator.ts';
+import { zukhrufVersion } from '../../generators/versions.ts';
 import {
   fileContents,
   generatedFile,
@@ -87,7 +88,9 @@ test('a line that a person added beside the text of node-app stays, and the back
   const logging = generatedFile(tree, `${root}/src/logging.ts`);
   assert.match(logging, /'\/api\/metrics'/);
   assert.doesNotMatch(logging, /FileSink|LOG_DIR/);
-  assert.deepEqual(nextSteps, [installStep('@zukhruf/async')]);
+  assert.deepEqual(nextSteps, [
+    installStep(`@zukhruf/async ${zukhrufVersion}`),
+  ]);
 });
 
 test('a backend whose logging.ts keeps 30 files stays as a whole, with one next step', async () => {
@@ -122,7 +125,7 @@ test('a src/server.ts that a person changed stays, with a next step, and the oth
   const expected = contents(fresh).set(`${root}/${file}`, own);
   assert.deepEqual(contents(tree), expected);
   assert.deepEqual(nextSteps, [
-    installStep('@zukhruf/async'),
+    installStep(`@zukhruf/async ${zukhrufVersion}`),
     `${name}: ${root}/${file} ${step}`,
   ]);
 });

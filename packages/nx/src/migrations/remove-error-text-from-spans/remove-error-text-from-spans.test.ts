@@ -16,7 +16,7 @@ const root = 'apps/backend';
 const path = `${root}/src/instrumentation.ts`;
 const manifestPath = `${root}/package.json`;
 
-const installStep = `${name}: ${manifestPath} gets @opentelemetry/exporter-trace-otlp-http, @opentelemetry/exporter-trace-otlp-proto, @opentelemetry/sdk-trace, which src/instrumentation.ts imports. Run npm install: nx migrate reinstalls only when the dependencies of the root package.json change`;
+const installStep = `${name}: ${manifestPath} gets @opentelemetry/exporter-trace-otlp-http 0.303.0, @opentelemetry/exporter-trace-otlp-proto 0.303.0, @opentelemetry/sdk-trace 3.2.0, which src/instrumentation.ts imports. Run npm install: nx migrate reinstalls only when the dependencies of the root package.json change`;
 const ownListStep = `${name}: ${path} has its own spanProcessors with no removeErrorText(), so it stays, and a span can hold the text of an error, which can quote a value of the data. By hand: use removeErrorText() of @zukhruf/evlog/opentelemetry, which @zukhruf/evlog has since 0.8.869. Add these two lines, the second one first in the list:
 import { removeErrorText } from '@zukhruf/evlog/opentelemetry';
 removeErrorText(),`;
@@ -124,8 +124,8 @@ test('a @zukhruf/evlog from before removeErrorText and an older @opentelemetry/s
   );
   assert.deepEqual(nextSteps, [
     installStep.replace(
-      '@opentelemetry/exporter-trace-otlp-http, @opentelemetry/exporter-trace-otlp-proto, @opentelemetry/sdk-trace',
-      `@opentelemetry/exporter-trace-otlp-proto, @zukhruf/evlog ${zukhrufVersion}, @opentelemetry/sdk-trace 3.2.0`,
+      '@opentelemetry/exporter-trace-otlp-http 0.303.0, @opentelemetry/exporter-trace-otlp-proto 0.303.0, @opentelemetry/sdk-trace 3.2.0',
+      `@opentelemetry/exporter-trace-otlp-proto 0.303.0, @zukhruf/evlog ${zukhrufVersion}, @opentelemetry/sdk-trace 3.2.0`,
     ),
   ]);
 });

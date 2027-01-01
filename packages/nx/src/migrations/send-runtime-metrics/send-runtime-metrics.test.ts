@@ -3,6 +3,7 @@ import { test } from 'node:test';
 
 import { type Tree, updateJson } from '@nx/devkit';
 
+import { appPackageVersions } from '../../generators/versions.ts';
 import { backendToday } from '../../testing/backend-today.ts';
 import { fileContents, generatedFile } from '../../testing/generator-tree.ts';
 import { replaceIn, replaceText } from '../../testing/replace-in.ts';
@@ -16,7 +17,7 @@ const metricsTtl = '      HYPERDX_OTEL_EXPORTER_METRICS_TTL: 168h\n';
 const spansTtl = '      HYPERDX_OTEL_EXPORTER_TRACES_TTL: 168h\n';
 
 const installStep = (backend = root) =>
-  `${name}: ${backend}/package.json gets ${runtime}, which src/instrumentation.ts imports. Run npm install: nx migrate reinstalls only when the dependencies of the root package.json change`;
+  `${name}: ${backend}/package.json gets ${runtime} ${appPackageVersions[runtime]}, which src/instrumentation.ts imports. Run npm install: nx migrate reinstalls only when the dependencies of the root package.json change`;
 const changedStep = `${name}: ${root}/src/instrumentation.ts lost the lines node-app wrote, so it stays. To send the metrics of Node (event loop delay, heap, garbage collection), add ${runtime} 0.40.0 to the dependencies of ${root}, give startNodeSdk new RuntimeNodeInstrumentation() in instrumentations, and remove metricReaders: [], which sends no metric`;
 
 function removeRuntime(tree: Tree, backend: string): void {

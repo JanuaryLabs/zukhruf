@@ -26,7 +26,11 @@ import {
   part,
 } from '../update-0-8-817/start-backends-with-opentelemetry.ts';
 import { collectorEntryBefore } from '../update-0-8-844/written-before-telemetry.ts';
-import { migrateBackends, updateJsonIfChanged } from '../workspace.ts';
+import {
+  declareImports,
+  migrateBackends,
+  updateJsonIfChanged,
+} from '../workspace.ts';
 import {
   endpointOfSpans,
   instrumentationTsWithResource,
@@ -70,7 +74,12 @@ function moveBackend(tree: Tree, root: string): string[] {
     ];
   tree.write(path, moved);
   return [
-    ...declareImported(tree, joinPathFragments(root, 'package.json')),
+    ...declareImports(
+      tree,
+      joinPathFragments(root, 'package.json'),
+      'src/logging.ts',
+      imported,
+    ),
     ...(logging.includes(listener) ? [] : silenceNode(tree, root)),
     ...moveStop(tree, joinPathFragments(root, 'src/server.ts')),
     ...moveInstrumentation(
@@ -135,21 +144,6 @@ function moveLogging(logging: string): string | undefined {
     logFile.test(moved)
     ? undefined
     : moved;
-}
-
-/** Declares each package that src/logging.ts now imports and the backend lacks. */
-function declareImported(tree: Tree, path: string): string[] {
-  const manifest = readJson<ProjectPackageJson>(tree, path);
-  const missing = Object.keys(imported).filter(
-    (dependency) => manifest.dependencies?.[dependency] === undefined,
-  );
-  if (missing.length === 0) return [];
-  updateJsonIfChanged(tree, path, manifest, (own) => {
-    own.dependencies = addMissingKeys(own.dependencies, imported);
-  });
-  return [
-    `${path} gets ${missing.join(' and ')}, which src/logging.ts imports. Run npm install: nx migrate reinstalls only when the dependencies of the root package.json change`,
-  ];
 }
 
 /** Stops the line that Node prints for each warning, which the new listener of logging.ts logs as JSON. */
