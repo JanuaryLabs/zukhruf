@@ -14,9 +14,11 @@ const SEVERITY: Record<LogLevel, string> = {
   fatal: 'CRITICAL',
 };
 
-// A bare log.info('tag', 'text') event has a message and no request.
+// A bare log.info() event has a message or a name, and no request. Copied in
+// otlp/otlp-drain.ts (docs/copied-code.md).
 function summaryOfBareEvent(event: WideEvent): string {
-  return typeof event.message === 'string' ? event.message : event.service;
+  if (typeof event.message === 'string') return event.message;
+  return typeof event.event === 'string' ? event.event : event.service;
 }
 
 // The special fields of Cloud Logging's structured logging: the agent moves

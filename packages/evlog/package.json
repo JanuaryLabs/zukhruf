@@ -55,6 +55,12 @@
       "types": "./dist/opentelemetry/index.d.ts",
       "import": "./dist/opentelemetry/index.js",
       "default": "./dist/opentelemetry/index.js"
+    },
+    "./otlp": {
+      "@zukhruf/source": "./src/otlp/index.ts",
+      "types": "./dist/otlp/index.d.ts",
+      "import": "./dist/otlp/index.js",
+      "default": "./dist/otlp/index.js"
     }
   },
   "files": [

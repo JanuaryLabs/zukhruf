@@ -185,7 +185,7 @@ describe('createCloudLoggingDrain', () => {
     );
   });
 
-  test("a bare log event given to the config's drain has its own text as the message", async () => {
+  test("a bare log event given to the config's drain has its own text as the message, else its name", async () => {
     const output = capture();
     try {
       initLogger({
@@ -198,6 +198,7 @@ describe('createCloudLoggingDrain', () => {
       });
 
       log.warn('billing', 'invoice 42 was sent twice');
+      log.info({ event: 'writer.stopped' });
       await setImmediate();
 
       assert.partialDeepStrictEqual(output.entries(), [
@@ -206,6 +207,7 @@ describe('createCloudLoggingDrain', () => {
           message: 'invoice 42 was sent twice',
           tag: 'billing',
         },
+        { severity: 'INFO', message: 'writer.stopped' },
       ]);
     } finally {
       initLogger();

@@ -11,3 +11,12 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 - Changed: the middleware each file tests. `server-preset.test.ts` mounts evlog's own `evlog(toMiddlewareOptions(config))`, so the preset is proven without this package's Hono parts; `request-logging.test.ts` mounts `contextStorage()` and `requestLogging(config)`, and takes the routes to `exclude`.
 - Not counted: the `serve` of `src/remote-sink.test.ts`, `src/better-auth/better-auth.test.ts` and `src/hono/client-logs.test.ts`, which build other apps (a sink, better-auth's handler, the client route with no `initLogger()`).
 - Rule: mirror every fix in both copies and name both files in the commit. Extract at a third test file that mounts a middleware over the same config.
+
+## Code in two places
+
+**`summaryOfBareEvent`: the text of an event that is no request, its message, else its `event`, else the service.**
+
+- Places: `src/google-cloud/cloud-logging-drain.ts` and `src/otlp/otlp-drain.ts` (#12169).
+- Same: the whole function.
+- Changed: nothing.
+- Rule: mirror every fix in both copies and name both files in the commit. Extract at a third drain that gives an event its text.
