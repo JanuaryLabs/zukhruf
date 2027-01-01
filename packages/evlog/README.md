@@ -194,9 +194,11 @@ The name of a sink is the name of its plugin, and evlog keeps the last plugin of
 
 A key of an `AllowedFields` list is a path (`error.name`) and also the own name of a field with a dot in it, as in `log.set({ 'http.route': '/' })`.
 
-Three more things are easy to miss with an `AllowedFields` list:
+Four more things are easy to miss with an `AllowedFields` list:
 
 - **`path` is the route template, not the address** ([Set up logging in a Hono server](#set-up-logging-in-a-hono-server)). The compact record of evlog's OTLP adapter builds its summary line, `GET /patients/:id (200)`, from it, so list `path` to keep that line.
+
+- **`message` and `event` are the text of an event outside a request.** `createOTLPDrain()` reads the text from them, so a list with neither leaves the name of the service as the text.
 
 - **A function around an adapter must call its `raw()`.** `defineDrain` over the adapter's `raw()` keeps the report of dropped events. A plain function around the adapter loses it: the adapter swallows its own failure, and `raw()` is the call that rejects.
 
@@ -292,7 +294,7 @@ better-auth answers every auth call under one catch-all route (`/api/auth/*`). C
 
 ## Log from a CLI or a daemon
 
-The root export imports neither Hono nor a Hono part. A process with no Hono server, such as a CLI or a daemon, needs only the root export: `serverPreset()`, `eventFields()`, `RemoteSink` and `withWideEvent()`.
+The root export imports neither Hono nor a Hono part. A process with no Hono server, such as a CLI or a daemon, needs only the root export: `serverPreset()`, `eventFields()`, `RemoteSink` and `withWideEvent()`. To send over OTLP, it takes `createOTLPDrain()` of `@zukhruf/evlog/otlp`, which imports no Hono part either.
 
 In a scope that ends, such as a CLI run, a job or a test, declare each sink with `await using`, which flushes it when the scope ends:
 
@@ -331,7 +333,7 @@ The package uses evlog as it is designed. It works around a gap only where evlog
 
 ## What the package does not do
 
-- **It has no adapter for a service that evlog covers.** Better Stack, Sentry, OTLP, Axiom, Datadog, Loki and the others are evlog's adapters, and `RemoteSink` takes them.
+- **It has no adapter for a service that evlog covers.** Better Stack, Sentry, Axiom, Datadog, Loki and the others are evlog's adapters, and `RemoteSink` takes them. `createOTLPDrain()` is evlog's OTLP adapter too, [with one gap worked around](#workarounds-until-evlog-fixes-them).
 - **It does not set up OpenTelemetry tracing.** The NodeSDK and its instrumentations are traces, not logs; each app starts them, and gives `removeErrorText()`, `logSpanAttributes()` and `sendLogRecordsToEvlog()` to its own SDK.
 - **It has no browser logger.** The browser side is `evlog/http`.
 - **It does not choose an app's fields that leave the machine.** Each app lists them in its own `AllowedFields`. The package adds only `timestamp`, `level`, `service` and `environment`, and lets an object leave only through its listed scalar keys.
