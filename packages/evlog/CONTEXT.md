@@ -51,11 +51,11 @@ _Avoid_: Base fields (pino's word), global fields
 ### The sinks
 
 **Sink**:
-A destination of wide events: an OTLP collector, Better Stack, Sentry, Cloud Logging. Each sink is one evlog drain plugin: a `RemoteSink` over an evlog adapter. evlog calls the function a drain.
+A destination of wide events: an OpenTelemetry collector, Better Stack, Sentry, Cloud Logging. Each sink is one evlog drain plugin: `sendEventsToOpenTelemetry()` for a collector ([ADR 0018](./docs/adr/0018-events-leave-over-otlp-through-the-opentelemetry-sdk.md)), and a `RemoteSink` over an evlog adapter for the others. evlog calls the function a drain.
 _Avoid_: Transport (pino's word), exporter (OpenTelemetry's word for traces)
 
 **Remote sink**:
-A sink that sends events off the machine. `RemoteSink`. It can take `AllowedFields`.
+A sink that sends events off the machine through an evlog adapter. `RemoteSink`. It can take `AllowedFields`.
 _Avoid_: Cloud sink
 
 **Allowed fields**:
@@ -67,7 +67,7 @@ An `error` or `fatal` wide event without a 4xx status, sent to a Sentry-protocol
 _Avoid_: Error log (the event is not a log line), exception (Sentry's word for the error inside the event)
 
 **Dropped events**:
-The events that a sink's pipeline did not deliver: the store refused them, all or a part of a batch, or the buffer was full. Each sink reports the number of its own with `LogsDroppedWarning`.
+The events that a remote sink's pipeline did not deliver: the store refused them, all or a part of a batch, or the buffer was full. Each remote sink reports the number of its own with `LogsDroppedWarning`. What a collector refuses, the OpenTelemetry SDK reports to its `diag` logger.
 _Avoid_: Dropped batch, lost logs, undelivered
 
 ### The places

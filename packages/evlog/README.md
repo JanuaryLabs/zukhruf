@@ -67,7 +67,7 @@ const app = new Hono();
 app.use(contextStorage(), requestLogging(config));
 ```
 
-The `@zukhruf/nx` node-app generator writes a fuller form of both files, with OpenTelemetry in them: `traceContext()` is the first of `plugins` ([Link logs to traces](#link-logs-to-traces)), and the middleware of `@hono/otel` stands between `contextStorage()` and `requestLogging(config)`. The app owns them after that.
+The `@zukhruf/nx` node-app generator writes both files for a new app, with OpenTelemetry's tracing in them: `traceContext()` is the first of `plugins` ([Link logs to traces](#link-logs-to-traces)), and the middleware of `@hono/otel` stands between `contextStorage()` and `requestLogging(config)`. The app owns them after that.
 
 ## Set up logging in a Hono server
 
@@ -218,7 +218,7 @@ await withWideEvent('database.migrate', async (log) => {
 });
 ```
 
-The event names the work as evlog's own `eve` integration names a turn: `method` is `INTERNAL` (OpenTelemetry's span kind for work with no remote caller) and `path` is the name, so an OTLP sink exports them as `http.request.method` and `url.path`. It has evlog's duration, and a throw sets the error and the level `error`, whatever status the error has, and is thrown again. The event has a `status` only when the work set one: the work answers no client. A 4xx on the thrown error is the answer of an upstream that the work called, so the event has it as `error.response.status`, where axios, ky and Octokit have it; in `error.status`, evlog's Sentry sender would take the failed work for a client's mistake and open no issue. A thrown value that is no `Error` keeps its message and code. Inside the work, `useLogger()` of `evlog/hono` gives the same logger: the work runs in evlog's Hono storage. Every plugin runs on the event, as on a request.
+The event names the work as evlog's own `eve` integration names a turn: `method` is `INTERNAL` (OpenTelemetry's span kind for work with no remote caller) and `path` is the name. It has evlog's duration, and a throw sets the error and the level `error`, whatever status the error has, and is thrown again. The event has a `status` only when the work set one: the work answers no client. A 4xx on the thrown error is the answer of an upstream that the work called, so the event has it as `error.response.status`, where axios, ky and Octokit have it; in `error.status`, evlog's Sentry sender would take the failed work for a client's mistake and open no issue. A thrown value that is no `Error` keeps its message and code. Inside the work, `useLogger()` of `evlog/hono` gives the same logger: the work runs in evlog's Hono storage. Every plugin runs on the event, as on a request.
 
 ## Take logs from the browser
 
