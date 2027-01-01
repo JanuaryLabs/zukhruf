@@ -1127,24 +1127,34 @@ test('a page size does not change an existing write-ahead log, which keeps its o
 void test.each(
   [':memory:', '', 'file::memory:', 'file:notes?mode=memory'],
   (name) =>
-    test(`the owner opens the database in memory ${JSON.stringify(name)} under the permission model of Node, which refuses extension loading`, () => {
-      const index = new URL('./index.ts', import.meta.url).href;
-      const child = spawnSync(
-        process.execPath,
-        [
-          '--permission',
-          '--allow-fs-read=*',
-          '--input-type=module',
-          '--eval',
-          `import { open } from ${JSON.stringify(index)};
-          using database = open(${JSON.stringify(name)});
-          database.exec('CREATE TABLE notes (title TEXT)');
-          process.stdout.write(String(database.prepare('SELECT count(*) AS n FROM notes').get().n));`,
-        ],
-        { encoding: 'utf8' },
-      );
+    test(`the owner opens the database in memory ${JSON.stringify(name)} with extension loading only when the caller asks`, () => {
+      using closed = open(name);
+      using asked = open(name, { allowExtension: true });
 
-      assert.equal(child.stderr, '');
-      assert.equal(child.stdout, '0');
+      assert.throws(() => closed.enableLoadExtension(true), {
+        code: 'ERR_INVALID_STATE',
+      });
+      asked.enableLoadExtension(true);
     }),
 );
+
+test("the owner opens ':memory:' under the permission model of Node, which refuses extension loading", () => {
+  const index = new URL('./index.ts', import.meta.url).href;
+  const child = spawnSync(
+    process.execPath,
+    [
+      '--permission',
+      '--allow-fs-read=*',
+      '--input-type=module',
+      '--eval',
+      `import { open } from ${JSON.stringify(index)};
+      using database = open(':memory:');
+      database.exec('CREATE TABLE notes (title TEXT)');
+      process.stdout.write(String(database.prepare('SELECT count(*) AS n FROM notes').get().n));`,
+    ],
+    { encoding: 'utf8' },
+  );
+
+  assert.equal(child.stderr, '');
+  assert.equal(child.stdout, '0');
+});
