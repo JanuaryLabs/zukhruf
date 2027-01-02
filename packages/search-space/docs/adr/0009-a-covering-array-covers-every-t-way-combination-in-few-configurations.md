@@ -15,7 +15,7 @@ Bugs and effects often need two or three settings together before they show (Kuh
 Two consumers need this today:
 
 - **agent-plugin `skills/memory-curator/eval/run.ts:62` (`smokeCover`)** builds a covering array of strength 1 by hand: the fewest configurations that use each level at least once.
-- **The tokenshare fault grid** has 288 configurations and samples 40 at random (README, "Who uses it").
+- **The tokenshare fault grid** has 288 configurations and samples 40 at random (README until cf568f269).
 
 What the tools do (report `search-space-space-vs-design`, lines 28-30, 61-62, 66-69):
 

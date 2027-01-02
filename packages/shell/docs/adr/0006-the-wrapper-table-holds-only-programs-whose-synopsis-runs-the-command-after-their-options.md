@@ -66,7 +66,7 @@ Amended a sixteenth time on 2026-12-28 by #11748 (Ezz's go on the plan of that d
 
 ## Consequences
 
-- shell-traps keeps its runner list for its nx checks; agent-backlog's count of `npx agent-backlog` changes (README, "Who uses it").
+- shell-traps keeps its runner list for its nx checks; agent-backlog's count of `npx agent-backlog` changes (README until cf568f269).
 
 ## Confirmation
 
