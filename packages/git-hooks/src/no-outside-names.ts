@@ -6,7 +6,7 @@ import wordListPath from 'word-list';
 import { isErrno } from '@zukhruf/fs';
 import { ProgramNotFoundError } from '@zukhruf/process';
 
-import type { CommitMessage, CommitMsg } from './commit-message.ts';
+import type { CommitMsg } from './commit-message.ts';
 import type { StagedCommit } from './commit.ts';
 import { patchLines } from './patch.ts';
 import type { Snapshot } from './snapshot/snapshot.ts';
@@ -95,7 +95,7 @@ export class NoOutsideNames extends Step<CommitMsg> {
       repos.filter(({ name }) => !allowed.has(name)),
     );
 
-    const inMessage = messageLines(message).flatMap((line) =>
+    const inMessage = message.text.split('\n').flatMap((line) =>
       mentions(line).map((mention) => ({
         ...mention,
         place: `message: ${line.trim()}`,
@@ -142,22 +142,6 @@ function placeLines(name: string, found: readonly Place[]): string[] {
   if (places.length > SHOWN)
     lines.push(`  ${name}  and ${String(places.length - SHOWN)} more`);
   return lines;
-}
-
-// The lines of the message without its trailers, as a trailer such as
-// `Consumers` must name repos. Git reads trailers from the last paragraph, and
-// a line that starts with a space continues the trailer above it.
-function messageLines({ text, trailers }: CommitMessage): string[] {
-  const lines = text.trimEnd().split('\n');
-  const start = lines.findLastIndex((line) => line.trim() === '') + 1;
-  const keys = new Set(trailers.map(({ key }) => key));
-  let inTrailer = false;
-  return lines.filter((line, index) => {
-    if (index < start) return true;
-    if (!/^\s/v.test(line))
-      inTrailer = keys.has(line.split(':', 1)[0]?.trimEnd() ?? '');
-    return !inTrailer;
-  });
 }
 
 // Finds the mentions of the repos in a text: each name as a whole token, as

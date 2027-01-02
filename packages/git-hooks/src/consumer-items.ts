@@ -9,13 +9,13 @@ import { matches } from './tree.ts';
 // The trailer key, in lower case: git reads trailer keys without case.
 const TRAILER = 'consumers';
 
-// An entry of the trailer: `<repo>#<id>`, the name of a repo of agent-backlog
-// and the id of an item there.
-const ENTRY = /^(?<repo>[^\s#]+)#(?<id>[1-9]\d*)$/v;
+// An entry of the trailer: `#<id>`, the id of an item of agent-backlog. An id is
+// unique across its repos, so the entry names no repo, which the message of a
+// public repo would show to everyone.
+const ENTRY = /^#(?<id>[1-9]\d*)$/v;
 
 interface BacklogItem {
   readonly id: number;
-  readonly repositoryName: string;
   readonly gitCommonDirectory: string;
 }
 
@@ -24,10 +24,10 @@ interface BacklogItem {
 // names, in a `Consumers` trailer, the agent-backlog item that it filed in
 // each repo that uses the package, so each consumer gets the migration as
 // work (ADR 0013). `Consumers: none` says that no repo uses the change. Each
-// item must exist in the repo that the trailer names, and that repo is not
-// the one of the commit. A merge answers only for a report that differs from
-// every parent, as each merged commit carries its own trailer. The step cannot
-// tell whether the list is complete: a package does not know its consumers.
+// item must exist, in another repo than the one of the commit. A merge answers
+// only for a report that differs from every parent, as each merged commit
+// carries its own trailer. The step cannot tell whether the list is complete: a
+// package does not know its consumers.
 export class ConsumerItems extends Step<CommitMsg> {
   readonly name = 'consumers';
 
@@ -47,7 +47,7 @@ export class ConsumerItems extends Step<CommitMsg> {
       return this.pass('no API report of a published package changes');
     const changes = `this commit changes the public API of ${new Intl.ListFormat('en-GB').format(reports.map(({ packageName, paths }) => `${packageName} (${paths.join(', ')})`))}.`;
     const ask =
-      'File an item in each repo that uses it and name them in a trailer: Consumers: acme#8123, elt#8124. A package that no repo uses yet, or a change that no consumer reads (a new export), needs no item: say so in the trailer: Consumers: none';
+      'File an item in each repo that uses it and name them in a trailer: Consumers: #8123, #8124. A package that no repo uses yet, or a change that no consumer reads (a new export), needs no item: say so in the trailer: Consumers: none';
     const entries = message.trailers
       .filter(({ key }) => key.toLowerCase() === TRAILER)
       .flatMap(({ value }) => value.split(','))
@@ -57,26 +57,17 @@ export class ConsumerItems extends Step<CommitMsg> {
     if (entries.length === 1 && entries[0]?.toLowerCase() === 'none')
       return this.pass('the trailer says no repo uses the change');
 
-    const named: {
-      readonly entry: string;
-      readonly repo: string;
-      readonly id: number;
-    }[] = [];
+    const ids: number[] = [];
     const problems: string[] = [];
     for (const entry of entries) {
-      const groups = ENTRY.exec(entry)?.groups;
-      if (groups?.repo === undefined || groups.id === undefined)
-        problems.push(
-          `The trailer names "${entry}", which is not <repo>#<id>.`,
-        );
-      else named.push({ entry, repo: groups.repo, id: Number(groups.id) });
+      const id = ENTRY.exec(entry)?.groups?.id;
+      if (id === undefined)
+        problems.push(`The trailer names "${entry}", which is not #<id>.`);
+      else ids.push(Number(id));
     }
     let items: readonly BacklogItem[];
     try {
-      items = await backlogItems(
-        commit,
-        named.map(({ id }) => id),
-      );
+      items = await backlogItems(commit, ids);
     } catch (error) {
       // Without the CLI the step checks the form of the trailer only, so a
       // commit works on a machine with no agent-backlog (Ezz, 2026-12-15).
@@ -90,26 +81,20 @@ export class ConsumerItems extends Step<CommitMsg> {
       throw error;
     }
     const own = await commit.gitCommonDirectory();
-    for (const { entry, repo, id } of named) {
+    for (const id of ids) {
       const item = items.find((candidate) => candidate.id === id);
       if (item === undefined)
         problems.push(
-          `The trailer names ${entry}, which agent-backlog does not have.`,
+          `The trailer names #${String(id)}, which agent-backlog does not have.`,
         );
       else if (item.gitCommonDirectory === own)
         problems.push(
-          `The trailer names ${entry}, whose item is in this repo, not in a repo that uses the package.`,
-        );
-      else if (item.repositoryName !== repo)
-        problems.push(
-          `The trailer names ${entry}, whose item is in ${item.repositoryName}, not in ${repo}.`,
+          `The trailer names #${String(id)}, whose item is in this repo, not in a repo that uses the package.`,
         );
     }
     if (problems.length > 0)
       return this.fail(`${changes} ${problems.join(' ')} ${ask}`);
-    return this.pass(
-      'each item of the Consumers trailer is in the repo that it names',
-    );
+    return this.pass('each item of the Consumers trailer is in another repo');
   }
 }
 
@@ -161,8 +146,6 @@ function isBacklogItem(value: unknown): value is BacklogItem {
     value !== null &&
     'id' in value &&
     typeof value.id === 'number' &&
-    'repositoryName' in value &&
-    typeof value.repositoryName === 'string' &&
     'gitCommonDirectory' in value &&
     typeof value.gitCommonDirectory === 'string'
   );

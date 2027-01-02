@@ -166,22 +166,25 @@ test('the hook shows at most ten places of a name, then the number left', async 
   );
 });
 
-test('a message that names an outside repo is stopped, and its Consumers trailer may name one', async () => {
+test('a message that names an outside repo in its body or in a trailer is stopped', async () => {
   // Arrange
   await using top = await new TemporaryFiles().directory('git-hooks-');
   const repo = await repository(top.path);
 
   // Act
   const inBody = await repo.commit(
-    'fix: a row is read once\n\nSeen in acme-shop.\n\nConsumers: acme-shop#12',
+    'fix: a row is read once\n\nSeen in acme-shop.\n\nConsumers: #12',
   );
   const inTrailer = await repo.commit(
-    'fix: a row is read once\n\nConsumers: acme-shop#12,\n  rowstore#13',
+    'fix: a row is read once\n\nConsumers: acme-shop#12',
   );
 
   // Assert
   assert.deepEqual(inBody, stopped('acme-shop  message: Seen in acme-shop.'));
-  assert.deepEqual(inTrailer, clean);
+  assert.deepEqual(
+    inTrailer,
+    stopped('acme-shop  message: Consumers: acme-shop#12'),
+  );
 });
 
 test('a commit that edits a line with an old name, or moves a file that has one, passes', async () => {
