@@ -20,6 +20,11 @@ import { commitMsg } from './testing.ts';
 import { hookedGit, isolatedEnvironment } from './testing/hooked-repository.ts';
 import { releaseWorkspace } from './testing/release-workspace.ts';
 
+interface Repo {
+  readonly name: string;
+  readonly gitCommonDirectory: string;
+}
+
 interface Item {
   readonly id: number;
   readonly gitCommonDirectory: string;
@@ -62,16 +67,24 @@ async function workspace(top: string) {
     ...repo,
     // The git common folder of the repo, as agent-backlog records it.
     gitCommonDirectory: await realpath(join(repo.root, '.git')),
-    // Puts in `<top>/bin` an agent-backlog that has the items, and answers
-    // `items list --item <ids> --json` as agent-backlog does: the items of the
-    // ids that it has, in any repo, in a list document.
-    async backlog(items: readonly Item[]) {
+    // Puts in `<top>/bin` an agent-backlog that has the items and the repos. It
+    // answers `items list --item <ids> --json` as agent-backlog does, with the
+    // items of the ids that it has, and `repos list --json` with the repos.
+    async backlog(items: readonly Item[], repos: readonly Repo[] = []) {
       await writeFile(join(top, 'bin/items.json'), JSON.stringify(items));
+      await writeFile(
+        join(top, 'bin/repos.json'),
+        JSON.stringify({ repositories: repos, pagination: { next: null } }),
+      );
       await writeFile(
         join(top, 'bin/agent-backlog'),
         `#!/usr/bin/env node
 const { readFileSync } = require('node:fs');
 const [group, command, flag, ids, json] = process.argv.slice(2);
+if (process.argv.slice(2).join(' ') === 'repos list --json') {
+  process.stdout.write(readFileSync(__dirname + '/repos.json', 'utf8'));
+  process.exit(0);
+}
 if (group !== 'items' || command !== 'list' || flag !== '--item' || json !== '--json') {
   process.stderr.write('unexpected arguments: ' + process.argv.slice(2).join(' '));
   process.exit(2);
@@ -86,6 +99,30 @@ process.stdout.write(JSON.stringify({ items: items.filter((item) => wanted.inclu
   };
 }
 
+// A repo in `<top>/<name>` with the manifest in packages/a, as agent-backlog
+// registers it.
+async function consumer(
+  top: string,
+  name: string,
+  manifest: string,
+): Promise<Repo> {
+  const root = join(top, name);
+  await mkdir(join(root, 'packages/a'), { recursive: true });
+  await writeFile(join(root, 'packages/a/package.json'), manifest);
+  for (const args of [
+    ['init', '--quiet'],
+    ['add', '--all'],
+    ['commit', '--quiet', '--message', 'base'],
+  ]) {
+    const run = await hookedGit(args, {
+      cwd: root,
+      env: isolatedEnvironment(top),
+    });
+    assert.equal(run.code, 0, run.stderr);
+  }
+  return { name, gitCommonDirectory: join(root, '.git') };
+}
+
 const acme = {
   id: 8123,
   gitCommonDirectory: '/work/acme/.git',
@@ -97,8 +134,9 @@ const globex = {
 
 const asked =
   'this commit changes the public API of @probe/fs (packages/fs/etc/fs.api.md).';
-const ask =
-  'File an item in each repo that uses it and name them in a trailer: Consumers: #8123, #8124. A package that no repo uses yet, or a change that no consumer reads (a new export), needs no item: say so in the trailer: Consumers: none';
+const instruction =
+  'File an item in each repo that must change for it and give the ids in a trailer: Consumers: #8123, #8124. A change that no repo reads, such as a new export, needs no item: say so in the trailer: Consumers: none';
+const ask = `No repo on this machine uses it. ${instruction}`;
 
 test('a commit that changes the API report of a published package and has no Consumers trailer is stopped, and the hook names the package and its report', async () => {
   // Arrange
@@ -154,7 +192,11 @@ test('a commit that changes the API report with the trailer Consumers: none pass
 
   // Assert
   assert.deepEqual(outcomes, [
-    { kind: 'pass', message: 'the trailer says no repo uses the change' },
+    {
+      kind: 'pass',
+      message:
+        'the trailer says no repo must change. No repo on this machine uses it.',
+    },
   ]);
 });
 
@@ -174,7 +216,52 @@ test('a commit that changes the API report and names an item of each consumer pa
   assert.deepEqual(outcomes, [
     {
       kind: 'pass',
-      message: 'each item of the Consumers trailer is in another repo',
+      message:
+        'each item of the Consumers trailer is in another repo. No repo on this machine uses it.',
+    },
+  ]);
+});
+
+test('the hook names the repos that use the changed package, and those that are not on the machine', async () => {
+  // Arrange
+  await using top = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await workspace(top.path);
+  await repo.backlog(
+    [acme],
+    [
+      { name: 'probe', gitCommonDirectory: repo.gitCommonDirectory },
+      await consumer(
+        top.path,
+        'acme',
+        '{ "dependencies": { "@probe/fs": "^1.0.0" } }',
+      ),
+      await consumer(
+        top.path,
+        'globex',
+        '{ "dependencies": { "@probe/f": "^1.0.0" } }',
+      ),
+      { name: 'initech', gitCommonDirectory: join(top.path, 'initech/.git') },
+    ],
+  );
+  const usage = 'Used by: acme. Not on this machine: initech.';
+
+  // Act
+  const without = await repo.commit('feat(fs): files can be moved', {
+    changed: ['packages/fs/etc/fs.api.md'],
+  });
+  const none = await repo.commit(
+    'feat(fs): files can be moved\n\nConsumers: none',
+    { changed: ['packages/fs/etc/fs.api.md'] },
+  );
+
+  // Assert
+  assert.deepEqual(without, [
+    { kind: 'fail', message: `${asked} ${usage} ${instruction}` },
+  ]);
+  assert.deepEqual(none, [
+    {
+      kind: 'pass',
+      message: `the trailer says no repo must change. ${usage}`,
     },
   ]);
 });
@@ -284,7 +371,7 @@ test('with no agent-backlog on the PATH, a trailer entry that is not #<id> is st
   assert.deepEqual(outcomes, [
     {
       kind: 'fail',
-      message: `${asked} The trailer names "acme#8124", which is not #<id>. ${ask}`,
+      message: `${asked} The trailer names "acme#8124", which is not #<id>. ${instruction}`,
     },
   ]);
 });
@@ -451,7 +538,7 @@ test('a merge whose API report differs from that of every parent and has no Cons
   assert.deepEqual(outcomes, [
     {
       kind: 'fail',
-      message: `${asked} ${ask}`,
+      message: `${asked} ${instruction}`,
     },
   ]);
 });

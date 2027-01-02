@@ -133,15 +133,6 @@ A failure that no caller waits for is a process warning, in the shape of [root A
 - **It does not remove a container that never started.** A process that is killed between the create and the start leaves one. It has no name of the caller, so it blocks nobody, and it runs nothing. Find it by its labels and the status `created`. A `hold()` that is cancelled while its create is on the way can leave one too, when the process exits first.
 - **It does not remove a lease with no name whose owner died around a restart of the engine.** With `live-restore`, the container runs on with no owner, and nobody waits for it. A lease with a name is removed by the next process that wants the name.
 
-## Who uses it
-
-| Consumer                        | How                                                                                                                                                     | Record              |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
-| `@zukhruf/mutex`                | The claim of `DockerEngineStore`; the store adds the token and the heartbeat                                                                            | #8564, #3147, #6210 |
-| `@testrig/containers`           | The build lease of `DockerTestbed.image()` (`acquire`). Its other leases are those of `@zukhruf/docker-reaper`                                          | #8564, #9656        |
-| `@zukhruf/docker-reaper`        | A lease for each process, one for each of its containers, which runs in the process namespace of that lease, and one for each use of a shared container | #5785               |
-| `@deepagents/sandbox` (planned) | One build of a sandbox template at a time                                                                                                               | deepagents #9620    |
-
 ## The same concepts in other systems
 
 | Concept                | Other systems                                                                                                                                                                                                    |

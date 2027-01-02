@@ -138,13 +138,6 @@ A listener that throws is reported as a throwing listener of any emitter is: as 
 | Power source: AC, battery, UPS                  | Power assertions that keep the Mac awake                                    | Policy: what a program does    |
 | Thermal state                                   | Battery level and charge, wake reason                                       | Other systems than macOS       |
 
-## Who uses it
-
-| Consumer                                      | How                                                                                                | Record                 |
-| --------------------------------------------- | -------------------------------------------------------------------------------------------------- | ---------------------- |
-| context-compiler's background watch           | Starts no pass in a dark wake, stops its passes on `willSleep`, resumes on a change to `fullWake`. | context-compiler #9177 |
-| agent-plugin's automations (`automations.ts`) | Reads `state.source` in place of `pmset -g batt` (`#onBattery`).                                   | agent-plugin #9206     |
-
 ## The same concepts in other systems
 
 | Concept            | Other systems                                                                                                                                                                                                      |

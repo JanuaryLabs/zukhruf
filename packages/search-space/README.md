@@ -727,12 +727,6 @@ Searched on 2026-12-07: "search space", "parameter grid", "hyperparameter", "car
 | `fast-cartesian`, `just-cartesian-product` and similar | —                         | The same: products of flat lists.                                                                                                       |
 | `bayesian-optimizer`, `@wlearn/bo`                     | —                         | Optimizers over continuous ranges, not a space of cited levels.                                                                         |
 
-## Who uses it
-
-| Consumer                                                | Uses                                                                                                                                                                                         |
-| ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| agent-plugin `apps/personal/skills/memory-curator/eval` | The search space of `recall`'s settings: its table, size, a grid of a slice, a random sample, and `coveringArray(recallSpace, { strength: 1 })` for `--smoke` (agent-plugin #7435, faf6dd9). |
-
 ## Documentation
 
 **Concepts**

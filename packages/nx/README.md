@@ -222,19 +222,6 @@ context-compiler already does this for `@nx/eslint/plugin`. See [ADR 0003](./doc
 | factory          | targetDefaults `format` and `format:check`; `typecheck` depends on `lint` and `format:check` | 9 `nx.targets` in `package.json` |
 | deepagents       | one stray `format` target in `packages/compaction`                                           | 1                                |
 
-### Who uses it
-
-| Consumer         | How                                                 | Record                          |
-| ---------------- | --------------------------------------------------- | ------------------------------- |
-| zukhruf          | `nx.json` lists the plugin by path                  | #3306 (phase 2, first consumer) |
-| elt              | `nx.json` lists `@zukhruf/nx/format`                | #3318                           |
-| context-compiler | `nx.json` lists `@zukhruf/nx/format`                | #3319                           |
-| factory          | `nx.json` lists `@zukhruf/nx/format`                | #3320                           |
-| deepagents       | `nx.json` lists `@zukhruf/nx/format`                | #3323                           |
-| testrig          | `preset` writes `@zukhruf/nx/format` into `nx.json` | testrig a413707                 |
-
-The umbrella item is #3317.
-
 ## test
 
 > Status: shipped (#3328).
@@ -467,19 +454,6 @@ A `scripts.test` in a `package.json` replaces the inferred target. Nx runs it wi
 | elt              | 55 commands in the projects, 8 with the global setup                                                                                              | delete `docker-global-setup.ts`; `dependsOn` `["...", "build"]`; no override, because no test file reads a path from the working directory                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | context-compiler | 17 targets; the `plugin` project has a no-op `test` that depends on `server:test`                                                                 | 5 connector targets that test nothing go; `dependsOn` `["...", "build"]`; the desktop e2e files stay as an override; if `plugin` owns no test file, the plugin gives it nothing and its own `test` in `project.json` stays; the test target runs in the project root, so 9 test files of `cli`, `desktop` and `server` find the workspace root from `import.meta.dirname`                                                                                                                                                                                                                                                                    |
 
-### Who uses the test area
-
-| Consumer         | How                                               | Record          |
-| ---------------- | ------------------------------------------------- | --------------- |
-| zukhruf          | `nx.json` lists the plugin by path                | #3328           |
-| factory          | `nx.json` lists `@zukhruf/nx/test`                | #3363           |
-| deepagents       | `nx.json` lists `@zukhruf/nx/test`                | #3365           |
-| elt              | `nx.json` lists `@zukhruf/nx/test`                | #3366           |
-| context-compiler | `nx.json` lists `@zukhruf/nx/test`                | #3367           |
-| testrig          | `preset` writes `@zukhruf/nx/test` into `nx.json` | testrig a413707 |
-
-The umbrella item is #3328.
-
 ## lint
 
 Nx caches the `lint` target. A cached result is correct only when each file and each package that ESLint loads is an input. Seven workspaces write the packages by hand in `targetDefaults.lint.inputs`, and the lists drift: 5 to 15 packages. When a package is not in the list, an update of that package does not change the hash. Nx then replays a cached pass, and the new rules do not run.
@@ -644,19 +618,6 @@ A local file that the root ESLint config imports is also an input of the workspa
 | context-compiler | 5                               | no project config; the root config gives `@zukhruf/eslint/react` to `apps/desktop/src/renderer`; that project lists `eslint-node-test` and `eslint-plugin-regexp` in the `externalDependencies` of its lint inputs |
 
 The lockfile measured the edges on 2026-10-30. In each of the four workspaces measured, each package of the hand list is in the edges of `@zukhruf/eslint`, except the React plugins. They are dependencies of `@zukhruf/eslint` now (#3751), so they are edges in each workspace, and no workspace declares them.
-
-### Who uses the lint area
-
-| Consumer         | How                                               | Record          |
-| ---------------- | ------------------------------------------------- | --------------- |
-| zukhruf          | `nx.json` lists the plugin by path                | #3335           |
-| factory          | `nx.json` lists `@zukhruf/nx/lint`                | #3386           |
-| deepagents       | `nx.json` lists `@zukhruf/nx/lint`                | #3388           |
-| elt              | `nx.json` lists `@zukhruf/nx/lint`                | #3390           |
-| context-compiler | `nx.json` lists `@zukhruf/nx/lint`                | #3391           |
-| testrig          | `preset` writes `@zukhruf/nx/lint` into `nx.json` | testrig a413707 |
-
-The umbrella item is #3335.
 
 ## api-report
 
@@ -939,14 +900,6 @@ npx nx run @acme/db:migrate:check
 | --------- | ------------- | ---------------------------------------------------------------------------------- |
 | factory   | `@factory/db` | the project gets `reset` and `pull`; `build` gets `generate` from `targetDefaults` |
 
-### Who uses the prisma area
-
-| Consumer | How                                                       | Record |
-| -------- | --------------------------------------------------------- | ------ |
-| factory  | not yet: its `nx.json` does not list `@zukhruf/nx/prisma` | #4611  |
-
-The backlog item of the area is #3339.
-
 ## mod
 
 > Status: shipped (#8921).
@@ -1010,16 +963,6 @@ The project roots are the same as for the other areas, so a mod with no `project
 2. Give each mod a `project.json` with its `name`, and delete the `types`, `lint`, `typecheck` and `test` targets that it copied. A project's own `tsconfig.json` and `eslint.config.mjs` stay.
 3. Check that `targetDefaults` of `lint`, `typecheck` and `test` depend on `generate`, as `init` writes them (ADR 0019).
 4. Compare `nx show project <project> --json` before and after, then run `nx run <project>:typecheck` with no `.claude-plugin/types`.
-
-### Who uses the mod area
-
-| Consumer      | How                                                                                          | Record |
-| ------------- | -------------------------------------------------------------------------------------------- | ------ |
-| agent-plugin  | `coding-mods` and `personal-mods` (agent-plugin 7a58e71; C18 deleted)                        | #8959  |
-| agent-backlog | `backlog-tickets` (agent-backlog 422941f)                                                    | #8889  |
-| deepagents    | `claude-code-mod`, inside `packages/providers`, whose package ships it (deepagents d1ff703e) | #12039 |
-
-The backlog item of the area is #8921.
 
 ## dataset
 
@@ -1533,15 +1476,6 @@ npx nx run nx:e2e:image
 - `e2e:upgrade` makes the same workspace with the newest release older than a day, moves it to the newest release that npm has whole with `nx migrate` and its migrations, and compares it with a workspace made with that release: `targetDefaults`, `namedInputs` and `plugins` of `nx.json`, the `nx` key and `project.json` of each project, and the edges of the task graph. It prints each difference with its two values.
 - `e2e:image` needs Docker. It writes two workspaces for each `--bundler`, gives them the `@zukhruf/*` versions of the newest release that npm has whole, builds the Dockerfile of the backend and tests the containers; the image of `--bundler=none` runs on Node and on Bun. The first is a `node-app` that imports a `library`, whose npm package the lockfile also holds at another version (#10017): the service of `compose.yml` with the source of a laptop and with the image in a folder that has no source, the start without `BUILD_SHA`, the health check, the port, the answer that only the version of the library gives, the process, the stop, the span of a request at an OTLP receiver with its ids in the log, the stop when that receiver answers 401, and the source line of an error in the log. The second adds `react-app`, `pair`, `prisma` and `auth`: the page of the web app, the start on a Postgres, and a route of better-auth.
 - Each check takes the newest release that npm has whole, and npm then installs what it had at that time (its option `before`). A release puts its packages on npm one after the other, for some minutes, and a `^` range would take the ones that are there already (#10280).
-
-### Who uses the generators
-
-| Consumer | How                                                   | Record |
-| -------- | ----------------------------------------------------- | ------ |
-| factory  | `init`, `node-app`, `react-app`, `pair`, `ui-package` | #4611  |
-| testrig  | `preset`, `npm-release`                               | #9618  |
-
-The decisions are in [ADR 0009](./docs/adr/0009-a-preset-and-an-init-generator-start-a-repo-from-nothing.md). The backlog item of the generators is #3337.
 
 ## app generators
 

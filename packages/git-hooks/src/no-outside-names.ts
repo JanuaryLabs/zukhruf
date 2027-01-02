@@ -9,6 +9,7 @@ import { ProgramNotFoundError } from '@zukhruf/process';
 import type { CommitMsg } from './commit-message.ts';
 import type { StagedCommit } from './commit.ts';
 import { patchLines } from './patch.ts';
+import { type RegisteredRepo, registeredRepos } from './registered-repos.ts';
 import type { Snapshot } from './snapshot/snapshot.ts';
 import { type Outcome, Step } from './step.ts';
 
@@ -32,11 +33,6 @@ export interface NoOutsideNamesOptions {
 }
 
 type Manifest = Readonly<Record<string, unknown>>;
-
-interface RegisteredRepo {
-  readonly name: string;
-  readonly gitCommonDirectory: string;
-}
 
 // An outside name in a text. A qualified mention, `<name>#<digits>` or
 // `<parent folder>/<name>`, names the repo also when the name is a word.
@@ -367,50 +363,4 @@ function parseManifest(text: string): Manifest | undefined {
 
 function isRecord(value: unknown): value is Manifest {
   return typeof value === 'object' && value !== null;
-}
-
-// Each repo of agent-backlog. A missing CLI throws the ProgramNotFoundError of
-// @zukhruf/process.
-async function registeredRepos(
-  snapshot: Snapshot,
-): Promise<readonly RegisteredRepo[]> {
-  const listed = await snapshot.run('agent-backlog', [
-    'repos',
-    'list',
-    '--json',
-  ]);
-  if (listed.status !== 0)
-    throw new Error(
-      `agent-backlog could not list its repos (exit ${String(listed.status)}):\n${listed.stderr.trimEnd()}`,
-    );
-  const parsed: unknown = JSON.parse(listed.stdout);
-  if (!isRepoList(parsed))
-    throw new TypeError(
-      `agent-backlog listed repos that are not known: ${listed.stdout}`,
-    );
-  return parsed.repositories;
-}
-
-// The list document of `repos list --json`: `{ "repositories": [ … ],
-// "pagination": { "next": null } }`. The command has no option for a page, so
-// a list that says it has a next page is not known.
-function isRepoList(
-  value: unknown,
-): value is { readonly repositories: readonly RegisteredRepo[] } {
-  return (
-    isRecord(value) &&
-    Array.isArray(value.repositories) &&
-    value.repositories.every(isRegisteredRepo) &&
-    isRecord(value.pagination) &&
-    value.pagination.next === null
-  );
-}
-
-function isRegisteredRepo(value: unknown): value is RegisteredRepo {
-  return (
-    isRecord(value) &&
-    typeof value.name === 'string' &&
-    value.name !== '' &&
-    typeof value.gitCommonDirectory === 'string'
-  );
 }

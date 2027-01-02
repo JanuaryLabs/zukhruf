@@ -2,6 +2,7 @@ import { ProgramNotFoundError } from '@zukhruf/process';
 
 import type { CommitMsg } from './commit-message.ts';
 import type { StagedCommit } from './commit.ts';
+import { type RegisteredRepo, registeredRepos } from './registered-repos.ts';
 import { changedApiReports } from './shipped-paths.ts';
 import { type Outcome, Step } from './step.ts';
 import { matches } from './tree.ts';
@@ -26,8 +27,8 @@ interface BacklogItem {
 // work (ADR 0013). `Consumers: none` says that no repo uses the change. Each
 // item must exist, in another repo than the one of the commit. A merge answers
 // only for a report that differs from every parent, as each merged commit
-// carries its own trailer. The step cannot tell whether the list is complete: a
-// package does not know its consumers.
+// carries its own trailer. The step names the repos that use the package and
+// does not ask for an item in each, as most changes touch only some of them.
 export class ConsumerItems extends Step<CommitMsg> {
   readonly name = 'consumers';
 
@@ -46,8 +47,11 @@ export class ConsumerItems extends Step<CommitMsg> {
     if (reports.length === 0)
       return this.pass('no API report of a published package changes');
     const changes = `this commit changes the public API of ${new Intl.ListFormat('en-GB').format(reports.map(({ packageName, paths }) => `${packageName} (${paths.join(', ')})`))}.`;
-    const ask =
-      'File an item in each repo that uses it and name them in a trailer: Consumers: #8123, #8124. A package that no repo uses yet, or a change that no consumer reads (a new export), needs no item: say so in the trailer: Consumers: none';
+    const usage = await describeUsers(
+      commit,
+      reports.map(({ packageName }) => packageName),
+    );
+    const ask = `${usage}File an item in each repo that must change for it and give the ids in a trailer: Consumers: #8123, #8124. A change that no repo reads, such as a new export, needs no item: say so in the trailer: Consumers: none`;
     const entries = message.trailers
       .filter(({ key }) => key.toLowerCase() === TRAILER)
       .flatMap(({ value }) => value.split(','))
@@ -55,7 +59,9 @@ export class ConsumerItems extends Step<CommitMsg> {
       .filter((entry) => entry !== '');
     if (entries.length === 0) return this.fail(`${changes} ${ask}`);
     if (entries.length === 1 && entries[0]?.toLowerCase() === 'none')
-      return this.pass('the trailer says no repo uses the change');
+      return this.pass(
+        `the trailer says no repo must change. ${usage}`.trimEnd(),
+      );
 
     const ids: number[] = [];
     const problems: string[] = [];
@@ -94,8 +100,57 @@ export class ConsumerItems extends Step<CommitMsg> {
     }
     if (problems.length > 0)
       return this.fail(`${changes} ${problems.join(' ')} ${ask}`);
-    return this.pass('each item of the Consumers trailer is in another repo');
+    return this.pass(
+      `each item of the Consumers trailer is in another repo. ${usage}`.trimEnd(),
+    );
   }
+}
+
+// Which registered repos have one of the packages in a package.json of their
+// HEAD, as a sentence. It is for the person who commits: no file and no message
+// gets the names. A machine with no agent-backlog knows no repos.
+async function describeUsers(
+  commit: StagedCommit,
+  packages: readonly string[],
+): Promise<string> {
+  const snapshot = await commit.snapshot();
+  const own = await commit.gitCommonDirectory();
+  let repos: readonly RegisteredRepo[];
+  try {
+    repos = await registeredRepos(snapshot);
+  } catch (error) {
+    if (error instanceof ProgramNotFoundError) return '';
+    throw error;
+  }
+  const found = await Promise.all(
+    repos
+      .filter(({ gitCommonDirectory }) => gitCommonDirectory !== own)
+      .map(async ({ name, gitCommonDirectory }) => {
+        const { status } = await snapshot.run('git', [
+          `--git-dir=${gitCommonDirectory}`,
+          'grep',
+          '--quiet',
+          '--fixed-strings',
+          ...packages.flatMap((each) => ['-e', `"${each}":`]),
+          'HEAD',
+          '--',
+          ':(glob)**/package.json',
+        ]);
+        return { name, status };
+      }),
+  );
+  const named = (matching: (status: number | null) => boolean) =>
+    found
+      .filter(({ status }) => matching(status))
+      .map(({ name }) => name)
+      .join(', ');
+  const users = named((status) => status === 0);
+  // git grep exits 1 when nothing matches, and 128 for a repo that is gone.
+  const unread = named((status) => status !== 0 && status !== 1);
+  return [
+    users === '' ? 'No repo on this machine uses it. ' : `Used by: ${users}. `,
+    unread === '' ? '' : `Not on this machine: ${unread}. `,
+  ].join('');
 }
 
 // The items of agent-backlog of the ids that exist, in any repo: `items list

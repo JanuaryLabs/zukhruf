@@ -334,18 +334,6 @@ The package uses evlog as it is designed. It works around a gap only where evlog
 - **It does not route alerts.** An alert channel, such as ntfy, is a `RemoteSink` over the app's own adapter.
 - **It does not support a framework other than Hono.** Every server in scope uses Hono (#6717).
 
-## Who uses it
-
-| Consumer               | How                                                                                                                                            | Record        |
-| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
-| `@zukhruf/nx` node-app | The generated `logging.ts` and `app.ts` import the package instead of writing ~130 lines, and `instrumentation.ts` imports `removeErrorText()` | #6701, #11901 |
-
-This app has an open item to move to the package, and does not import it yet:
-
-| App                      | What it will use                              | Item               |
-| ------------------------ | --------------------------------------------- | ------------------ |
-| agent-plugin claude-pool | `serverPreset()`, with evlog's own file drain | agent-plugin #9019 |
-
 ## The same concepts in other systems
 
 | Concept                              | Other systems                                                                                                                                                                                           |

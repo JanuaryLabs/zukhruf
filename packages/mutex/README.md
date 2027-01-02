@@ -295,15 +295,6 @@ A failure that no caller waits for is a process warning, in the shape of [root A
 | `DockerEngineStoreWarning` | `ZUKHRUF_MUTEX_DOCKER_CLAIM_REMOVE_FAILED`        | `key: <key>` and `container: <id>` | The removal of a lost claim fails for a reason other than an engine out of reach. The claim ends with the connection of its holder.                 |
 | `LockServerWarning`        | `ZUKHRUF_MUTEX_LOCK_SERVER_RECOVERY_CHECK_FAILED` | `session: <id>`                    | The leader of a socket store fails to check the presence of a recovering session. It ends its term, and the next leader recovers the same sessions. |
 
-## Who uses it
-
-| Consumer                                    | How                                                                                                                                                                                                                                                                                                  | Record                |
-| ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- |
-| `@eltjs/source-google-search-console` (elt) | `SearchConsoleScan` keeps a `Mutex` of `MemoryStore`, and its inspection streams of one property run one at a time with `acquire(siteUrl, …)`, so no URL is inspected twice.                                                                                                                         | elt 000da177          |
-| `@sdk-it/vite` (sdk-it)                     | `OutputFolder` holds a key of `SqliteStore` for each output folder, so a dev server and a build on one host never write the folder at the same time.                                                                                                                                                 | sdk-it 09a5f9a3       |
-| `@deepagents/experimental` (deepagents)     | The Claude and ChatGPT credential refresh holds the key `'claude'` or `'chatgpt'` of `SqliteStore` in `<home>/.deepagents-locks`. The conversation status projector serializes its steps for each key with a `Mutex` of `MemoryStore`. It replaces `proper-lockfile` and `createKeyedQueue`.         | deepagents e561e551   |
-| agent-plugin `packages/google-tasks-cache`  | `IndexLock` (`src/search/index-lock.ts`) holds one key of a `SqliteStore` for each search index, so one process at a time refreshes it. A search by words acquires with `Modes.skipIfBusy()` and, when a sync holds the key, reads the index as it is; every other command waits, for 120 s at most. | agent-plugin 18ca4796 |
-
 ## API
 
 The root `@zukhruf/mutex`. `FencedLease` and `TokenSource` are types of `@zukhruf/fencing`, `Clock` is of `@zukhruf/async`, and `LeaderElection` is of `@zukhruf/election`.

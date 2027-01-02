@@ -163,10 +163,6 @@ The table `tags` has no primary key, so its key is the `rowid`. The owner droppe
 | `IncompatibleCheckpointError` | `watch()` found a checkpoint whose position the feed cannot read: another format version or shape. Reset the partition with `group.reset({ stream })`. The error is the one of `@zukhruf/checkpoint`.                                                                                                                                                                                                      |
 | The error of SQLite           | All other failures.                                                                                                                                                                                                                                                                                                                                                                                        |
 
-## Who uses it
-
-No consumer. Its one consumer, Context Compiler's Ambient (`apps/ambient`, context-compiler 673c1ae, 1d27435, #6285), was removed in context-compiler e0e310f (2026-12-07).
-
 ## The same concepts in other systems
 
 | System                             | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |

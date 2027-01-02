@@ -30,7 +30,7 @@ A walk of a whole disk meets folders it cannot read. On the Mac mini on 2026-12-
 
 ## Consequences
 
-- `models --json` gets the new problem kinds; `entry-without-file` becomes `runs-unresolved` ([README](../../README.md#who-uses-it)).
+- `models --json` gets the new problem kinds; `entry-without-file` becomes `runs-unresolved`.
 - On macOS the first `folder-protected` loads `node:ffi` (through `Client.responsibleFor`), and Node writes its `ExperimentalWarning` once. A process that runs with `--permission` and without `--allow-ffi` gets the error of `node:ffi`.
 - SIP also gives `EPERM`. How many of the 537 folders are SIP and not TCC is not measured; Full Disk Access does not open a SIP folder.
 
