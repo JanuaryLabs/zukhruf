@@ -270,6 +270,7 @@ test('a repo that installs the packed package runs a hook that imports it by nam
     '@zukhruf/async',
     '@zukhruf/fs',
     '@zukhruf/process',
+    'word-list',
   ]) {
     await symlink(
       join(zukhrufModules, dependency),

@@ -131,6 +131,11 @@ export class StagedCommit {
     return output.split('\0').filter((path) => path !== '');
   }
 
+  // Whether the commit ends a merge: git has a merge in progress.
+  async isMerge(): Promise<boolean> {
+    return (await this.#mergeHeads()).length > 0;
+  }
+
   // Whether a diff entry of the commit matches one of the globs. A deleted
   // path counts, so a commit that only deletes a file that a step watches
   // still starts the step.

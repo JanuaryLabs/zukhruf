@@ -314,6 +314,8 @@ export class StagedCommit {
     // (undocumented)
     get installRoot(): string;
     // (undocumented)
+    isMerge(): Promise<boolean>;
+    // (undocumented)
     ownPaths(): Promise<readonly string[]>;
     // (undocumented)
     protected readonly root: string;

@@ -5,6 +5,7 @@ import {
   ConsumerItems,
   NoAttributionTrailer,
   NoBreakingChange,
+  NoOutsideNames,
   NxReleaseScope,
   ReleaseType,
   commitMsg,
@@ -16,4 +17,5 @@ await commitMsg([
   new NoAttributionTrailer(),
   new ReleaseType(),
   new ConsumerItems(),
+  new NoOutsideNames(),
 ]);

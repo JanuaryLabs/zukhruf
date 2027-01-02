@@ -32,6 +32,10 @@ _Avoid_: Commit with paths, `--only` commit
 The message of the commit that git is about to make, as git gives it to the commit-msg hook in a file, without the comment lines of the editor. Its subject is the first paragraph, with its lines joined by spaces, as `git log --format=%s` and nx release read it. Its trailers are the lines that `git interpret-trailers --parse` reads from its last paragraph. `CommitMessage` is its type in the code.
 _Avoid_: Commit (that is the staged commit), header
 
+**Outside name**:
+The agent-backlog name of a repo that the repo of the commit does not depend on. The names of the repo itself, of its own packages, of agent-backlog, of the repos behind the direct dependencies and of the repos that `NoOutsideNames` gets in `uses` are not outside names. A mention is one place where a text has the name as a whole token.
+_Avoid_: Private name (the rule is the same for a public repo), host name
+
 **Tree**:
 Git's tree object: the paths of a commit, with the mode and the content of each. It does not change. The staged tree is what `git write-tree` writes from the index of the hook. The tree of a pushed commit is `<sha>^{tree}`. `Tree` is its type in the code.
 _Avoid_: Index (it can change while the hook runs), checkout, file list

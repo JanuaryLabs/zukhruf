@@ -483,6 +483,10 @@
     "send-logs-through-opentelemetry": {
       "description": "The OpenTelemetry SDK sends the logs of each backend that node-app wrote (#12174). In src/logging.ts, sendEventsToOpenTelemetry() of @zukhruf/evlog/opentelemetry with a LoggerProvider of its own takes the place of the RemoteSink over the createOTLPDrain of evlog. The Body of a log outside a request is then its message, or else the name of its event, and no longer the name of the service. An error is in exception.type, exception.message and exception.stacktrace, and its other fields stay under error. A nested field is one attribute and no longer one for each path, and the http.* attributes, deployment.environment and vcs.commit.id are gone, so change each query or alert that reads one of them. OTEL_SERVICE_NAME and OTEL_RESOURCE_ATTRIBUTES no longer reach the logs. The dependencies get @opentelemetry/exporter-logs-otlp-http, @opentelemetry/resources and @opentelemetry/sdk-logs, and an older @zukhruf/evlog moves up, with a next step to install. A src/logging.ts that lost the lines of node-app stays, with a next step that gives the change.",
       "implementation": "./dist/migrations/send-logs-through-opentelemetry/send-logs-through-opentelemetry.js"
+    },
+    "add-no-outside-names": {
+      "description": "The commit-msg hook runs new NoOutsideNames() of @zukhruf/git-hooks after its other steps (#10499): a commit that adds the name of a repo that this repo does not depend on, to its message, a file or a path, is stopped. The names come from agent-backlog, and with no agent-backlog on the PATH the step passes. A next step says how to allow a repo that this one uses with no dependency in a package.json: the option uses. A hook that names NoOutsideNames already, and a repo with no .husky/commit-msg.ts, stay with no step. A hook with no commitMsg([…]) of @zukhruf/git-hooks stays, with one next step.",
+      "implementation": "./dist/migrations/add-no-outside-names/add-no-outside-names.js"
     }
   },
   "packageJsonUpdates": {

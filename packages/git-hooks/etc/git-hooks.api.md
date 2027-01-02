@@ -260,6 +260,21 @@ export interface NoOutsideLinksOptions {
 }
 
 // @public (undocumented)
+export class NoOutsideNames extends Step<CommitMsg> {
+    constructor(input?: NoOutsideNamesOptions);
+    // (undocumented)
+    readonly name = "outside-names";
+    // (undocumented)
+    run(input: CommitMsg): Promise<Outcome>;
+}
+
+// @public (undocumented)
+export interface NoOutsideNamesOptions {
+    // (undocumented)
+    readonly uses?: readonly string[];
+}
+
+// @public (undocumented)
 export class NpmrcPolicy extends Step<Commit> {
     // (undocumented)
     readonly name = "npmrc";
@@ -502,6 +517,8 @@ export class StagedCommit {
     gitCommonDirectory(): Promise<string>;
     // (undocumented)
     get installRoot(): string;
+    // (undocumented)
+    isMerge(): Promise<boolean>;
     // (undocumented)
     ownPaths(): Promise<readonly string[]>;
     // (undocumented)

@@ -17,6 +17,10 @@ export {
   NoOutsideLinks,
   type NoOutsideLinksOptions,
 } from './no-outside-links.ts';
+export {
+  NoOutsideNames,
+  type NoOutsideNamesOptions,
+} from './no-outside-names.ts';
 export { NpmrcPolicy } from './npmrc-policy.ts';
 export { NxReleaseScope } from './nx-release-scope.ts';
 export {

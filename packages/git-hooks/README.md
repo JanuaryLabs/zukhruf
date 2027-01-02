@@ -1,6 +1,6 @@
 # @zukhruf/git-hooks
 
-Git hooks written in TypeScript. A pre-commit hook runs steps in order against the staged commit. `Format` checks the staged copy of each file with Prettier and changes nothing. `Sync` runs `nx sync` on the staged commit and stages only the files that sync wrote. `Codegen` builds generated files when nx says that their projects are affected. `AffectedTests` runs the tests of the projects that the staged changes affect. Other steps stop the commit: `NoNumericPins` when a file writes a Node or npm version as a number, `NpmrcPolicy` when `.npmrc` does not decide how npm installs, `LockfileSync` when `package-lock.json` does not record each `package.json`, `OneRuntimeCopy` when the lockfile installs a runtime package in more than one folder, `NoOutsideLinks` when the repo uses a package from another checkout, `InstallScriptsReviewed` when a package has an install script that `allowScripts` does not decide, and `DockerfileInstallsFromLockfile` when a Dockerfile installs packages without the lockfile. `DependencyChecks` lints the `package.json` of each touched project with the ESLint of the commit. A step reads a tree of the commit, and runs its tools in a snapshot of the commit, never in the working tree. A pre-push hook runs steps in order against the push. Its build step builds each pushed commit in a snapshot, never the working tree. `MergeUpstream` merges the remote branch of HEAD's branch when the branch lacks its commits, as git pull does, and stops the push one time, so no agent runs git pull. `NewestRelease` moves the packages of its scopes to their newest release in one commit of its own, and stops the push one time. A commit-msg hook runs steps in order against the message of the commit and the staged commit. Its scope step stops a subject that nx release reads with the wrong scope. Its breaking step stops a message that nx release reads as a breaking change. Its release-type step stops a commit that changes shipped files of a published package when nx release makes no version of its type. Its consumers step stops a commit that changes the public API of a published package unless a trailer names the agent-backlog items that it filed in the repos that use the package. Its trailer step stops a message that ends with an attribution trailer, Co-authored-by or Claude-Session. A repo adds a step of its own as a class.
+Git hooks written in TypeScript. A pre-commit hook runs steps in order against the staged commit. `Format` checks the staged copy of each file with Prettier and changes nothing. `Sync` runs `nx sync` on the staged commit and stages only the files that sync wrote. `Codegen` builds generated files when nx says that their projects are affected. `AffectedTests` runs the tests of the projects that the staged changes affect. Other steps stop the commit: `NoNumericPins` when a file writes a Node or npm version as a number, `NpmrcPolicy` when `.npmrc` does not decide how npm installs, `LockfileSync` when `package-lock.json` does not record each `package.json`, `OneRuntimeCopy` when the lockfile installs a runtime package in more than one folder, `NoOutsideLinks` when the repo uses a package from another checkout, `InstallScriptsReviewed` when a package has an install script that `allowScripts` does not decide, and `DockerfileInstallsFromLockfile` when a Dockerfile installs packages without the lockfile. `DependencyChecks` lints the `package.json` of each touched project with the ESLint of the commit. A step reads a tree of the commit, and runs its tools in a snapshot of the commit, never in the working tree. A pre-push hook runs steps in order against the push. Its build step builds each pushed commit in a snapshot, never the working tree. `MergeUpstream` merges the remote branch of HEAD's branch when the branch lacks its commits, as git pull does, and stops the push one time, so no agent runs git pull. `NewestRelease` moves the packages of its scopes to their newest release in one commit of its own, and stops the push one time. A commit-msg hook runs steps in order against the message of the commit and the staged commit. Its scope step stops a subject that nx release reads with the wrong scope. Its breaking step stops a message that nx release reads as a breaking change. Its release-type step stops a commit that changes shipped files of a published package when nx release makes no version of its type. Its consumers step stops a commit that changes the public API of a published package unless a trailer names the agent-backlog items that it filed in the repos that use the package. Its trailer step stops a message that ends with an attribution trailer, Co-authored-by or Claude-Session. Its outside-names step stops a commit that adds the name of a repo that this repo does not depend on. A repo adds a step of its own as a class.
 
 The words in these documents have one meaning each. See the glossary in [CONTEXT.md](./CONTEXT.md).
 
@@ -272,6 +272,7 @@ interface StagedCommit {
   tree(): Promise<Tree>;
   changes(): Promise<readonly DiffEntry[]>;
   ownPaths(): Promise<readonly string[]>; // differ from every parent
+  isMerge(): Promise<boolean>; // git has a merge in progress
   touches(globs: readonly string[]): Promise<boolean>;
   gitCommonDirectory(): Promise<string>; // a real path, the same in each worktree
   snapshot(options?: { readonly packages?: false }): Promise<Snapshot>;
@@ -1012,6 +1013,7 @@ import {
   ConsumerItems,
   NoAttributionTrailer,
   NoBreakingChange,
+  NoOutsideNames,
   NxReleaseScope,
   ReleaseType,
   commitMsg,
@@ -1023,6 +1025,7 @@ await commitMsg([
   new ReleaseType(),
   new ConsumerItems(),
   new NoAttributionTrailer(),
+  new NoOutsideNames(),
 ]);
 ```
 
@@ -1108,6 +1111,34 @@ trailer   This message ends with attribution trailers, which this repo keeps
 ```
 
 The step reads the trailers with git's own parser, `git interpret-trailers --parse --no-divider`. Only the last paragraph of the message holds trailers, so a `Co-authored-by:` line in the middle of the body passes. A `---` line does not end the message, as it does in a patch.
+
+## Keep the names of outside repos out
+
+`NoOutsideNames` stops a commit that adds the name of an outside repo, one that the repo does not depend on, to its message, to a file or to a path ([ADR 0014](./docs/adr/0014-a-commit-names-only-the-repos-that-its-repo-depends-on.md)). A package does not name its hosts, whether they are public or private.
+
+```ts
+new NoOutsideNames({ uses: ['acme-deploy'] });
+```
+
+```text
+outside-names This commit names repos that this repo does not depend on:
+                acme-shop  message: Seen in acme-shop.
+                acme-shop  docs/reads.md:12
+              Describe the lesson without the project, such as "an app with a large table". Write a backlog item as its bare #id, which is unique across repos.
+              Add a repo to `uses` of NoOutsideNames only when this repo really uses it, and never a private repo in the file of a public one.
+✖ commit stopped by the commit-msg hook
+```
+
+The names are those of `agent-backlog repos list --json`. A commit may name:
+
+- the repo itself, and agent-backlog, which the step runs;
+- each of its own packages, by its name without the scope: where a package and an outside repo have one name, the word means the package;
+- each direct dependency of each `package.json`, staged or of HEAD: its name, its scope, and the repo behind it, the last segment of `repository` in the installed package;
+- each repo of `uses`: one that this repo really uses with no dependency in a `package.json`, by its agent-backlog name.
+
+A mention is the name as a whole token, as written or with its first letter in upper case: `acme-shop`, `Acme-shop`, `acme-shop/src`, `acme-shop#12`. `ACME-SHOP`, `my-acme-shop`, the package `@scope/acme-shop` and the module `sql/acme-shop.ts` are not mentions. When the name is an ordinary word, such as "acme", only `acme#12` and `<parent folder>/acme` are mentions, where the parent folder is that of the registered repo. A name is an ordinary word when [word-list](https://github.com/sindresorhus/word-list) has it, when it has at most three characters, or when it is an English month or weekday.
+
+The commit may not raise the number of mentions of a name, over all its files and paths. So an edit of a line that already has the name passes, and so does a move of its file. The step does not read `package-lock.json` or binary files. In the message each mention counts, except in the trailers, as `Consumers` must name repos. Only the message of a merge is judged, as each merged commit answered for its content. When no `agent-backlog` is on the PATH, the commit passes with `no agent-backlog is on the PATH, so the names of outside repos are not checked`.
 
 ## Add a commit-msg step of your own
 
@@ -1214,6 +1245,12 @@ class NoBreakingChange extends Step<CommitMsg> {} // name: 'breaking'
 class ReleaseType extends Step<CommitMsg> {} // name: 'release-type'
 class ConsumerItems extends Step<CommitMsg> {} // name: 'consumers'
 class NoAttributionTrailer extends Step<CommitMsg> {} // name: 'trailer'
+class NoOutsideNames extends Step<CommitMsg> {
+  constructor(options?: NoOutsideNamesOptions);
+} // name: 'outside-names'
+interface NoOutsideNamesOptions {
+  readonly uses?: readonly string[]; // agent-backlog names of repos used with no dependency, default: []
+}
 
 // The subjects. They are exported as types: the hook builds them.
 // The staged commit that a commit-msg step reads.
@@ -1222,6 +1259,7 @@ interface StagedCommit {
   tree(): Promise<Tree>;
   changes(): Promise<readonly DiffEntry[]>;
   ownPaths(): Promise<readonly string[]>; // differ from every parent
+  isMerge(): Promise<boolean>; // git has a merge in progress
   touches(globs: readonly string[]): Promise<boolean>;
   gitCommonDirectory(): Promise<string>; // a real path, the same in each worktree
   snapshot(options?: { readonly packages?: false }): Promise<Snapshot>;
@@ -1493,5 +1531,6 @@ function commitMsg(
 - [ADR 0011](./docs/adr/0011-a-commit-msg-step-reads-the-message-and-the-staged-commit.md): a commit-msg step reads the message and the staged commit.
 - [ADR 0012](./docs/adr/0012-a-staged-path-ships-when-nx-counts-it-as-a-build-input-of-a-release-project.md): a staged path ships when nx counts it as a build input of a release project.
 - [ADR 0013](./docs/adr/0013-a-commit-that-changes-a-public-api-names-the-items-of-its-consumers.md): a commit that changes the public API of a published package names, in a trailer, the agent-backlog items of its consumers.
+- [ADR 0014](./docs/adr/0014-a-commit-names-only-the-repos-that-its-repo-depends-on.md): a commit names only the repos that its repo depends on.
 
 **Copied code**: [Code copied in this package](./docs/copied-code.md) records each copy of code in this package, as the Rule of Three asks. [Code copied from @zukhruf/nx](./docs/copied-from-nx.md) records the pin rule that `NewestRelease` copies.
